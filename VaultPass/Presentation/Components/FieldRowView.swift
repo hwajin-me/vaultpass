@@ -88,8 +88,6 @@ struct FieldRowView: View {
                         #if os(iOS)
                         .contentShape(Rectangle())
                         .onTapGesture { activateField() }
-                        #else
-                        .onTapGesture { if !isMultiLine { copyValue() } }
                         #endif
                     hoverActions
                     browserLink
@@ -99,6 +97,12 @@ struct FieldRowView: View {
         }
         .padding(.vertical, Spacing.formRowVertical)
         .contentShape(Rectangle())
+        #if os(macOS)
+        // A click anywhere in the row (label, value or the space beside it) copies, as the copy
+        // button does; a hidden or locked field asks first (`activateField`). Multi-line values
+        // (notes) keep plain clicks for selecting text.
+        .onTapGesture { if !isMultiLine { activateField() } }
+        #endif
         .contextMenu {
             if let reason = isHidden ? gate.hiddenReason : nil {
                 Label(reason, systemImage: "eye.slash").disabled(true)

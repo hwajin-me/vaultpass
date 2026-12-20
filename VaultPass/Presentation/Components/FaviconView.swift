@@ -21,7 +21,22 @@ struct FaviconView: View {
     /// Shown instead of the type symbol when no favicon loads, so logins stay distinguishable.
     var monogram: Monogram? = nil
 
-    @State private var image: PlatformImage? = nil
+    @State private var image: PlatformImage?
+    /// The domain `image` belongs to, so a redraw for the same domain keeps it.
+    @State private var shown: String?
+
+    init(domain: String?, itemType: ItemType, loader: FaviconLoader, size: CGFloat = ControlMetrics.iconSmall,
+         monogram: Monogram? = nil) {
+        self.domain = domain
+        self.itemType = itemType
+        self.loader = loader
+        self.size = size
+        self.monogram = monogram
+        // Already in memory: drawn in the first frame, so a recycled row never flickers.
+        let cached = domain.flatMap { loader.cachedFavicon(for: $0) }
+        _image = State(initialValue: cached)
+        _shown = State(initialValue: cached == nil ? nil : domain)
+    }
 
     var body: some View {
         Group {
@@ -44,13 +59,17 @@ struct FaviconView: View {
         .accessibilityHidden(true)
         .task(id: domain) {
             guard let domain else {
-                image = nil
+                image = nil; shown = nil
                 return
             }
-            image = nil
+            if shown == domain, image != nil { return }
+            if let cached = loader.cachedFavicon(for: domain) { image = cached; shown = domain; return }
+            // Another domain's icon must not stay while this one loads; the tile shows meanwhile.
+            if shown != domain { image = nil }
             let loaded = await loader.favicon(for: domain, deferMiss: true)
             guard !Task.isCancelled else { return }
             image = loaded
+            shown = domain
         }
     }
 }

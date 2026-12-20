@@ -30,6 +30,15 @@
   aligned with its label, and logins saved without a name shown by their website.
 - Item editor: a line under the header so scrolled cards no longer look like an empty field, no scroller
   beside the cards, and Item Metadata as labelled rows (Tags, Sign in with, Link a login, Icon, Related items).
+- Search finds names from an abbreviation ("apl" → Apple, "gthb" → GitHub), listed after exact matches.
+- ⌘F moves the cursor into the search field, also when search is already open.
+- Click anywhere in a field row to copy it (Mac); notes still select text.
+- Icons no longer flicker while scrolling: an icon already loaded shows in the row's first frame, and
+  website icons load in the background after unlock (kept in memory only, never on disk).
+- Long item names use a smaller, two-line title in the detail header.
+- Fixed: Settings > Import & Export stayed disabled after the vault became writable.
+- The sidebar no longer changes height during a sync, and the Settings Sync row no longer redraws its icon.
+- Safari's toolbar button no longer shows a count.
 - iPhone and iPad AutoFill settings explain the suggestions above the keyboard.
 - Fixed: AutoFill's search only ever looked through the logins saved for the site or app; the extension
   now also lists the other logins (name, username and addresses only) so the search finds them. Their

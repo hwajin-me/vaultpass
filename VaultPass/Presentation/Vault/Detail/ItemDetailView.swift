@@ -300,9 +300,16 @@ struct ItemDetailView: View {
                           onIconFailure: { iconError = $0 })
                 .clipShape(RoundedRectangle(cornerRadius: ControlMetrics.detailHeaderIconCornerRadius, style: .continuous))
         }
+        // A long name takes the smaller title and at most two lines (shrinking a little before
+        // it is cut short), so the header stays a header; the whole name is in the tooltip.
+        let long = item.name.count > ControlMetrics.detailTitleLongLength
         let title = Text(item.name.isEmpty ? "Untitled" : item.name)
-            .font(narrow ? Typography.compactPageTitle : Typography.pageTitle)
+            .font(narrow || long ? Typography.compactPageTitle : Typography.pageTitle)
+            .lineLimit(2)
+            .minimumScaleFactor(0.8)
+            .truncationMode(.tail)
             .fixedSize(horizontal: false, vertical: true)
+            .help(item.name)
             .textSelection(.enabled)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier(AccessibilityID.Detail.itemName)

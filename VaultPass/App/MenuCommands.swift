@@ -110,7 +110,9 @@ struct VaultCommands: Commands {
             Button("Import Google Authenticator Export…") { context?.importAuthenticator?() }
                 .disabled(context?.importAuthenticator == nil || context?.readOnly != false)
         }
-        CommandGroup(after: .textEditing) {
+        // Replaces the system's Find submenu, whose own ⌘F came first in the menu and went to the
+        // focused text view (the find panel) instead of the vault search field.
+        CommandGroup(replacing: .textEditing) {
             Button("Find") { context?.find() }.keyboardShortcut("f").disabled(context == nil)
         }
         // Extends the system View menu; CommandMenu("View") would add a second one beside it.

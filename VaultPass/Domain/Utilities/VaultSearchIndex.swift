@@ -246,7 +246,8 @@ nonisolated struct VaultSearchIndex: Sendable {
             var matched = true
             for (index, term) in terms {
                 guard case let (tier, field)? = Self.evaluate(term, index: index, in: entry, resolved: resolved[index],
-                                                        concealed: concealed) else {
+                                                        concealed: concealed)
+                        ?? (Self.abbreviates(term.text.bytes, name: entry.name.bytes) ? (Self.abbreviationTier, .name) : nil) else {
                     matched = false
                     break
                 }
@@ -266,6 +267,32 @@ nonisolated struct VaultSearchIndex: Sendable {
             scored.sort { ($0.worst, $0.total, $0.position) < ($1.worst, $1.total, $1.position) }
         }
         return VaultSearchResults(items: scored.map { candidates[$0.position] }, matches: matches)
+    }
+
+    /// Below every real match (tiers 0–5): a name the term only abbreviates comes last.
+    static let abbreviationTier = 6
+
+    /// A term typed as an abbreviation of a name: its letters in order within one stretch of
+    /// the name that starts a word ("apl" → "Apple", "gthb" → "GitHub"). Three letters at
+    /// least, and the stretch at most three times the term's length, so short or scattered
+    /// letters do not match half the vault. Names only: never usernames, notes or secrets.
+    static func abbreviates(_ term: [UInt8], name: [UInt8]) -> Bool {
+        guard term.count >= 3, term.count <= name.count else { return false }
+        let span = term.count * 3
+        func wordChar(_ byte: UInt8) -> Bool {
+            byte >= 0x80 || (byte >= 0x30 && byte <= 0x39) || (byte >= 0x61 && byte <= 0x7A) || (byte >= 0x41 && byte <= 0x5A)
+        }
+        for start in name.indices where name[start] == term[0] && (start == 0 || !wordChar(name[start - 1])) {
+            var next = 1
+            var at = start + 1
+            let end = min(name.count, start + span)
+            while next < term.count, at < end {
+                if name[at] == term[next] { next += 1 }
+                at += 1
+            }
+            if next == term.count { return true }
+        }
+        return false
     }
 
     /// IDs whose folder, collection, organization or linked sign-in item matches a term.

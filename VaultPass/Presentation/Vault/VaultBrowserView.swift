@@ -50,6 +50,9 @@ struct VaultBrowserView: View {
     @State private var showDeleteFolderAlert = false
     @State private var folderToDelete: Folder?
     @State private var isSearchFieldFocused = false
+    /// Keyboard focus in the search field itself: ⌘F puts the cursor there even when search
+    /// is already open (`isSearchFieldFocused` then stays true and would not move focus).
+    @FocusState private var searchFieldKeyFocus: Bool
     @State private var mergePresented = false
     @State private var bulkTrashPending: [String] = []
     @State private var newFolderRequest = 0
@@ -330,8 +333,10 @@ struct VaultBrowserView: View {
     private var sidebarFooter: some View {
         VStack(alignment: .leading, spacing: Spacing.small) {
             AccountFooterView()
+            // A fixed height: the status text, the spinner during a sync and the badge must not
+            // resize the footer, which would move the sidebar's rows above it on every sync.
             sidebarSyncStatus
-                .frame(minHeight: InterfaceAppearance.points(40))
+                .frame(height: InterfaceAppearance.points(40))
         }
         .padding(.horizontal, Spacing.rowHorizontal)
         .padding(.vertical, Spacing.small)
@@ -343,12 +348,15 @@ struct VaultBrowserView: View {
             Button {
                 Task { await viewModel.syncNow() }
             } label: {
-                if viewModel.isSyncing {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .imageScale(.medium)
+                ZStack {
+                    if viewModel.isSyncing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .imageScale(.medium)
+                    }
                 }
+                .frame(width: ControlMetrics.iconSmall, height: ControlMetrics.iconSmall)
             }
             .modifier(VaultActionHover())
             .buttonStyle(.borderless)
@@ -418,6 +426,7 @@ struct VaultBrowserView: View {
                 .scrollEdgeEffectStyle(.soft, for: .bottom)
                 .searchable(text: $viewModel.searchQuery, isPresented: $isSearchFieldFocused,
                             placement: .sidebar, prompt: "Search vault")
+                .searchFocused($searchFieldKeyFocus)
                 .onSubmit(of: .search) { viewModel.rememberSearch() }
                 .searchSuggestions {
                     if viewModel.searchQuery.isEmpty {
@@ -504,6 +513,13 @@ struct VaultBrowserView: View {
             Text("Items in \"\(folderToDelete?.name ?? "")\" will not be deleted. They will become unfoldered.")
         }
         .task { await viewModel.refreshAccessMode() }
+        // Icons load in the background after unlock and each sync, so rows find them in
+        // memory while scrolling. Only public website hosts; nothing secret is sent.
+        .task(id: viewModel.itemsRevision) {
+            let items = viewModel.metadataItems
+            let hosts = await Self.iconHosts(items)
+            await faviconLoader.prefetch(hosts)
+        }
         .onChange(of: ItemListOptions(sort: sortField, descending: sortDescending, filter: listFilter), initial: true) { _, options in
             viewModel.listOptions = options
         }
@@ -629,6 +645,7 @@ struct VaultBrowserView: View {
                 // ⌘F searches the whole vault (or the open folder), like the search field.
                 viewModel.activateGlobalSearch()
                 isSearchFieldFocused = true
+                searchFieldKeyFocus = true
             },
             select: { viewModel.sidebarSelection = $0 },
             create: { viewModel.createTemplate = nil; viewModel.createItemType = $0 },
@@ -1087,5 +1104,12 @@ struct VaultActionHover: ViewModifier {
             .contentShape(Rectangle())
             .background(.primary.opacity(enabled && hovering ? 0.12 : 0), in: Circle())
             .onHover { hovering = $0 }
+    }
+}
+
+extension VaultBrowserView {
+    /// The website hosts rows would show icons for, in list order, worked out off the main actor.
+    @concurrent nonisolated static func iconHosts(_ items: [VaultItem]) async -> [String] {
+        items.lazy.filter { !$0.isDeleted }.compactMap { ItemListRow(item: $0, orgName: nil).host }
     }
 }

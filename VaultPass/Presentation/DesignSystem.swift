@@ -270,6 +270,8 @@ enum ControlMetrics {
     /// Menu bar quick access panel.
     static var quickAccessWidth: CGFloat { InterfaceAppearance.points(360) }
     static var quickAccessListHeight: CGFloat { InterfaceAppearance.points(320) }
+    /// Item names longer than this take the compact title in the detail header.
+    static let detailTitleLongLength = 24
     /// Safari toolbar popover: room for a long login name and its address, and five or more
     /// rows before the list scrolls.
     static var safariPopoverWidth: CGFloat { InterfaceAppearance.points(420) }

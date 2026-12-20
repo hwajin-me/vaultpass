@@ -94,6 +94,22 @@ final class VaultSearchIndexTests: XCTestCase {
         XCTAssertEqual(try match("accounts.example octocat", "l", in: items)?.field, .websiteHost)
     }
 
+    func testAbbreviatedNamesMatchAfterRealMatches() throws {
+        let items = [login("apple", "Apple"), login("github", "GitHub Enterprise"),
+                     login("maple", "Maple Syrup Shop"), login("aplus", "Aplus Bank"),
+                     login("mail", "Mail", username: "apl-user")]
+        // A real match first (substring in a name or username), then names the term abbreviates.
+        XCTAssertEqual(try ids("apl", in: items), ["aplus", "maple", "mail", "apple"])
+        XCTAssertEqual(try ids("gthb", in: items), ["github"])
+        // Letters must start a word and stay close together; two letters never abbreviate.
+        XCTAssertEqual(try ids("ple", in: items), ["apple", "maple"])
+        XCTAssertEqual(try ids("ap", in: items), ["apple", "aplus", "maple", "mail"])
+        XCTAssertEqual(try ids("asp", in: items), [])
+        XCTAssertTrue(VaultSearchIndex.abbreviates(Array("apl".utf8), name: Array("apple".utf8)))
+        XCTAssertFalse(VaultSearchIndex.abbreviates(Array("apl".utf8), name: Array("a long way to plaza".utf8)))
+        XCTAssertFalse(VaultSearchIndex.abbreviates(Array("pl".utf8), name: Array("apple".utf8)))
+    }
+
     func testLoginFieldsAreSearchable() throws {
         let items = [login("l", "Work Mail", username: "octocat",
                            uris: ["https://accounts.example.com/sign-in?next=inbox", "androidapp://com.example.mail"],

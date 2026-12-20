@@ -17,7 +17,7 @@ final class AttachmentIconService {
     private var lockObserver: AnyCancellable?
     private var generation = 0
     init() {
-        cache.totalCostLimit = 4 * 1024 * 1024
+        cache.totalCostLimit = 16 * 1024 * 1024
         lockObserver = NotificationCenter.default.publisher(for: .vaultDidLock).sink { [weak self] _ in
             Task { @MainActor in
                 self?.generation += 1
@@ -202,6 +202,15 @@ final class AttachmentIconService {
     /// Injected by the App layer (Presentation never creates the Data-layer loader). Nil leaves
     /// URL icons on their fallback.
     var urlLoader: (any MetadataIconLoading)?
+
+    /// The icon already in memory, without loading: a row drawn again shows it in its first
+    /// frame (`ItemMetadataIcon`). Emptied on lock with the rest of this cache.
+    func cachedImage(item: VaultItem, id: String) -> PlatformImage? {
+        cache.object(forKey: Self.cacheKey(item: item, id: id) as NSString)
+    }
+    func cachedImage(url: URL) -> PlatformImage? {
+        cache.object(forKey: url.absoluteString as NSString)
+    }
 
     func image(url: URL) async -> PlatformImage? {
         try? await loadImage(url: url)

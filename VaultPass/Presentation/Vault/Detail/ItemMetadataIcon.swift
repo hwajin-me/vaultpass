@@ -14,6 +14,25 @@ struct ItemMetadataIcon: View {
     var onFailure: ((String?) -> Void)? = nil
     @State private var image: PlatformImage?
 
+    init(icon: ItemMetadata.Icon, load: ((URL) async -> Data?)?, item: VaultItem? = nil, fallbackSymbol: String = "key.fill",
+         size: CGFloat = Spacing.pageTop, faviconLoader: FaviconLoader? = nil, fallbackDomain: String? = nil,
+         fallbackType: ItemType = .login, onFailure: ((String?) -> Void)? = nil) {
+        self.icon = icon; self.load = load; self.item = item; self.fallbackSymbol = fallbackSymbol
+        self.size = size; self.faviconLoader = faviconLoader; self.fallbackDomain = fallbackDomain
+        self.fallbackType = fallbackType; self.onFailure = onFailure
+        _image = State(initialValue: Self.cached(icon, item: item))
+    }
+
+    private func cachedImage() -> PlatformImage? { Self.cached(icon, item: item) }
+
+    private static func cached(_ icon: ItemMetadata.Icon, item: VaultItem?) -> PlatformImage? {
+        switch icon {
+        case .attachment(let id): item.flatMap { AttachmentIconService.shared.cachedImage(item: $0, id: id) }
+        case .url(let url): AttachmentIconService.shared.cachedImage(url: url)
+        case .symbol: nil
+        }
+    }
+
     var body: some View {
         Group {
             switch icon {
@@ -34,6 +53,8 @@ struct ItemMetadataIcon: View {
         .frame(width: size, height: size)
         .accessibilityHidden(true)
         .task(id: "\(item?.id ?? ""):\(item?.revisionDate.timeIntervalSince1970 ?? 0):\(icon)") {
+            // In memory already (the row was drawn before): shown at once, no fallback flash.
+            if let cached = cachedImage() { image = cached; onFailure?(nil); return }
             image = nil
             if case .attachment(let id) = icon, let item {
                 // Right after unlocking, the session may not be ready for downloads yet. A row that

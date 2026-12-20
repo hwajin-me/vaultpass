@@ -159,35 +159,17 @@ final class SafariExtensionState {
     }
     lazy var badge: SafariToolbarBadge = SafariToolbarBadge(.init(ask: { [app] origin in await SafariToolbarBadge.ask(app, origin: origin, log: Self.log) }))
 
-    /// Sets the toolbar badge for the window's active tab. Registers for the vault signal
-    /// first, so a lock clears the badge even before the popover was ever opened.
+    /// The toolbar button shows no count: the number of saved logins said little and cost a
+    /// question to the app on every tab switch and page load. Any badge an earlier version set is
+    /// cleared; the vault signal is still observed for the popover.
     func updateBadge(in window: SFSafariWindow) async {
         observeVaultSignal()
         guard let item = await window.toolbarItem() else { return }
-        guard let tab = await window.activeTab() else {
-            item.setBadgeText(nil)
-            return
-        }
-        let tabID = channel.id(for: tab)
-        let origin = await channel.info(of: tabID)?.origin
-        let text = await badge.text(origin: origin)
-        // A later tab switch may have answered meanwhile: only the active tab's count shows.
-        guard let active = await window.activeTab(), channel.id(for: active) == tabID else { return }
-        item.setBadgeText(text)
+        item.setBadgeText(nil)
     }
 
-    /// Navigation in the active tab: the new site's count, from the URL Safari is loading.
-    func updateBadge(navigating page: SFSafariPage, to url: URL?) async {
-        guard let url else { return }
-        let tab = await page.containingTab()
-        let tabID = channel.id(for: tab)
-        guard let window = await tab.containingWindow(), let active = await window.activeTab(),
-              channel.id(for: active) == tabID, let item = await window.toolbarItem() else { return }
-        observeVaultSignal()
-        let text = await badge.text(origin: SafariPageInfo(url: url, isPrivate: false, isActive: true).origin)
-        guard let current = await window.activeTab(), channel.id(for: current) == tabID else { return }
-        item.setBadgeText(text)
-    }
+    /// Navigation in the active tab: nothing to count (see `updateBadge(in:)`).
+    func updateBadge(navigating page: SFSafariPage, to url: URL?) async {}
 
     /// Lock, unlock or account switch: every kept count goes, and each window's badge is set again.
     func badgeVaultChanged() async {

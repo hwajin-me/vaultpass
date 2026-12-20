@@ -229,16 +229,14 @@ private struct SettingsSplitView: View {
         case .importExport:
             Form {
                 if let credentialExchange {
-                    Section {
-                        // The pane's only action, so it is the prominent one.
-                        Button("Import & Export…") { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true); credentialExchange.open(.hub) }
-                            .modifier(FloatingActionStyle(prominent: true))
-                    } header: {
-                        Text("Apple Passwords, 1Password and other apps")
-                    } footer: {
-                        if !exchangeEnabled { Text("Unlock a writable vault to import or export credentials.") }
+                    let open = { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true); credentialExchange.open(.hub) }
+                    // Observed here: the vault turns writable after the window was built (its
+                    // access mode is read once the vault has loaded), which the scene alone never saw.
+                    if let vault {
+                        ImportExportSection(vault: vault, open: open)
+                    } else {
+                        ImportExportSection.Content(enabled: false, open: open)
                     }
-                    .disabled(!exchangeEnabled)
                 } else {
                     Text("Import and export are not available in this window.").foregroundStyle(.secondary)
                 }
@@ -264,8 +262,11 @@ private struct SyncPaneLabel: View {
         HStack {
             Label(pane.title, systemImage: pane.systemImage)
             Spacer()
-            if attention { AlertBadge() }
+            // Always laid out, shown or hidden: the row keeps its size and its icon is not drawn
+            // again each time a sync clears and sets an alert.
+            AlertBadge().opacity(attention ? 1 : 0)
         }
+        .transaction { $0.animation = nil }
         .accessibilityElement(children: .combine)
         .accessibilityValue(attention ? "Sync needs attention" : "")
     }
@@ -617,5 +618,31 @@ private struct GeneralSettingsTab: View {
         loginStatus = readLoginStatus()
         needsApproval = !AppContainer.isRunningTests && SMAppService.mainApp.status == .requiresApproval
         notRegistered = !AppContainer.isRunningTests && SMAppService.mainApp.status == .notRegistered
+    }
+}
+
+/// Settings > Import & Export: open while the vault is unlocked and writable.
+private struct ImportExportSection: View {
+    /// Passed only while the vault is unlocked (`SettingsView.vault`).
+    @ObservedObject var vault: VaultBrowserViewModel
+    let open: () -> Void
+
+    var body: some View { Content(enabled: !vault.isReadOnly, open: open) }
+
+    struct Content: View {
+        let enabled: Bool
+        let open: () -> Void
+        var body: some View {
+            Section {
+                // The pane's only action, so it is the prominent one.
+                Button("Import & Export…", action: open)
+                    .modifier(FloatingActionStyle(prominent: true))
+            } header: {
+                Text("Apple Passwords, 1Password and other apps")
+            } footer: {
+                if !enabled { Text("Unlock a writable vault to import or export credentials.") }
+            }
+            .disabled(!enabled)
+        }
     }
 }

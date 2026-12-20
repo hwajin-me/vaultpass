@@ -53,7 +53,9 @@ actor FaviconLoader {
 
     // MARK: - In-memory cache
 
-    private let cache = NSCache<NSString, PlatformImage>()
+    /// Thread-safe (NSCache), so `cachedFavicon` can answer synchronously while a row is drawn.
+    /// Memory only: a disk copy would list the user's sites outside the encrypted vault.
+    nonisolated(unsafe) private let cache = NSCache<NSString, PlatformImage>()
     /// Rows for the same domain share one request.
     private var inFlight: [String: Task<Outcome, Never>] = [:]
     private var generation = 0
@@ -79,8 +81,10 @@ actor FaviconLoader {
     init(iconsBase: URL? = nil, session: URLSession = FaviconLoader.defaultSession) {
         self.iconsBase = iconsBase
         self.session = session
-        cache.countLimit = 512
-        cache.totalCostLimit = 4 * 1024 * 1024
+        // Room for a large vault's icons (thumbnails of a few KB each), so a prefetched list
+        // scrolls from memory instead of reloading what was evicted.
+        cache.countLimit = 4096
+        cache.totalCostLimit = 48 * 1024 * 1024
     }
 
     // MARK: - Server
@@ -110,6 +114,35 @@ actor FaviconLoader {
     }
 
     // MARK: - Public API
+
+    /// The icon already in memory for `domain`, at once and without a request: a row drawn
+    /// again (scrolling, a new search) shows its icon in its first frame instead of flashing
+    /// its letter tile while `favicon(for:)` hops to this actor.
+    nonisolated func cachedFavicon(for domain: String) -> PlatformImage? {
+        cache.object(forKey: PublicAddressPolicy.normalized(domain) as NSString)
+    }
+
+    /// Loads the icons of `domains` in the background (after unlock or sync), a few at a time
+    /// through the same gate as rows, so the list finds them in memory. Domains already cached
+    /// or known to have none are skipped; cancelling stops the rest.
+    func prefetch(_ domains: [String]) async {
+        var seen = Set<String>()
+        let pending = domains.map(PublicAddressPolicy.normalized).filter { host in
+            guard seen.insert(host).inserted, cache.object(forKey: host as NSString) == nil else { return false }
+            if let since = missing[host], Date().timeIntervalSince(since) < Self.missingLifetime { return false }
+            return true
+        }
+        await withTaskGroup(of: Void.self) { group in
+            var running = 0
+            for host in pending {
+                if Task.isCancelled { break }
+                if running == Self.prefetchWidth { await group.next(); running -= 1 }
+                group.addTask { _ = await self.favicon(for: host) }
+                running += 1
+            }
+        }
+    }
+    private static let prefetchWidth = 4
 
     /// Returns the favicon for `domain`, or `nil` on any failure (FR-009).
     ///
