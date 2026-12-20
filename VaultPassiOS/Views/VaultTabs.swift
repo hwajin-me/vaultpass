@@ -192,6 +192,8 @@ private struct VerificationSheet: View {
             Form {
                 Section {
                     SecureField("Master Password", text: $password)
+                        // System Password AutoFill can fill it with Face ID or Touch ID, also after a reinstall.
+                        .textContentType(.password)
                         .focused($focused).submitLabel(.go).onSubmit(submit)
                         .disabled(vault.verificationBusy)
                     if let error = vault.verificationError { InlineNotice(message: error, isError: true) }

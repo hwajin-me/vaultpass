@@ -153,6 +153,8 @@ struct LoginScreen: View {
                     .authField().contentShape(Rectangle()).onTapGesture { focus = .email }
                 Divider().padding(.leading, MobileMetrics.rowGap)
                 SecureField("Master Password", text: $model.password)
+                    // System Password AutoFill can fill it with Face ID or Touch ID, also after a reinstall.
+                    .textContentType(.password)
                     .focused($focus, equals: .password).submitLabel(.go).onSubmit(signIn)
                     .accessibilityIdentifier(AccessibilityID.Login.passwordField)
                     .authField().contentShape(Rectangle()).onTapGesture { focus = .password }
@@ -258,6 +260,8 @@ struct UnlockScreen: View {
             accountMenu
             AuthFields(isError: model.errorMessage != nil) {
                 SecureField("Master Password", text: $model.password)
+                    // System Password AutoFill can fill it with Face ID or Touch ID, also after a reinstall.
+                    .textContentType(.password)
                     .focused($focused).submitLabel(.go).onSubmit(unlock)
                     .disabled(busy)
                     .accessibilityIdentifier(AccessibilityID.Unlock.passwordField)

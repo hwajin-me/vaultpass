@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- iPhone and iPad: the master password fields of sign-in, unlock and account checks are password fields for
+  AutoFill, so a master password saved in Passwords fills with Face ID or Touch ID, also after a reinstall.
 - AutoFill: searching in the login picker now finds every login, not only the ones saved for the site or app.
   The matches come first; filling a login that is not saved for this site or app asks first.
 - AutoFill in apps: a login can hold an app's ID (Add App for AutoFill… under Websites), and it is offered
