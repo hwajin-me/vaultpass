@@ -29,9 +29,19 @@ struct LoginDetailView: View {
     @State private var removalError: String?
     @State private var removing = false
 
+    /// Loads provider logos for the "Sign in with" rows; nil (previews) shows no imported rows.
+    var faviconLoader: FaviconLoader? = nil
+    /// The item's own "Sign in with" link (`ItemDetailView.signInRow`), shown under the password.
+    var signInRow: AnyView? = nil
+
+    /// Imported 1Password "sign in with" sections, shown in the card instead of as custom fields.
+    private var importedSignIns: [SignInWithFields] {
+        faviconLoader == nil ? [] : SignInWithFields.entries(in: login.customFields)
+    }
+
     // A Credentials card is only meaningful when at least one credential field is present.
     private var hasCredentials: Bool {
-        login.username?.isEmpty == false || login.password?.isEmpty == false
+        login.username?.isEmpty == false || login.password?.isEmpty == false || signInRow != nil || !importedSignIns.isEmpty
     }
 
     /// Found once per item and vault revision by the owner (`computePasskeyOffer`).
@@ -89,6 +99,14 @@ struct LoginDetailView: View {
                             default: EmptyView()
                             }
                         }
+                        if let signInRow { signInRow }
+                        if let faviconLoader {
+                            ForEach(importedSignIns.indices, id: \.self) { index in
+                                let entry = importedSignIns[index]
+                                SignInProviderRow(provider: entry.provider, account: entry.account ?? login.username,
+                                                  faviconLoader: faviconLoader, onCopy: onCopy)
+                            }
+                        }
                         if offersPasskeySetup { passkeySetupRow }
                     }
                 }
@@ -132,7 +150,8 @@ struct LoginDetailView: View {
                 }
             case .custom:
                 // Ungrouped fields, then one section per custom field section.
-                CustomFieldGroupSections(fields: login.customFields, itemId: item.id, content: item.content, onCopy: onCopy)
+                CustomFieldGroupSections(fields: login.customFields, itemId: item.id, content: item.content,
+                                         hiding: faviconLoader == nil ? [] : SignInWithFields.fieldIndices(in: login.customFields), onCopy: onCopy)
                 // Password History is in the item's History section (`ItemHistorySection`).
             default: EmptyView()
             }

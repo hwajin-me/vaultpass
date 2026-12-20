@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The login another item signs in with, as one row: its logo, its name and its account.
-/// Activating it opens that login.
+/// The login another item signs in with, as one row of the Credentials card: its logo, its name
+/// and its account. Activating it opens that login.
 struct SignInAccountRow: View {
     let target: VaultItem
     let account: String?
@@ -11,24 +11,11 @@ struct SignInAccountRow: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: Spacing.itemRowGap) {
+            SignInRowLayout(name: target.name, account: Self.accountText(account: account, itemName: target.name),
+                            showsChevron: true) {
                 VaultItemIcon(row: ItemListRow(item: target, orgName: nil), faviconLoader: faviconLoader,
                               size: ControlMetrics.signInLogo, loadMetadataIcon: loadMetadataIcon)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: Spacing.itemRowTextGap) {
-                    Text("Sign in with").font(Typography.fieldLabel).foregroundStyle(.secondary)
-                    Text(target.name).font(Typography.fieldValue.weight(.semibold))
-                    if let detail = Self.accountText(account: account, itemName: target.name) {
-                        Text(detail).font(Typography.listSubtitle).foregroundStyle(.secondary)
-                    }
-                }
-                .lineLimit(1)
-                Spacer(minLength: Spacing.headerGap)
-                Image(systemName: "chevron.right")
-                    .font(Typography.utility).foregroundStyle(.tertiary).accessibilityHidden(true)
             }
-            .padding(.vertical, Spacing.rowVertical)
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
@@ -41,5 +28,63 @@ struct SignInAccountRow: View {
         guard let account = account?.trimmingCharacters(in: .whitespacesAndNewlines), !account.isEmpty,
               account.caseInsensitiveCompare(itemName) != .orderedSame else { return nil }
         return account
+    }
+}
+
+/// A provider named in text ("Sign in with Google"), from VaultPass's own metadata or from
+/// imported 1Password fields (`SignInWithFields`). Clicking copies the account when there is one.
+struct SignInProviderRow: View {
+    let provider: String
+    let account: String?
+    let faviconLoader: FaviconLoader
+    var onCopy: ((String) -> Void)? = nil
+
+    var body: some View {
+        let domain = SignInWithFields.providerDomain(provider) ?? SignInProviders.website(for: provider)?.host()
+        SignInRowLayout(name: provider, account: account, showsChevron: false) {
+            if let domain {
+                FaviconView(domain: domain, itemType: .login, loader: faviconLoader, size: ControlMetrics.signInLogo)
+            } else {
+                SymbolTile(symbol: "person.crop.circle.badge.checkmark", size: ControlMetrics.signInLogo)
+            }
+        }
+        .onTapGesture { if let account { onCopy?(account) } }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(account == nil ? [] : .isButton)
+        .accessibilityHint(account == nil ? "" : "Copies the account")
+    }
+}
+
+/// Shared layout of the "sign in with" rows, like the username and password rows above it:
+/// a small label, then the logo beside the name and account.
+private struct SignInRowLayout<Logo: View>: View {
+    let name: String
+    let account: String?
+    let showsChevron: Bool
+    @ViewBuilder let logo: () -> Logo
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.itemRowTextGap) {
+            Text("Sign in with").font(Typography.fieldLabel).foregroundStyle(.secondary)
+            HStack(spacing: Spacing.itemRowGap) {
+                logo().accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: Spacing.itemRowTextGap) {
+                    Text(name).font(Typography.fieldValue)
+                    if let account {
+                        Text(account).font(Typography.listSubtitle).foregroundStyle(.secondary)
+                    }
+                }
+                .lineLimit(1)
+                Spacer(minLength: Spacing.headerGap)
+                if showsChevron {
+                    Image(systemName: "chevron.right")
+                        .font(Typography.utility).foregroundStyle(.tertiary).accessibilityHidden(true)
+                }
+            }
+        }
+        .padding(.vertical, Spacing.rowVertical)
+        .padding(.horizontal, Spacing.rowHorizontal)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }

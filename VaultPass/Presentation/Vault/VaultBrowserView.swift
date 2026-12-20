@@ -168,8 +168,10 @@ struct VaultBrowserView: View {
                 includeConcealed: $viewModel.includeConcealedInSearch,
                 scopeTitle:     viewModel.searchScopeTitle,
                 onSearchAllItems: { viewModel.searchAllItems() },
-                createActions:  emptyCreateActions
+                createActions:  emptyCreateActions,
+                listID:         viewModel.list.id
             )
+            .equatable()
             .contextMenu { if viewModel.selectedItemIDs.count > 1 { mergeButton } }
             .accessibilityIdentifier(viewModel.list.pane == .passkeys
                 ? (viewModel.list.items.isEmpty ? AccessibilityID.Passkeys.emptyState : AccessibilityID.Passkeys.list)
@@ -403,6 +405,9 @@ struct VaultBrowserView: View {
                     ),
                     itemCounts: viewModel.itemCounts,
                     sendViewModel: viewModel,
+                    inputs: SidebarInputs(tagTree: viewModel.tagTree, hiddenCategories: viewModel.hiddenSidebarCategories,
+                                          archiveAvailable: viewModel.isArchiveAvailable,
+                                          quietSendErrors: viewModel.accessMode != .online || viewModel.lastSyncedAt == nil),
                     onCreateSend: { showCreateSend = true },
                     folders: viewModel.folders,
                     organizations: viewModel.organizations,
@@ -420,6 +425,7 @@ struct VaultBrowserView: View {
                     onRenameCollection: { id, orgId, name in viewModel.renameCollection(id: id, organizationId: orgId, name: name) },
                     onDeleteCollection: { id, orgId in viewModel.deleteCollection(id: id, organizationId: orgId) }
                 )
+                .equatable()
                 // A bar keeps the last row reachable above the footer; the soft edge lets rows
                 // pass under the glass footer, which keeps its own text legible.
                 .safeAreaBar(edge: .bottom, spacing: Spacing.none) { sidebarFooter }
@@ -824,9 +830,9 @@ struct VaultBrowserView: View {
     private var copyFeedback: some View {
         if let notice = viewModel.copyNotice {
             Label(notice, systemImage: "checkmark.circle.fill")
-                .font(Typography.bannerText)
-                .padding(.horizontal, Spacing.rowHorizontal)
-                .padding(.vertical, Spacing.headerGap)
+                .font(Typography.copyNotice)
+                .padding(.horizontal, Spacing.pageMargin)
+                .padding(.vertical, Spacing.rowHorizontal)
                 // A transient control floating above the content, so Liquid Glass (opaque with
                 // Reduce Transparency, `GlassSurface`).
                 .glassSurface(Capsule())

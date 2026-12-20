@@ -12,7 +12,13 @@ struct SidebarView: View {
     let itemCounts: [SidebarSelection: Int]
     /// Folder and collection trees are cached by the browser, outside the render path.
     /// Also the source of tags and of the categories Settings hides.
-    @ObservedObject var sendViewModel: VaultBrowserViewModel
+    ///
+    /// Deliberately not observed: the browser publishes ~50 properties (selection, search text,
+    /// "Copied", sync label…), and observing all of them re-rendered the whole sidebar on every
+    /// click and keystroke. `inputs` carries what the sidebar shows, so `==` can skip the rest.
+    let sendViewModel: VaultBrowserViewModel
+    /// The view model state the sidebar reads, compared by `==` (see `SidebarInputs`).
+    let inputs: SidebarInputs
     let onCreateSend: () -> Void
     let folders: [Folder]
     var organizations: [Organization] = []
@@ -263,19 +269,19 @@ struct SidebarView: View {
                 )
             }
         case .tags:
-            ForEach(sendViewModel.tagTree) { node in
+            ForEach(inputs.tagTree) { node in
                 SidebarTagRow(node: node, expandedIDs: $expandedTagIDs)
             }
         case .send:
             SidebarSendRows(list: sendViewModel.sendList,
-                            quietErrors: sendViewModel.accessMode != .online || sendViewModel.lastSyncedAt == nil,
+                            quietErrors: inputs.quietSendErrors,
                             onCreate: onCreateSend,
                             onEdit: { editingSend = $0 },
                             onDelete: { deletingSend = $0 })
         case .trash:
             SidebarRowView(title: "Trash", systemImage: "trash", selection: .trash, count: itemCounts[.trash] ?? 0)
             // Under Trash, as in 1Password; hidden on servers without Archive.
-            if sendViewModel.isArchiveAvailable {
+            if inputs.archiveAvailable {
                 SidebarRowView(title: "Archive", systemImage: "archivebox", selection: .archive,
                                count: itemCounts[.archive] ?? 0)
                     .accessibilityIdentifier(AccessibilityID.Sidebar.archive)
@@ -283,14 +289,16 @@ struct SidebarView: View {
         }
     }
 
-    private func shows(_ selection: SidebarSelection) -> Bool { sendViewModel.showsInSidebar(selection) }
+    private func shows(_ selection: SidebarSelection) -> Bool {
+        !HiddenSidebarCategories.isHidden(selection, in: inputs.hiddenCategories)
+    }
 
     /// Organizations need a membership, Tags a tagged item; Settings can hide Tags and every
     /// category, and a section with nothing left in it goes too.
     private func isShown(_ section: SidebarSection) -> Bool {
         switch section {
         case .organizations: !organizations.isEmpty
-        case .tags: !sendViewModel.tagTree.isEmpty && shows(.tag(""))
+        case .tags: !inputs.tagTree.isEmpty && shows(.tag(""))
         case .types:
             ItemType.allCases.contains { shows(.type($0)) } || ItemTemplate.allCases.contains { shows(.template($0)) }
         default: true
@@ -714,5 +722,28 @@ private struct SidebarRowView: View {
             .help(fullTitle ?? title)
             .accessibilityLabel(fullTitle ?? title)
             .tag(selection)
+    }
+}
+
+/// What the sidebar shows from the browser's view model, so `SidebarView` can skip re-rendering
+/// when something else changes. The folder and collection trees are rebuilt by the view model
+/// exactly when `folders` and `collections` change, which `SidebarView ==` compares already.
+struct SidebarInputs: Equatable {
+    var tagTree: [ItemTagNode]
+    var hiddenCategories: Set<String>
+    var archiveAvailable: Bool
+    var quietSendErrors: Bool
+}
+
+extension SidebarView: Equatable {
+    /// Closures are ignored: they call into the view model, which is a stable reference.
+    nonisolated static func == (lhs: SidebarView, rhs: SidebarView) -> Bool {
+        MainActor.assumeIsolated {
+            lhs.selection == rhs.selection && lhs.itemCounts == rhs.itemCounts && lhs.inputs == rhs.inputs
+                && lhs.folders == rhs.folders && lhs.organizations == rhs.organizations
+                && lhs.collections == rhs.collections && lhs.newFolderRequest == rhs.newFolderRequest
+                && lhs.renameRequest == rhs.renameRequest && lhs.deleteRequest == rhs.deleteRequest
+                && lhs.sendViewModel === rhs.sendViewModel
+        }
     }
 }

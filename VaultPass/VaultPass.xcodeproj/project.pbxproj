@@ -396,6 +396,7 @@
 		FE0DA0CD3482D445A71AFB56 /* CountryRegion.swift in Sources */ = {isa = PBXBuildFile; fileRef = D27322466B33EAA8A364E5BD /* CountryRegion.swift */; };
 		AAA19AFA083B4F68B51A0103 /* ItemTemplate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E236172D57CDD613AD98B2E /* ItemTemplate.swift */; };
 		6DCA782A36AE2ADA110B3FFB /* CustomFieldSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6D0AEE9E00B8DE7E626D951 /* CustomFieldSections.swift */; };
+		E6FF9AD6B4187390F9AEC169 /* SignInWithFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5118E28622851C7003B62EF /* SignInWithFields.swift */; };
 		4B8CCAEB813073E8585C17F6 /* LegacyCustomFieldNormalizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E3913BAFA4B90EC215E8FA7 /* LegacyCustomFieldNormalizer.swift */; };
 		A7AF5F1E2AD684BE5020CDD2 /* CustomFieldKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10EC1C2371091B1271692759 /* CustomFieldKind.swift */; };
 		1F6B492041B4A63FCDE198ED /* FieldIntegrations.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAC16E4BD92FD7F4C34E0510 /* FieldIntegrations.swift */; };
@@ -470,6 +471,7 @@
 		9F87509F3E9B317D2ED3C0FA /* CountryRegion.swift in Sources */ = {isa = PBXBuildFile; fileRef = D27322466B33EAA8A364E5BD /* CountryRegion.swift */; };
 		BC071563BCE141D083F7A761 /* ItemTemplate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E236172D57CDD613AD98B2E /* ItemTemplate.swift */; };
 		7542DD17E9459A6FDFD32E5E /* CustomFieldSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6D0AEE9E00B8DE7E626D951 /* CustomFieldSections.swift */; };
+		1C3B0092D40C69B7ED99D2D4 /* SignInWithFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5118E28622851C7003B62EF /* SignInWithFields.swift */; };
 		452F168C394A5E2C9D452CDC /* LegacyCustomFieldNormalizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E3913BAFA4B90EC215E8FA7 /* LegacyCustomFieldNormalizer.swift */; };
 		2A76B011DE82D424057C8B73 /* CustomFieldKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10EC1C2371091B1271692759 /* CustomFieldKind.swift */; };
 		6944F5DCB8913FF9DD9E3C3B /* FieldIntegrations.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAC16E4BD92FD7F4C34E0510 /* FieldIntegrations.swift */; };
@@ -630,6 +632,7 @@
 		FD43644BAD72F329E1B0032A /* SafariPageChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB1AC81728D800FAAAE70F9C /* SafariPageChannel.swift */; };
 		FE3145A0627D44CABC58ADCE /* MaskedFieldView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8197007AA7E412D96A52B14 /* MaskedFieldView.swift */; };
 		59359FB188F1CF17F1914007 /* CustomFieldSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6D0AEE9E00B8DE7E626D951 /* CustomFieldSections.swift */; };
+		6C1701FDF990CC3294CF5B87 /* SignInWithFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5118E28622851C7003B62EF /* SignInWithFields.swift */; };
 		79147983CA8FE8E9FB9EA1AF /* LegacyCustomFieldNormalizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E3913BAFA4B90EC215E8FA7 /* LegacyCustomFieldNormalizer.swift */; };
 		780274D2D533A51A671A5146 /* CustomFieldKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10EC1C2371091B1271692759 /* CustomFieldKind.swift */; };
 		FF00A639CCD7DA96A9B3AA8D /* ItemMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1023CC4E68BE923D07BEBEDE /* ItemMetadata.swift */; };
@@ -724,6 +727,7 @@
 		1E75F6E9B3CA5CF2A0539188 /* RankedSearchVaultUseCaseImplTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCB919DE0D9EB15F0A2A96F1 /* RankedSearchVaultUseCaseImplTests.swift */; };
 		1F3CF9A21A2654FB0F694B04 /* OnePasswordImportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2765AC4163CA1C840F264682 /* OnePasswordImportTests.swift */; };
 		1F97AB37768BB4E4E4604345 /* CustomFieldSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6D0AEE9E00B8DE7E626D951 /* CustomFieldSections.swift */; };
+		BD053933E973FAE6FD3CA7FA /* SignInWithFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5118E28622851C7003B62EF /* SignInWithFields.swift */; };
 		1FC55D23BB30920633C541A2 /* CryptoKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1307284FEED04829B5C4B587 /* CryptoKeys.swift */; };
 		202F7D84D89C2D1C01C1DCDB /* EquivalentDomainsMapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF66AF94FD4AB77BBBCCB24A /* EquivalentDomainsMapper.swift */; };
 		20F769127D70C2CCE072D61B /* SecurityCheckAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20EF9ED230559FDD30029EE /* SecurityCheckAnalyzer.swift */; };
@@ -1009,6 +1013,7 @@
 		BE942A41F3844695A444AF1F /* SafariExtensionJourneyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43BA0709F3094162894FE905 /* SafariExtensionJourneyTests.swift */; };
 		9A67B0ADAE0BA9AACC545C7F /* GenerateTOTPCodeUseCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = B790BCA90C074D3E6B407DF4 /* GenerateTOTPCodeUseCase.swift */; };
 		9ABEAB5AA4814030020C6E86 /* VaultSearchIndexTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FF10BA75881383A79E1B8FE /* VaultSearchIndexTests.swift */; };
+		C13298BA3BFE58CBF88EBC66 /* SignInWithFieldsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81392D109484B1544A1718F2 /* SignInWithFieldsTests.swift */; };
 		9B69EFEA004A78AC7B7B6F68 /* EncryptedVaultCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 767E55B4F51E8F4E4EFB62BA /* EncryptedVaultCache.swift */; };
 		9BE15D94C543A2126915BCA2 /* PendingPasskeyChangeConsumer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD1B9136E49904E81091ABBB /* PendingPasskeyChangeConsumer.swift */; };
 		9BF8BDC6F57189F7961A470D /* TOTPSeedParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 250E7EBB452F7A90F2FD36D8 /* TOTPSeedParserTests.swift */; };
@@ -1095,6 +1100,7 @@
 		C59B0D812D6D4269B670EC2A /* SidebarSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C5EEA141F6A6DB74166111C /* SidebarSelectionTests.swift */; };
 		C5A6DB699E33463499396C85 /* CustomFieldKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10EC1C2371091B1271692759 /* CustomFieldKind.swift */; };
 		C5AF17AF71D74FE673203C18 /* CustomFieldSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6D0AEE9E00B8DE7E626D951 /* CustomFieldSections.swift */; };
+		CD4856F96D7FEE2CBF201CDE /* SignInWithFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5118E28622851C7003B62EF /* SignInWithFields.swift */; };
 		C5DC0898B1E0EF4C36D0D738 /* VaultBrowserViewModel+Undo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C029E6C400C021649BC6EB8 /* VaultBrowserViewModel+Undo.swift */; };
 		C7D1D2FA7BEB90973A049BBE /* SecretGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86B8E1D8577F9A887FA9293C /* SecretGate.swift */; };
 		C7ED4B3889F954D969C5E010 /* PasswordHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1337896CBDB62557F200F82 /* PasswordHistoryView.swift */; };
@@ -1283,6 +1289,7 @@
 		ACC7A9E7F4DC3CD6851947C8 /* Folder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AC78A983744489DB1F8BCFB /* Folder.swift */; };
 		AF233BD1CA16BB1118A786E9 /* AttachmentMapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA100C00000000000000000C /* AttachmentMapper.swift */; };
 		B1C535020BAAE997B9E69FBB /* CustomFieldSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6D0AEE9E00B8DE7E626D951 /* CustomFieldSections.swift */; };
+		726210AD65E455CD7E12DCD3 /* SignInWithFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5118E28622851C7003B62EF /* SignInWithFields.swift */; };
 		B3C199DD580D970EF2D07671 /* OrganizationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03E7935EE192A82AA627A0B5 /* OrganizationPolicy.swift */; };
 		B502BF0D74B449DFD0248427 /* SafariFillPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5BCB0AB2B854EF8984BC629 /* SafariFillPlanner.swift */; };
 		B6F615A54EE878290B5E15C0 /* OrgCollection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 070C477B0E134C1EAFFA842D /* OrgCollection.swift */; };
@@ -1436,6 +1443,7 @@
 		0FC9476C2C7B44E29B0B511A /* SafariFill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariFill.swift; sourceTree = "<group>"; };
 		A3B881B5EB1614CC19A0C353 /* SafariOpenAndFill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariOpenAndFill.swift; sourceTree = "<group>"; };
 		C6D0AEE9E00B8DE7E626D951 /* CustomFieldSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomFieldSections.swift; sourceTree = "<group>"; };
+		F5118E28622851C7003B62EF /* SignInWithFields.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInWithFields.swift; sourceTree = "<group>"; };
 		1E3913BAFA4B90EC215E8FA7 /* LegacyCustomFieldNormalizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacyCustomFieldNormalizer.swift; sourceTree = "<group>"; };
 		10EC1C2371091B1271692759 /* CustomFieldKind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomFieldKind.swift; sourceTree = "<group>"; };
 		1023CC4E68BE923D07BEBEDE /* ItemMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemMetadata.swift; sourceTree = "<group>"; };
@@ -1939,6 +1947,7 @@
 		6BCD7F5AA409C662096F9A9F /* AttachmentCryptoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentCryptoTests.swift; sourceTree = "<group>"; };
 		6D73E8C5B1C13C41F0DBFC99 /* PerAccountOfflineSnapshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerAccountOfflineSnapshotTests.swift; sourceTree = "<group>"; };
 		6FF10BA75881383A79E1B8FE /* VaultSearchIndexTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultSearchIndexTests.swift; sourceTree = "<group>"; };
+		81392D109484B1544A1718F2 /* SignInWithFieldsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInWithFieldsTests.swift; sourceTree = "<group>"; };
 		710F835D71DCBE8E33FA90F1 /* FieldIntegrationConsumersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FieldIntegrationConsumersTests.swift; sourceTree = "<group>"; };
 		7187740E612E3F4832595FBD /* FieldRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FieldRowView.swift; sourceTree = "<group>"; };
 		7253F7253EAC2B1A4ECFF96D /* MockVaultPassCryptoService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockVaultPassCryptoService.swift; sourceTree = "<group>"; };
@@ -2735,6 +2744,7 @@
 				332623B291EA01D3578C544C /* VaultContextResolver.swift */,
 				D6AF6DD42F119C3D0097F749 /* SafariInlineMenuPreference.swift */,
 				C6D0AEE9E00B8DE7E626D951 /* CustomFieldSections.swift */,
+				F5118E28622851C7003B62EF /* SignInWithFields.swift */,
 				1E3913BAFA4B90EC215E8FA7 /* LegacyCustomFieldNormalizer.swift */,
 				10EC1C2371091B1271692759 /* CustomFieldKind.swift */,
 				773617915A92FEADA6122775 /* LoginUsage.swift */,
@@ -2957,6 +2967,7 @@
 				59413E71D30814C6DFD1E9A8 /* UsernameGeneratorTests.swift */,
 				3CECF48B7C7DA33EF6546700 /* VaultContextTests.swift */,
 				6FF10BA75881383A79E1B8FE /* VaultSearchIndexTests.swift */,
+				81392D109484B1544A1718F2 /* SignInWithFieldsTests.swift */,
 				64FF18CC7D461703A35C9021 /* VaultSearchQueryTests.swift */,
 			);
 			name = Domain;
@@ -3594,6 +3605,7 @@
 				CCDC2EBA72EA9D61B12E412E /* SafariInlineMenuPreference.swift in Sources */,
 				6944F5DCB8913FF9DD9E3C3B /* FieldIntegrations.swift in Sources */,
 				7542DD17E9459A6FDFD32E5E /* CustomFieldSections.swift in Sources */,
+				1C3B0092D40C69B7ED99D2D4 /* SignInWithFields.swift in Sources */,
 				452F168C394A5E2C9D452CDC /* LegacyCustomFieldNormalizer.swift in Sources */,
 				2A76B011DE82D424057C8B73 /* CustomFieldKind.swift in Sources */,
 				BC071563BCE141D083F7A761 /* ItemTemplate.swift in Sources */,
@@ -3678,6 +3690,7 @@
 				55959674DAA669C81F13D3CA /* SafariInlineMenuPreference.swift in Sources */,
 				1F6B492041B4A63FCDE198ED /* FieldIntegrations.swift in Sources */,
 				6DCA782A36AE2ADA110B3FFB /* CustomFieldSections.swift in Sources */,
+				E6FF9AD6B4187390F9AEC169 /* SignInWithFields.swift in Sources */,
 				4B8CCAEB813073E8585C17F6 /* LegacyCustomFieldNormalizer.swift in Sources */,
 				A7AF5F1E2AD684BE5020CDD2 /* CustomFieldKind.swift in Sources */,
 				AAA19AFA083B4F68B51A0103 /* ItemTemplate.swift in Sources */,
@@ -4039,6 +4052,7 @@
 				FF2EF3C8C4E55834A338F9EE /* VaultContextResolver.swift in Sources */,
 				68091E4DB7B5D9100C5AF2F0 /* SafariInlineMenuPreference.swift in Sources */,
 				59359FB188F1CF17F1914007 /* CustomFieldSections.swift in Sources */,
+				6C1701FDF990CC3294CF5B87 /* SignInWithFields.swift in Sources */,
 				79147983CA8FE8E9FB9EA1AF /* LegacyCustomFieldNormalizer.swift in Sources */,
 				780274D2D533A51A671A5146 /* CustomFieldKind.swift in Sources */,
 				43BFA4E9C85C376D5CE28DEE /* LoginUsage.swift in Sources */,
@@ -4302,6 +4316,7 @@
 				505501B3048E55A83AA27B3B /* CryptographicRandomnessProvider.swift in Sources */,
 				DFAC4576F94573295CF6584B /* CustomField.swift in Sources */,
 				C5AF17AF71D74FE673203C18 /* CustomFieldSections.swift in Sources */,
+				CD4856F96D7FEE2CBF201CDE /* SignInWithFields.swift in Sources */,
 				A5D4F28E0AEE4815A6C4450C /* LegacyCustomFieldNormalizer.swift in Sources */,
 				A180266EDD7D49388BA5CDB0 /* CustomFieldKind.swift in Sources */,
 				7A3C9A00C440F211869B9FB4 /* CustomFieldSettingsView.swift in Sources */,
@@ -4616,6 +4631,7 @@
 				F5F2D55517B1D5D34FDD51E2 /* CryptoKeys.swift in Sources */,
 				A755FA53C4C8B40E1DC0DAC5 /* CustomField.swift in Sources */,
 				1F97AB37768BB4E4E4604345 /* CustomFieldSections.swift in Sources */,
+				BD053933E973FAE6FD3CA7FA /* SignInWithFields.swift in Sources */,
 				11A8DF91056B494C8E6BA1E2 /* LegacyCustomFieldNormalizer.swift in Sources */,
 				C5A6DB699E33463499396C85 /* CustomFieldKind.swift in Sources */,
 				8F452B8F54E276D4CB0EC439 /* DesignSystem.swift in Sources */,
@@ -4824,6 +4840,7 @@
 				8B934500D49B8D86FE36F466 /* VaultRepositoryImplDeleteRestoreTests.swift in Sources */,
 				0E9C37B9288C7D0F266B283A /* VaultRepositoryImplTests.swift in Sources */,
 				9ABEAB5AA4814030020C6E86 /* VaultSearchIndexTests.swift in Sources */,
+				C13298BA3BFE58CBF88EBC66 /* SignInWithFieldsTests.swift in Sources */,
 				48A7644CB3AB304D46FAD2C6 /* VaultSearchQueryTests.swift in Sources */,
 				12AA9D3C1DB235871EBDDBD7 /* VaultSelectionIndexTests.swift in Sources */,
 				8752ACF0CA0778A86082EDDD /* ZipFixture.swift in Sources */,
@@ -4859,6 +4876,7 @@
 				9AB1A2C65039433BC9AB7275 /* CryptoKeys.swift in Sources */,
 				B957D74EB8A4BEA9723EC782 /* CustomField.swift in Sources */,
 				B1C535020BAAE997B9E69FBB /* CustomFieldSections.swift in Sources */,
+				726210AD65E455CD7E12DCD3 /* SignInWithFields.swift in Sources */,
 				2CC742B5282E957F7A984E64 /* LegacyCustomFieldNormalizer.swift in Sources */,
 				E16DF40BEE1BF4C444FF392C /* CustomFieldKind.swift in Sources */,
 				E67A5D66BB8B0EA9EC1094F4 /* DesignSystem.swift in Sources */,

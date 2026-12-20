@@ -68,6 +68,8 @@ enum Typography {
 
     /// Status banner text (e.g. "This item is in Trash.") — slightly larger than utility/caption.
     static var bannerText: Font { InterfaceAppearance.font(.callout, points: 12) }
+    /// The floating "Copied …" capsule: a step above banner text so it reads at a glance.
+    static var copyNotice: Font { InterfaceAppearance.font(.body, points: 14, weight: .medium) }
 
     /// Prominent status label on loading/syncing screens (e.g. "Fetching vault…").
     /// Semibold weight distinguishes it from regular body copy in loading contexts.

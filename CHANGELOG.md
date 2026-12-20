@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- A login's "Sign in with" now shows in its Credentials card under the username and password, with the
+  provider's logo, its name and the account, as 1Password shows it. This covers VaultPass's own link to
+  another login and "sign in with" sections imported from 1Password, which no longer show as a separate
+  custom field section. Clicking an imported one copies the account.
+- The "Copied" notice is larger.
+- The Mac sidebar and item list no longer redraw on every click, keystroke or copy elsewhere in the
+  window, which made selecting items, scrolling and resizing slower.
 - "Show VaultPass in form fields" is now off by default (Settings > Safari on the Mac, Settings > Safari
   Extension on iPhone and iPad), because a page can focus its own fields to make the icon appear. Turn it on
   to keep using it; ⌘\ and the toolbar button work either way.

@@ -566,7 +566,9 @@ struct ItemDetailView: View {
     private func signInSection(for item: VaultItem) -> some View {
         // Parsed once per sync in the index; only an item not indexed yet is parsed here.
         let metadata = metadataIndex.metadata[item.id] ?? item.itemMetadata
-        if let provider = metadata.signInWith {
+        // A login shows its link in the Credentials card instead (`signInRow`), as 1Password does.
+        let isLogin = if case .login = item.content { true } else { false }
+        if let provider = metadata.signInWith, !isLogin {
             NativeDetailSection("Sign In") {
                 if let targetID = metadata.signInItemID {
                     if let target = metadataIndex.itemsByID[targetID],
@@ -622,6 +624,28 @@ struct ItemDetailView: View {
         }
     }
 
+    /// A login's own "Sign in with" link as one Credentials row: the linked login (opens it) or a
+    /// named provider. Nil without a link.
+    private func signInRow(for item: VaultItem) -> AnyView? {
+        let metadata = metadataIndex.metadata[item.id] ?? item.itemMetadata
+        guard let provider = metadata.signInWith else { return nil }
+        guard let targetID = metadata.signInItemID else {
+            return AnyView(SignInProviderRow(provider: provider, account: nil, faviconLoader: faviconLoader))
+        }
+        guard let target = metadataIndex.itemsByID[targetID], case .login(let login) = target.content,
+              (try? metadata.resolveSignInChain(itemID: item.id, metadata: metadataIndex.metadata)) != nil else {
+            return AnyView(Label("Linked login is missing or contains a cycle.", systemImage: "exclamationmark.triangle")
+                .font(Typography.bannerText)
+                .padding(.vertical, Spacing.rowVertical)
+                .padding(.horizontal, Spacing.rowHorizontal))
+        }
+        // The account is shown only where the linked login's own fields may be shown.
+        return AnyView(SignInAccountRow(target: target, account: target.reprompt == 0 ? login.username : nil,
+                                        faviconLoader: faviconLoader, loadMetadataIcon: loadMetadataIcon) {
+            onSelectRelated?(target)
+        })
+    }
+
     @ViewBuilder
     private func section(_ part: DetailPart, for item: VaultItem) -> some View {
         switch part {
@@ -646,7 +670,8 @@ struct ItemDetailView: View {
             guard let useCase = makeEditViewModel(item).removePasskeyUseCase else { throw PasskeyError.invalidRequest }
             try await useCase.execute(itemId: item.id, credentialId: credentialID)
             onAttachmentsChanged?()
-        }, offersPasskeySetup: offersPasskeySetup, parts: [part])
+        }, faviconLoader: faviconLoader, signInRow: part == .main ? signInRow(for: item) : nil,
+            offersPasskeySetup: offersPasskeySetup, parts: [part])
         case .card(let c):       CardDetailView(item: item, card: c, onCopy: onCopy, parts: [part])
         case .identity(let i):   IdentityDetailView(item: item, identity: i, onCopy: onCopy, parts: [part])
         case .secureNote(let n): SecureNoteDetailView(item: item, secureNote: n, onCopy: onCopy, parts: [part])

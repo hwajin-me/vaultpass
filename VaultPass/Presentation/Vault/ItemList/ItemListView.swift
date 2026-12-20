@@ -37,6 +37,9 @@ struct ItemListView: View {
     var onSearchAllItems: (() -> Void)? = nil
     /// What an empty category offers to create; empty while read-only.
     var createActions: [ItemListCreateAction] = []
+    /// The snapshot's identity (`ItemListSnapshot.id`): equal IDs mean the same sections, so
+    /// `==` skips comparing every row. Nil compares the sections themselves.
+    var listID: UUID? = nil
 
     @Environment(\.vaultReadOnly) private var readOnly
     @AppStorage(ItemListSort.descendingKey, store: AppDefaults.store) private var sortDescending = false
@@ -314,5 +317,24 @@ nonisolated enum ItemListEmptyState: Equatable {
             return "No items match “\(query)”. Narrow or widen with operators such as type:login, has:otp or is:favorite."
         }
         return "No items \(limits.joined(separator: " ")) match “\(query)”."
+    }
+}
+
+extension ItemListView: Equatable {
+    /// Lets the browser skip this list when an unrelated property of its view model changes
+    /// ("Copied", the sync label, verification state…). Closures are ignored: they call into the
+    /// view model, a stable reference, and read its current state when they run.
+    nonisolated static func == (lhs: ItemListView, rhs: ItemListView) -> Bool {
+        MainActor.assumeIsolated {
+            let sameList = if let left = lhs.listID, let right = rhs.listID { left == right }
+                           else { lhs.sections == rhs.sections }
+            return sameList && lhs.selection == rhs.selection && lhs.searchQuery == rhs.searchQuery
+                && lhs.emptyTitle == rhs.emptyTitle && lhs.emptyMessage == rhs.emptyMessage
+                && lhs.folders == rhs.folders && lhs.scopeTitle == rhs.scopeTitle
+                && lhs.includeConcealed?.wrappedValue == rhs.includeConcealed?.wrappedValue
+                && lhs.createActions.map(\.title) == rhs.createActions.map(\.title)
+                && (lhs.onMenuAction == nil) == (rhs.onMenuAction == nil)
+                && lhs.faviconLoader === rhs.faviconLoader
+        }
     }
 }

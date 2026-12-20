@@ -1,0 +1,91 @@
+import Foundation
+
+/// A "sign in with" account kept in custom fields, as 1Password exports it: a section named
+/// "sign in with" holding the provider ("Sign-in provider: Google") and, often, the account.
+///
+/// The detail view shows each one as a single row in the Credentials card, next to the username
+/// and password, instead of a separate custom field section. The fields themselves are never
+/// changed, so other clients and the editor still see them unchanged.
+nonisolated struct SignInWithFields: Equatable, Sendable {
+    let provider: String
+    let account: String?
+    /// Positions in the item's custom fields; the custom field list hides these.
+    let fieldIndices: [Int]
+
+    /// The section name 1Password uses, compared case-insensitively as the last path component.
+    static let sectionName = "sign in with"
+
+    /// Every "sign in with" account in the fields, in field order.
+    static func entries(in fields: [CustomField]) -> [SignInWithFields] {
+        var result: [SignInWithFields] = []
+        var provider: (name: String, index: Int)?
+        var account: (value: String, index: Int)?
+        func flush() {
+            if let provider {
+                result.append(SignInWithFields(provider: provider.name, account: account?.value,
+                                               fieldIndices: ([provider.index] + (account.map { [$0.index] } ?? [])).sorted()))
+            }
+            provider = nil; account = nil
+        }
+        for (index, field) in fields.enumerated() {
+            guard let label = label(of: field.name) else { continue }
+            let value = field.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            switch role(of: label) {
+            case .provider:
+                flush()
+                if !value.isEmpty { provider = (value, index) }
+            case .account:
+                guard provider != nil, account == nil, !value.isEmpty else { continue }
+                account = (value, index)
+            case .other:
+                continue
+            }
+        }
+        flush()
+        return result
+    }
+
+    /// The fields that the Credentials card shows already.
+    static func fieldIndices(in fields: [CustomField]) -> Set<Int> {
+        Set(entries(in: fields).flatMap(\.fieldIndices))
+    }
+
+    /// A domain for the provider's logo, for well-known providers only (the value is free text).
+    static func providerDomain(_ provider: String) -> String? {
+        let words = provider.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+        return knownDomains.first { words.contains($0.key) }?.value
+    }
+
+    // MARK: - Private
+
+    private enum Role { case provider, account, other }
+
+    /// Ordered so that the first matching word wins deterministically.
+    private static let knownDomains: KeyValuePairs<String, String> = [
+        "google": "google.com", "apple": "apple.com", "microsoft": "microsoft.com",
+        "github": "github.com", "facebook": "facebook.com", "kakao": "kakao.com",
+        "naver": "naver.com", "line": "line.me", "twitter": "x.com", "x": "x.com",
+        "amazon": "amazon.com", "slack": "slack.com", "gitlab": "gitlab.com",
+        "linkedin": "linkedin.com", "discord": "discord.com", "okta": "okta.com",
+        "yahoo": "yahoo.com", "dropbox": "dropbox.com", "steam": "steampowered.com",
+        "atlassian": "atlassian.com", "bitbucket": "bitbucket.org", "paypal": "paypal.com",
+    ]
+
+    /// The field's own label when it sits directly in a "sign in with" section; nil otherwise.
+    private static func label(of name: String) -> String? {
+        guard let last = name.range(of: " · ", options: .backwards) else { return nil }
+        let section = name[..<last.lowerBound]
+        let sectionLabel = section.range(of: " · ", options: .backwards).map { section[$0.upperBound...] } ?? section
+        guard sectionLabel.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(sectionName) == .orderedSame else { return nil }
+        return String(name[last.upperBound...])
+    }
+
+    private static func role(of label: String) -> Role {
+        let lower = label.lowercased()
+        if lower.contains("provider") || lower == "service" { return .provider }
+        if lower == "id" || ["account", "user", "email", "e-mail", "login"].contains(where: { lower.contains($0) }) { return .account }
+        return .other
+    }
+}
