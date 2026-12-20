@@ -89,7 +89,7 @@ extension LoginURI {
             return LoginURIMatch(closeness: .exactHost, distance: 0, savedHost: saved.host?.lowercased())
         }
         if kind == .mobileApp {
-            return LoginLink.classify(service) == kind && uri == service
+            return LoginLink.classify(service) == kind && AutoFillApp.matches(saved: uri, requested: service)
                 ? LoginURIMatch(closeness: .exactHost, distance: 0, savedHost: nil) : nil
         }
         guard LoginLink.classify(service) == .web else { return nil }
@@ -193,6 +193,51 @@ nonisolated protocol CredentialIdentityStore: Sendable {
 }
 
 /// QuickType identities contain a sanitized origin, not the original request URI.
+/// Apps that ask for a login. Since iOS and macOS 26.2 the system names the app by its App ID
+/// (`TEAMID.bundle.id`); saved app links use Bitwarden's `iosapp://<bundle ID>`.
+nonisolated enum AutoFillApp {
+    static let scheme = "iosapp://"
+
+    /// The service string the matching code compares: the App ID as an app link.
+    static func service(appID: String) -> String { scheme + appID }
+
+    /// The scheme (`iosapp` or `androidapp`) and identifier of an app link, nil for anything else.
+    private static func parts(of value: String) -> (scheme: String, id: String)? {
+        guard let separator = value.range(of: "://") else { return nil }
+        let scheme = value[..<separator.lowerBound].lowercased(), id = String(value[separator.upperBound...])
+        guard ["iosapp", "androidapp"].contains(scheme), !id.isEmpty else { return nil }
+        return (scheme, id)
+    }
+
+    /// The bundle ID without the 10-character Team ID an App ID starts with.
+    static func bundleID(of appID: String) -> String {
+        let parts = appID.split(separator: ".", maxSplits: 1)
+        guard parts.count == 2, parts[0].count == 10,
+              parts[0].allSatisfy({ $0.isUppercase || $0.isNumber }) else { return appID }
+        return String(parts[1])
+    }
+
+    /// A saved link matches the same kind of app with the same ID. An Apple App ID also matches
+    /// the bundle ID inside it (a link saved by Bitwarden or typed by hand rarely has the Team
+    /// ID). Case-insensitive, like bundle IDs.
+    static func matches(saved: String, requested: String) -> Bool {
+        guard let saved = parts(of: saved), let requested = parts(of: requested), saved.scheme == requested.scheme else {
+            return false
+        }
+        let have = saved.id.lowercased(), want = requested.id.lowercased()
+        return have == want || (saved.scheme == "iosapp" && have == bundleID(of: requested.id).lowercased())
+    }
+
+    /// A bundle ID as typed in the editor: reverse-DNS letters, digits, hyphens and dots, at
+    /// least two parts. An App ID with its Team ID is accepted too.
+    static func isValid(_ id: String) -> Bool {
+        let parts = id.split(separator: ".", omittingEmptySubsequences: false)
+        return id.count <= 255 && parts.count >= 2 && parts.allSatisfy { part in
+            !part.isEmpty && part.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+        }
+    }
+}
+
 nonisolated enum CredentialSelectionPolicy {
     static func matches(record: String, requestedRecord: String?, uris: [LoginURI], services: [String]) -> Bool {
         // QuickType identities carry a sanitized origin, so path-scoped rules
@@ -232,9 +277,25 @@ nonisolated struct CredentialPickerQuery: Sendable {
     /// Passkeys for the relying party first, then `LoginMatchRanking`. Nothing is preselected,
     /// so a sibling-subdomain login is only ever filled when the user picks it.
     /// Stops early with an empty list when the surrounding task is cancelled.
+    /// Whether `item` is saved for this request. A search also lists the other logins; filling
+    /// one of those needs the user's confirmation (`CredentialPickerModel.credential`).
+    func isSaved(_ item: VaultItem) -> Bool {
+        guard case .login(let login) = item.content else { return false }
+        return CredentialSelectionPolicy.matches(record: item.id, requestedRecord: requestedRecord,
+                                                 uris: login.uris, services: services)
+    }
+
+    /// A search looks through every login, not only the ones saved for this site or app:
+    /// the login may have been saved without one. Not for a QuickType record (bound to one
+    /// login) and not for one-time codes or passkey-only requests.
+    var searchesAllLogins: Bool {
+        !search.isEmpty && requestedRecord == nil && !oneTimeCodes && (passkeyRP == nil || passwordsAllowed)
+    }
+
     func ranked(_ items: [VaultItem]) -> [LoginMatchRanking.Ranked] {
         var passkeyIDs: Set<String> = []
         var eligible: [VaultItem] = []
+        var others: [VaultItem] = []
         for item in items {
             if Task.isCancelled { return [] }
             guard case .login(let login) = item.content, matchesSearch(item, login),
@@ -242,9 +303,12 @@ nonisolated struct CredentialPickerQuery: Sendable {
             if matchesPasskey(item) {
                 passkeyIDs.insert(item.id)
             } else {
-                guard passkeyRP == nil || passwordsAllowed,
-                      CredentialSelectionPolicy.matches(record: item.id, requestedRecord: requestedRecord,
-                                                        uris: login.uris, services: services) else { continue }
+                guard passkeyRP == nil || passwordsAllowed else { continue }
+                guard CredentialSelectionPolicy.matches(record: item.id, requestedRecord: requestedRecord,
+                                                        uris: login.uris, services: services) else {
+                    if searchesAllLogins { others.append(item) }
+                    continue
+                }
             }
             eligible.append(item)
         }
@@ -255,7 +319,9 @@ nonisolated struct CredentialPickerQuery: Sendable {
             LoginMatchRanking.rank(eligible, services: services, order: order, lastUsed: lastUsed,
                                    priorityFieldNames: priorityFieldNames),
             context: vaultContext, accountID: accountID)
-        return ordered.filter { passkeyIDs.contains($0.id) } + ordered.filter { !passkeyIDs.contains($0.id) }
+        let elsewhere = others.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .map { LoginMatchRanking.Ranked(item: $0, reason: LoginMatchRanking.Reason.unmatched) }
+        return ordered.filter { passkeyIDs.contains($0.id) } + ordered.filter { !passkeyIDs.contains($0.id) } + elsewhere
     }
 
     private func matchesSearch(_ item: VaultItem, _ login: LoginContent) -> Bool {

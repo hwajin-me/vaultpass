@@ -61,6 +61,40 @@ final class AutoFillTests: XCTestCase {
         XCTAssertTrue(ids.isEmpty)
     }
 
+    /// A search finds every login, after the ones saved for the request; they never auto-fill.
+    func testSearchListsOtherLoginsAfterSavedOnes() {
+        func login(_ id: String, _ uri: String) -> VaultItem {
+            VaultItem(id: id, name: id, isFavorite: false, isDeleted: false, creationDate: .distantPast, revisionDate: .distantPast,
+                      content: .login(LoginContent(username: "u", password: "p", uris: [LoginURI(uri: uri, matchType: nil)],
+                                                   totp: nil, notes: nil, customFields: [])))
+        }
+        let items = [login("Mi Home", "https://account.xiaomi.com"), login("Mi Fit", "iosapp://com.xiaomi.fit")]
+        var query = CredentialPickerQuery(services: [AutoFillApp.service(appID: "ABCDE12345.com.xiaomi.mihome")])
+        XCTAssertTrue(query.ranked(items).isEmpty, "Nothing is saved for this app")
+        query.search = "mi"
+        let found = query.ranked(items)
+        XCTAssertEqual(found.map(\.id), ["Mi Fit", "Mi Home"])
+        XCTAssertTrue(found.allSatisfy { !$0.reason.isAutoSelectable })
+        XCTAssertFalse(query.isSaved(items[0]))
+        query.requestedRecord = "Mi Home"
+        XCTAssertTrue(query.ranked(items).isEmpty, "A QuickType record stays bound to its login")
+    }
+
+    /// Apps are named by App ID (Team ID + bundle ID); links saved with the bundle ID match.
+    func testAppLinksMatchAppIDs() {
+        let request = AutoFillApp.service(appID: "ABCDE12345.com.xiaomi.mihome")
+        XCTAssertTrue(LoginURI(uri: "iosapp://com.xiaomi.mihome", matchType: nil).matches(service: request))
+        XCTAssertTrue(LoginURI(uri: "iosapp://ABCDE12345.com.xiaomi.mihome", matchType: nil).matches(service: request))
+        XCTAssertTrue(LoginURI(uri: "iosapp://COM.Xiaomi.MiHome", matchType: nil).matches(service: request))
+        XCTAssertFalse(LoginURI(uri: "iosapp://com.xiaomi.fit", matchType: nil).matches(service: request))
+        XCTAssertFalse(LoginURI(uri: "iosapp://com.xiaomi.mihome", matchType: .never).matches(service: request))
+        XCTAssertFalse(LoginURI(uri: "https://mihome.com", matchType: nil).matches(service: request))
+        XCTAssertTrue(AutoFillApp.isValid("com.xiaomi.mihome"))
+        XCTAssertFalse(AutoFillApp.isValid("mihome"))
+        XCTAssertFalse(AutoFillApp.isValid("com..x"))
+        XCTAssertFalse(AutoFillApp.isValid("com.x/y"))
+    }
+
     func testIdentitySyncSkipsMissingAndCustomServices() async {
         let store = FakeCredentialIdentityStore()
         let sync = CredentialIdentitySync(store: store)

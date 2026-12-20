@@ -84,6 +84,16 @@ final class VaultJourneyTests: XCTestCase {
         edit.tap()
         let add = app.buttons["Add Website or App"].firstMatch
         expect(add, "Add Website")
+        // Native apps are added by their ID.
+        let addApp = app.buttons["Add App for AutoFill…"].firstMatch
+        expect(addApp, "Add App")
+        addApp.tap()
+        let appField = app.alerts["Add App"].textFields.firstMatch
+        expect(appField, "App ID field")
+        appField.typeText("com.example.mail")
+        shoot("add-app-id")
+        app.alerts["Add App"].buttons["Add"].tap()
+        expect(app.textFields.matching(NSPredicate(format: "value == 'iosapp://com.example.mail'")).firstMatch, "App row")
         add.tap()
         let match = app.buttons["website.matchType"].firstMatch
         expect(match, "Match Type menu")

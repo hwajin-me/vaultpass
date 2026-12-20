@@ -41,9 +41,16 @@ nonisolated enum LoginMatchRanking {
         let lastUsed: Date?
         /// The requested host, canonical, for deciding whether to show `savedHost`.
         let requestedHost: String?
+        /// Found by a search, but not saved for this site or app.
+        var isUnmatched = false
 
-        /// False for a sibling subdomain: show it, but never pick or fill it automatically.
-        var isAutoSelectable: Bool { match.map { $0.closeness != .sibling } ?? true }
+        /// A login a search found that is not saved for the request.
+        static let unmatched = Reason(priority: 0, match: nil, isFavorite: false, lastUsed: nil, requestedHost: nil,
+                                      isUnmatched: true)
+
+        /// False for a sibling subdomain or an unmatched login: show it, but never pick or fill
+        /// it automatically.
+        var isAutoSelectable: Bool { !isUnmatched && (match.map { $0.closeness != .sibling } ?? true) }
 
         /// The saved host to show next to the login, when it is not the page's own host.
         var displayedSavedHost: String? {

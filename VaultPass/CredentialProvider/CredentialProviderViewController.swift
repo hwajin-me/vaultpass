@@ -41,6 +41,27 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         PublicSuffixList.shared.prewarm()
     }
 
+    /// The service string the matching code compares. An app (iOS and macOS 26.2) is named by
+    /// its App ID, which would otherwise be read as a domain and match nothing.
+    nonisolated static func service(_ identifier: ASCredentialServiceIdentifier) -> String {
+        #if compiler(>=6.2.3)
+        if #available(iOS 26.2, macOS 26.2, *), identifier.type == .app {
+            return AutoFillApp.service(appID: identifier.identifier)
+        }
+        #endif
+        return identifier.identifier
+    }
+
+    /// The app asking, shown when nothing is saved for it so its ID can be added to a login.
+    nonisolated static func app(_ identifier: ASCredentialServiceIdentifier) -> RequestedApp? {
+        #if compiler(>=6.2.3)
+        if #available(iOS 26.2, macOS 26.2, *), identifier.type == .app {
+            return RequestedApp(id: AutoFillApp.bundleID(of: identifier.identifier), name: identifier.displayName)
+        }
+        #endif
+        return nil
+    }
+
     /// One controller may serve several requests; nothing from an earlier one carries over.
     private func begin(_ mode: Mode, services: [String], record: String? = nil,
                        parameters: ASPasskeyCredentialRequestParameters? = nil, request: ASPasskeyCredentialRequest? = nil,
@@ -55,6 +76,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         passkeyRequest = request
         model.clear()
         model.services = services
+        model.requestedApp = nil
         // System limit: a QuickType request carries only the chosen identity, not the page
         // (ASCredentialRequest has no page URL), so the page's scheme cannot be checked. A
         // login indexed for an http:// origin is therefore never completed directly: the
@@ -78,12 +100,13 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     // MARK: Passwords
 
     override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
-        begin(.password, services: serviceIdentifiers.map(\.identifier))
+        begin(.password, services: serviceIdentifiers.map(Self.service))
+        model.requestedApp = serviceIdentifiers.lazy.compactMap(Self.app).first
         showPicker()
     }
 
     override func prepareInterfaceToProvideCredential(for credentialIdentity: ASPasswordCredentialIdentity) {
-        begin(.password, services: [credentialIdentity.serviceIdentifier.identifier], record: credentialIdentity.recordIdentifier)
+        begin(.password, services: [Self.service(credentialIdentity.serviceIdentifier)], record: credentialIdentity.recordIdentifier)
         showPicker()
     }
 
@@ -91,7 +114,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     /// the picker that unlocked it. So every no-UI request asks for the interactive path,
     /// where the chosen record completes right after unlock (`completeAfterUnlock`).
     override func provideCredentialWithoutUserInteraction(for credentialIdentity: ASPasswordCredentialIdentity) {
-        begin(.password, services: [credentialIdentity.serviceIdentifier.identifier], record: credentialIdentity.recordIdentifier)
+        begin(.password, services: [Self.service(credentialIdentity.serviceIdentifier)], record: credentialIdentity.recordIdentifier)
         cancel(.userInteractionRequired)
     }
 
@@ -200,7 +223,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         fill(item)
     }
 
-    private func fill(_ item: VaultItem) {
+    private func fill(_ item: VaultItem, confirmed: Bool = false) {
         let token = requestToken
         Task { @MainActor in
             guard token == requestToken, !completed else { return }
@@ -212,7 +235,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             case .passkeyAssertion where model.matchesPasskey(item):
                 await finishPasskey(record: item.id)
             case .password, .passkeyAssertion:
-                guard let credential = await model.credential(record: item.id, services: model.services),
+                guard let credential = await model.credential(record: item.id, services: model.services, confirmed: confirmed),
                       token == requestToken, !completed else { return }
                 // Read before finishing: completing the request locks this process's vault, and
                 // the app's session ID must be the one in force when the values were handed over.
@@ -357,9 +380,9 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
                 guard let self, self.requestToken == token else { return }
                 await self.finishPasskey(record: nil)
             }
-        } : nil, fill: { [weak self] item in
+        } : nil, fill: { [weak self] item, confirmed in
             guard let self, self.requestToken == token else { return }
-            self.fill(item)
+            self.fill(item, confirmed: confirmed)
         }, unlocked: { [weak self] in
             guard let self, self.requestToken == token else { return }
             self.completeAfterUnlock()
@@ -413,6 +436,10 @@ final class CredentialPickerModel {
     var lastUsed: [String: Date] = [:]
     var vaultContext: VaultContext?
     var listScope = CredentialListScope.all
+    /// The app asking for a login, when the system names one (see `service(_:)`).
+    var requestedApp: RequestedApp?
+    /// Saved for this site or app; otherwise the user must confirm before it is filled.
+    func isSaved(_ item: VaultItem) -> Bool { query.isSaved(item) }
     func matchesPasskey(_ item: VaultItem) -> Bool { query.matchesPasskey(item) }
     var search = "" {
         didSet {
@@ -527,11 +554,14 @@ final class CredentialPickerModel {
             return nil
         }
     }
-    func credential(record: String?, services: [String]) async -> ASPasswordCredential? {
+    /// - Parameter confirmed: the user chose a login a search found and confirmed filling it
+    ///   although it is not saved for this site or app. Never for a QuickType record.
+    func credential(record: String?, services: [String], confirmed: Bool = false) async -> ASPasswordCredential? {
         guard unlocked, let record, let item = items.first(where: { $0.id == record }),
               case .login(let metadata) = item.content,
-              CredentialSelectionPolicy.matches(record: record, requestedRecord: requestedRecord,
-                                                uris: metadata.uris, services: services) else { return nil }
+              (confirmed && requestedRecord == nil)
+                || CredentialSelectionPolicy.matches(record: record, requestedRecord: requestedRecord,
+                                                     uris: metadata.uris, services: services) else { return nil }
         let attempt = generation
         do {
             let login = try await vault.credential(record: record)
@@ -551,13 +581,30 @@ final class CredentialPickerModel {
     }
 }
 
+fileprivate extension CredentialPickerView {
+    /// An app ID is not a secret: copied like any text, without the secret clipboard's expiry.
+    static func copyAppID(_ id: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = id
+        #else
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(id, forType: .string)
+        #endif
+    }
+}
+
+struct RequestedApp: Equatable, Sendable {
+    let id: String
+    let name: String?
+}
+
 private struct PasswordConfirmation {
     let site: String
     let user: String
     let save: () -> Void
 }
 
-private struct CredentialPickerView: View {
+fileprivate struct CredentialPickerView: View {
     @Bindable var model: CredentialPickerModel
     let confirmation: PasswordConfirmation?
     @FocusState private var passwordFocused: Bool
@@ -565,7 +612,9 @@ private struct CredentialPickerView: View {
         LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
     }
     let create: (() -> Void)?
-    let fill: (VaultItem) -> Void
+    let fill: (VaultItem, Bool) -> Void
+    /// A login a search found that is not saved here, waiting for the user to confirm.
+    @State private var unmatched: VaultItem?
     /// Called after a successful unlock so a record chosen in QuickType completes at once.
     let unlocked: () -> Void
     let cancel: () -> Void
@@ -612,7 +661,10 @@ private struct CredentialPickerView: View {
                     if let error = model.error { PickerNotice(message: error) }
                     List(model.ranked) { entry in
                         let item = entry.item
-                        Button { fill(item) } label: {
+                        Button {
+                            // A login saved elsewhere is filled only after the user confirms it.
+                            if entry.reason.isUnmatched { unmatched = item } else { fill(item, false) }
+                        } label: {
                             VStack(alignment: .leading) {
                                 HStack(spacing: Spacing.headerGap) {
                                     Text(item.name).font(Typography.listTitle)
@@ -630,8 +682,30 @@ private struct CredentialPickerView: View {
                     .searchable(text: $model.search, prompt: "Search logins")
                     .overlay {
                         if model.ranked.isEmpty {
-                            ContentUnavailableView("No Matching Logins", systemImage: "key", description: Text("Try another search or add a login in VaultPass."))
+                            if model.search.isEmpty, let app = model.requestedApp {
+                                // Nothing saved for this app: name it, so its ID can be added to a login.
+                                ContentUnavailableView {
+                                    Label("No Logins for \(app.name ?? "This App")", systemImage: "app.badge")
+                                } description: {
+                                    Text("Search to choose any login. To have it offered here, add this app ID to the login in VaultPass: \(app.id)")
+                                        .textSelection(.enabled)
+                                } actions: {
+                                    Button("Copy App ID", systemImage: "doc.on.doc") { Self.copyAppID(app.id) }
+                                }
+                            } else {
+                                ContentUnavailableView("No Matching Logins", systemImage: "key",
+                                                       description: Text("Try another search or add a login in VaultPass."))
+                            }
                         }
+                    }
+                    .confirmationDialog(unmatched.map { "Fill “\($0.name)”?" } ?? "",
+                                        isPresented: Binding(get: { unmatched != nil }, set: { if !$0 { unmatched = nil } }),
+                                        titleVisibility: .visible, presenting: unmatched) { item in
+                        Button("Fill") { fill(item, true) }
+                        Button("Cancel", role: .cancel) {}
+                    } message: { _ in
+                        Text(model.requestedApp.map { "This login is not saved for \($0.name ?? $0.id). Fill it only if this app is where you use it. To skip this question, add the app ID \($0.id) to the login in VaultPass." }
+                             ?? "This login is not saved for this website. Fill it only if you trust this site.")
                     }
                 } else {
                     Form {
@@ -688,7 +762,8 @@ private struct CredentialPickerView: View {
     private func detail(_ entry: LoginMatchRanking.Ranked) -> String {
         guard case .login(let login) = entry.item.content else { return "" }
         let kind = model.matchesPasskey(entry.item) ? "Passkey" : model.oneTimeCodes ? "One-time code" : "Password"
-        let saved = model.matchesPasskey(entry.item) ? nil : entry.reason.displayedSavedHost.map { "Saved for \($0)" }
+        let saved = entry.reason.isUnmatched ? "Not saved here"
+            : model.matchesPasskey(entry.item) ? nil : entry.reason.displayedSavedHost.map { "Saved for \($0)" }
         return [login.username, kind, saved].compactMap { $0 }.joined(separator: " · ")
     }
 }

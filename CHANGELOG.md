@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- AutoFill: searching in the login picker now finds every login, not only the ones saved for the site or app.
+  The matches come first; filling a login that is not saved for this site or app asks first.
+- AutoFill in apps: a login can hold an app's ID (Add App for AutoFill… under Websites), and it is offered
+  when that app asks, with or without the developer's Team ID prefix. When no login has the app, the picker
+  shows the app's ID with a Copy button.
 - Wi-Fi: the network name and password are rows of the Wi-Fi card, the QR code is a small tile beside
   its buttons (click for a larger one), and Wi-Fi fields such as `wifi_password` and the `apple_sync_wifi`
   marker no longer repeat under Custom Fields.

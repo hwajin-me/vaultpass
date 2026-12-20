@@ -30,7 +30,7 @@ struct URIRowView: View {
         case .rejected: "Link"
         case .web: "Website"
         case .deepLink: isServer ? "Server" : "App link"
-        case .mobileApp: "App link"
+        case .mobileApp: "App"
         }
     }
     var body: some View {

@@ -8,6 +8,8 @@ import SwiftUI
 /// Notes card, Custom Fields card. URIs can be added, removed, and reordered.
 /// Password is masked by default.
 struct LoginEditForm: View {
+    @State private var asksAppID = false
+    @State private var appID = ""
     @Environment(\.isReviewDemo) private var isReviewDemo
 
     @Binding var draft: DraftLoginContent
@@ -97,6 +99,28 @@ struct LoginEditForm: View {
                             .foregroundStyle(AccentStyle.text)
                     }
                     .buttonStyle(.borderless)
+                    // Native apps: AutoFill offers this login in the app with this ID.
+                    Button { appID = ""; asksAppID = true } label: {
+                        Label("Add App for AutoFill…", systemImage: "app.badge")
+                            .detailActionTarget()
+                            .font(Typography.fieldValue)
+                            .foregroundStyle(AccentStyle.text)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("AutoFill offers this login in the app with this ID. AutoFill shows the ID when nothing is saved for an app.")
+                    .alert("Add App", isPresented: $asksAppID) {
+                        TextField("com.example.app", text: $appID)
+                            .autocorrectionDisabled()
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            .keyboardType(.URL)
+                            #endif
+                        Button("Add") { addApp() }
+                            .disabled(!AutoFillApp.isValid(appID.trimmingCharacters(in: .whitespacesAndNewlines)))
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("The app's ID, such as com.example.app. AutoFill shows it, with Copy App ID, when an app has no saved login.")
+                    }
                     if let preferred = LoginPreference.binding(for: $draft.customFields, configuration: FieldIntegrations.current) {
                         Toggle("Prefer on this site", isOn: preferred)
                             .font(Typography.fieldValue)
@@ -122,6 +146,14 @@ struct LoginEditForm: View {
 
     /// Starts the new row with "https://" and puts the cursor after it, so typing the domain
     /// is all that is left. An untouched "https://" counts as empty (`LoginURIPrefill`).
+    private func addApp() {
+        let id = appID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard AutoFillApp.isValid(id) else { return }
+        let link = AutoFillApp.service(appID: id)
+        guard !draft.uris.contains(where: { AutoFillApp.matches(saved: $0.uri, requested: link) }) else { return }
+        draft.uris.append(DraftLoginURI(uri: link))
+    }
+
     private func addWebsite() {
         let uri = DraftLoginURI(uri: LoginURIPrefill.scheme)
         draft.uris.append(uri)
