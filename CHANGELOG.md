@@ -32,7 +32,13 @@
   beside the cards, and Item Metadata as labelled rows (Tags, Sign in with, Link a login, Icon, Related items).
 - Search finds names from an abbreviation ("apl" → Apple, "gthb" → GitHub), listed after exact matches.
 - ⌘F moves the cursor into the search field, also when search is already open.
-- Click anywhere in a field row to copy it (Mac); notes still select text.
+- Click anywhere in a field row to copy it (Mac), its label included; notes still select text. A hidden
+  value (password, hidden field) can be dragged into another app again.
+- Click a custom field section's title to collapse or expand it, as its chevron does.
+- Item labels (folder and others) are flat capsules, no glass.
+- Move to Organization explains in a compact window when none of your organizations takes items.
+- The selected item is no longer re-applied after a refresh when nothing changed, which could scroll the
+  list (Codes) back to it.
 - Icons no longer flicker while scrolling: an icon already loaded shows in the row's first frame, and
   website icons load in the background after unlock (kept in memory only, never on disk).
 - Long item names use a smaller, two-line title in the detail header.

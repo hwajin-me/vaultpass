@@ -207,8 +207,13 @@ struct NativeDetailSection<Content: View>: View {
     private let title: String?
     private let headerActions: AnyView
     private let content: Content
-    init(_ title: String? = nil, @ViewBuilder headerActions: () -> some View = { EmptyView() }, @ViewBuilder content: () -> Content) {
+    /// A collapsible section: a click on the title (or the space beside it) toggles it, as its
+    /// chevron does.
+    private let onTitleTap: (() -> Void)?
+    init(_ title: String? = nil, onTitleTap: (() -> Void)? = nil, @ViewBuilder headerActions: () -> some View = { EmptyView() },
+         @ViewBuilder content: () -> Content) {
         self.title = title
+        self.onTitleTap = onTitleTap
         self.headerActions = AnyView(headerActions())
         self.content = content()
     }
@@ -218,12 +223,16 @@ struct NativeDetailSection<Content: View>: View {
         } header: {
             if let title, !title.trimmingCharacters(in: .whitespaces).isEmpty {
                 HStack {
-                    Text(title)
-                        .font(Typography.sectionHeader.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier(AccessibilityID.Detail.cardHeader(title))
-                    Spacer()
+                    HStack {
+                        Text(title)
+                            .font(Typography.sectionHeader.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier(AccessibilityID.Detail.cardHeader(title))
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { onTitleTap?() }
                     headerActions
                 }
                 .textCase(nil)

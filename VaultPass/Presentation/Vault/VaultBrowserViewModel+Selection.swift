@@ -53,7 +53,9 @@ extension VaultBrowserViewModel {
 
     func apply(_ reload: SelectionReload, to id: String) {
         switch reload {
-        case .updated(let item): itemSelection = item
+        // Only a real change: re-assigning the same item makes a macOS List scroll its selected
+        // row back into view, which pulled the list (Codes) away from where the user scrolled.
+        case .updated(let item): if itemSelection != item { itemSelection = item }
         case .gone: itemSelection = nil
         case .failed: break
         }

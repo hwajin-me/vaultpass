@@ -50,36 +50,69 @@ struct ShareItemSheet: View {
     private var legacyAttachmentCount: Int { item.attachments.filter { $0.encryptedKey.isEmpty }.count }
 
     var body: some View {
+        Group {
+            if eligibleOrganizations.isEmpty { unavailable } else { mover }
+        }
+        .interactiveDismissDisabled(busy)
+        .onAppear {
+            if eligibleOrganizations.count == 1, let only = eligibleOrganizations.first { organizationId = only.id }
+            pickerFocused = true
+        }
+    }
+
+    /// No organization takes new items: a short explanation sized to its text, not an empty form.
+    private var unavailable: some View {
+        VStack(spacing: Spacing.authCardGap) {
+            Image(systemName: "building.2")
+                .font(Typography.screenIcon)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            VStack(spacing: Spacing.authHeaderGap) {
+                Text("Can\u{2019}t Move to an Organization")
+                    .font(Typography.screenHeading)
+                    .accessibilityAddTraits(.isHeader)
+                Text("None of your organizations lets you add \u{201C}\(item.name)\u{201D}. Ask an organization admin for a role that can manage collections.")
+                    .font(Typography.screenBody)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button("OK") { dismiss() }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+        }
+        .padding(Spacing.authCardPadding)
+        .frame(width: ControlMetrics.compactSheetWidth)
+    }
+
+    private var mover: some View {
         VStack(alignment: .leading, spacing: Spacing.headerGap) {
             Text("Move \u{201C}\(item.name)\u{201D} to Organization").font(Typography.sectionHeader).accessibilityAddTraits(.isHeader)
-            if eligibleOrganizations.isEmpty {
-                InlineNotice(message: "None of your organizations lets you add items. Ask an organization admin for a role that can manage collections.")
-            } else {
-                Form {
-                    Picker("Organization", selection: $organizationId) {
-                        Text("Choose an organization").tag("")
-                        ForEach(eligibleOrganizations) { Text($0.name).tag($0.id) }
-                    }
-                    .focused($pickerFocused)
-                    .onChange(of: organizationId) { selected.removeAll() }
-                    Section("Collections") {
-                        if organizationId.isEmpty {
-                            Text("Choose an organization to see its collections.").font(Typography.fieldLabel)
-                        } else {
-                            ForEach(availableCollections) { collection in
-                                NativeToggle(title: collection.name, isOn: Binding(
-                                    get: { selected.contains(collection.id) },
-                                    set: { if $0 { selected.insert(collection.id) } else { selected.remove(collection.id) } }
-                                ))
-                                .accessibilityLabel("Add to collection \(collection.name)")
-                            }
+            Form {
+                Picker("Organization", selection: $organizationId) {
+                    Text("Choose an organization").tag("")
+                    ForEach(eligibleOrganizations) { Text($0.name).tag($0.id) }
+                }
+                .focused($pickerFocused)
+                .onChange(of: organizationId) { selected.removeAll() }
+                Section("Collections") {
+                    if organizationId.isEmpty {
+                        Text("Choose an organization to see its collections.").font(Typography.fieldLabel)
+                    } else {
+                        ForEach(availableCollections) { collection in
+                            NativeToggle(title: collection.name, isOn: Binding(
+                                get: { selected.contains(collection.id) },
+                                set: { if $0 { selected.insert(collection.id) } else { selected.remove(collection.id) } }
+                            ))
+                            .accessibilityLabel("Add to collection \(collection.name)")
                         }
                     }
                 }
-                .formStyle(.grouped)
-                .disabled(busy || finishedWithWarning)
-                summary
             }
+            .formStyle(.grouped)
+            .disabled(busy || finishedWithWarning)
+            summary
             if legacyAttachmentCount > 0 {
                 InlineNotice(message: "\(legacyAttachmentCount) attachment(s) use an older format. If the move is refused, save them to disk, delete them from the item, move it, then attach them again.")
             }
@@ -91,14 +124,15 @@ struct ShareItemSheet: View {
                 }
                 .accessibilityElement(children: .combine)
             }
+            // Both buttons trailing, the action last, as macOS sheets place them.
             HStack {
+                Spacer()
                 if finishedWithWarning {
-                    Spacer()
                     Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
                 } else {
                     Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
-                    Spacer()
                     Button("Move") { share() }
+                        .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
                         .disabled(readOnly || busy || organizationId.isEmpty || selected.isEmpty)
                         .vaultMutationControl()
@@ -107,11 +141,6 @@ struct ShareItemSheet: View {
         }
         .padding(Spacing.pageMargin)
         .frame(minWidth: ControlMetrics.sheetMinWidth, idealWidth: ControlMetrics.sheetIdealWidth, minHeight: ControlMetrics.sheetMinHeight)
-        .interactiveDismissDisabled(busy)
-        .onAppear {
-            if eligibleOrganizations.count == 1, let only = eligibleOrganizations.first { organizationId = only.id }
-            pickerFocused = true
-        }
     }
 
     /// Plain-language consequences, updated as the user chooses.

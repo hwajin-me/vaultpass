@@ -54,10 +54,13 @@ struct MaskedFieldView: View {
     }
 
     var body: some View {
+        let masked = effectiveDisplayValue == MaskedFieldState.maskedPlaceholder
         HStack(spacing: Spacing.compactControlGap) {
             Text(effectiveDisplayValue)
                 .font(Typography.fieldValue.monospaced())
-                .textSelection(.enabled)
+                // Dots are not worth selecting, and selectable text takes the mouse-down a drag
+                // starts with: hidden, the value drags into other apps (`fieldDrag` on the row).
+                .modifier(SelectableWhenRevealed(revealed: !masked))
                 // Selectable text keeps its first accessibility value, so VoiceOver still read
                 // the dots after Reveal. A new identity makes it read what is on screen.
                 .id(effectiveDisplayValue == MaskedFieldState.maskedPlaceholder)
@@ -108,5 +111,14 @@ struct MaskedFieldView: View {
         .onChange(of: value) { _, newValue in
             state = MaskedFieldState(value: newValue ?? "", isRevealed: defaultRevealed)
         }
+    }
+}
+
+/// Text selection for a revealed value only (`MaskedFieldView`). The identity changes with it,
+/// as it already does on Reveal (`.id` above).
+private struct SelectableWhenRevealed: ViewModifier {
+    let revealed: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if revealed { content.textSelection(.enabled) } else { content.textSelection(.disabled) }
     }
 }

@@ -195,16 +195,21 @@ struct CustomFieldGroupSections: View {
     }
 
     @State private var collapsed: Set<String> = []
+
+    /// Collapses or expands a section, from its chevron or its title; remembered per item.
+    private func toggle(_ id: String) {
+        if collapsed.contains(id) { collapsed.remove(id) } else { collapsed.insert(id) }
+        AppDefaults.store.set(Array(collapsed), forKey: "customFieldSections.collapsed." + itemId)
+    }
     @Environment(\.secretGate) private var sectionGate
 
     var body: some View {
         let grouped = CustomFieldsSection.groups(fields, hiding: hiding)
         ForEach(grouped.groups) { group in
-            ItemDetailSection(headerTitle(group), headerActions: {
+            ItemDetailSection(headerTitle(group), onTitleTap: { toggle(group.id) }, headerActions: {
                 HStack(spacing: Spacing.headerGap) {
                     Button {
-                        if collapsed.contains(group.id) { collapsed.remove(group.id) } else { collapsed.insert(group.id) }
-                        AppDefaults.store.set(Array(collapsed), forKey: "customFieldSections.collapsed." + itemId)
+                        toggle(group.id)
                     } label: {
                         Image(systemName: collapsed.contains(group.id) ? "chevron.right" : "chevron.down")
                     }

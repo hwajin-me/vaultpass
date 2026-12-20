@@ -702,8 +702,11 @@ struct ItemDetailSection<Content: View, Actions: View>: View {
     let title: String?
     let actions: Actions
     let content: Content
-    init(_ title: String? = nil, @ViewBuilder headerActions: () -> Actions = { EmptyView() }, @ViewBuilder content: () -> Content) {
+    let onTitleTap: (() -> Void)?
+    init(_ title: String? = nil, onTitleTap: (() -> Void)? = nil, @ViewBuilder headerActions: () -> Actions = { EmptyView() },
+         @ViewBuilder content: () -> Content) {
         self.title = title
+        self.onTitleTap = onTitleTap
         self.actions = headerActions()
         self.content = content()
     }
@@ -711,17 +714,21 @@ struct ItemDetailSection<Content: View, Actions: View>: View {
         #if os(iOS)
         Section { content } header: {
             HStack {
-                if let title {
-                    Text(title).font(Typography.sectionHeader).foregroundStyle(.secondary)
-                        .accessibilityAddTraits(.isHeader)
+                HStack {
+                    if let title {
+                        Text(title).font(Typography.sectionHeader).foregroundStyle(.secondary)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    Spacer()
                 }
-                Spacer()
+                .contentShape(Rectangle())
+                .onTapGesture { onTitleTap?() }
                 actions.labelStyle(.iconOnly).buttonStyle(.borderless)
             }
             .textCase(nil)
         }
         #else
-        NativeDetailSection(title, headerActions: { actions }) { content }
+        NativeDetailSection(title, onTitleTap: onTitleTap, headerActions: { actions }) { content }
         #endif
     }
 }
