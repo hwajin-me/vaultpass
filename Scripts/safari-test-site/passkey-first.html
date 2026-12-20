@@ -1,0 +1,52 @@
+<!doctype html><html lang=ko><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>로그인</title>
+<!-- A news site's sign-in as many Korean sites lay it out: a passkey button first, "또는", then a
+     user name box labelled "아이디 또는 이메일" (autocomplete=username, inputmode=email), the
+     password, a submit button and, outside the form, a "로그인 유지" box bound with form=. A search
+     box in the header and the footer, light and dark colours. Made-up content only. -->
+<style>
+:root{color-scheme:light dark}
+body{font:17px -apple-system;margin:0;background:light-dark(#f6f6f6,#16171a);color:light-dark(#232323,#e6e6e6)}
+header,footer{display:flex;gap:8px;align-items:center;padding:8px 12px}
+header input,footer input{font-size:15px;padding:6px}
+main{display:grid;place-items:start center;padding:16px 12px}
+section{box-sizing:border-box;width:min(392px,100%);padding:28px 24px 22px;border:1px solid light-dark(#d8d8d8,#50545e);border-radius:8px;background:light-dark(#fff,#26282e);box-shadow:0 12px 36px light-dark(rgba(34,40,50,.12),rgba(0,0,0,.32))}
+h1{font-size:1.2rem;text-align:center}
+.options,.field,form{display:grid;gap:8px}
+form{gap:14px}
+.field input{box-sizing:border-box;width:100%;min-height:44px;padding:9px 11px;font-size:17px;border:1px solid light-dark(#d8d8d8,#50545e);border-radius:6px;background:light-dark(#fff,#212327);color:inherit}
+.button{min-height:44px;font-size:16px;border:1px solid light-dark(#000065,#d6dcff);border-radius:6px;background:transparent;color:inherit}
+.primary{background:light-dark(#000065,#d6dcff);color:light-dark(#fff,#161923)}
+.divider{display:flex;align-items:center;gap:10px;margin:8px 0;opacity:.55;font-size:14px}
+.divider::before,.divider::after{content:"";flex:1;border-top:1px solid currentColor}
+.foot{display:flex;justify-content:space-between;margin-top:14px}
+#status{padding:0 12px}
+</style></head>
+<body>
+<header><strong>News</strong><form action=/search method=GET><label for=nav-q hidden>검색</label><input id=nav-q name=q type=search maxlength=20 placeholder=검색></form></header>
+<main><section aria-labelledby=title>
+  <h1 id=title>로그인</h1>
+  <div class=options>
+    <button class="button primary" type=button>패스키로 로그인</button>
+    <p role=status></p>
+    <div class=divider>또는</div>
+  </div>
+  <form id=password-login action=done.html method=GET>
+    <div class=field>
+      <label for=username>아이디 또는 이메일</label>
+      <input id=username name=userid type=text maxlength=50 autocomplete=username inputmode=email value="" autocapitalize=none spellcheck=false required>
+    </div>
+    <div class=field>
+      <label for=current-password>비밀번호</label>
+      <input id=current-password name=password type=password autocomplete=current-password required>
+    </div>
+    <button class=button type=submit>비밀번호로 로그인</button>
+  </form>
+  <div class=foot>
+    <label for=remember><input id=remember form=password-login name=remember type=checkbox checked> 로그인 유지</label>
+    <a href=signup.html>회원가입</a>
+  </div>
+</section></main>
+<p id=status>filled:</p>
+<footer><form action=/search method=GET><label for=footer-q>검색</label><input id=footer-q name=q type=search maxlength=30 placeholder=검색어></form></footer>
+<script src=common.js></script></body></html>

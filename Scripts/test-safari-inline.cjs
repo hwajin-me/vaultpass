@@ -25,15 +25,28 @@ function load({enabled = true, tabURL = 'https://example.com/login', items = [],
                 return {status: 'refused'};
             }
         },
-        // A page script reached through executeScript (bridge.js `__vaultpassPage`): the same answer.
-        scripting: {executeScript: async ({args}) => [{result: await browser.tabs.sendMessage(7, {name: args[0], payload: args[1]})}]},
-        tabs: {get: async id => ({id, url: tab.url, active: tab.active ?? true}), sendMessage: async () => ({status: 'ok'}),
+        // Safari on iPhone may drop a message to the tab while the menu's own question waits, and
+        // hand back a script's promise unawaited: the background must not need either.
+        scripting: {executeScript: async () => [{result: {}}]},
+        tabs: {get: async id => ({id, url: tab.url, active: tab.active ?? true}), sendMessage: async () => undefined,
                onRemoved: {addListener(fn) { browser.removed = fn; }}, onUpdated: {addListener(fn) { browser.updated = fn; }}}
     };
     const context = vm.createContext({browser, URL, setTimeout, clearTimeout, Promise, Error, Array, String, Number, Object, Set, Map,
-                                      Date: {now: () => clock.now}});
+                                      crypto: globalThis.crypto, Date: {now: () => clock.now}});
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../VaultPassiOS/SafariExtension/Resources/background.js'), 'utf8'), context);
-    return {sent, clock, tab, browser, ask: (message, sender) => listener(message, sender)};
+    // The page as inline.js's own page script answers (bridge.js `__vaultpassPage`), and what it was asked.
+    const page = {snapshot: {status: 'ok', snapshot: {document: 'd', sequence: 1}}, fill: {status: 'ok'}, asked: []};
+    const ask = (message, sender) => listener(message, sender);
+    /** As inline.js `converse`: VaultPass's questions to the page answered by the menu's own script. */
+    async function converse(reply, sender = top) {
+        for (let turn = 0; reply?.status === 'page' && turn < 2; turn++) {
+            page.asked.push({name: reply.name, payload: {...reply.payload}});
+            const answer = reply.name === 'vaultpass.snapshot' ? page.snapshot : reply.name === 'vaultpass.fill' ? page.fill : null;
+            reply = await ask({type: 'vaultpass.inline', op: 'page', ticket: reply.ticket, reply: answer}, sender);
+        }
+        return reply;
+    }
+    return {sent, clock, tab, browser, page, ask, converse};
 }
 
 const top = {id: 'ext', tab: {id: 7}, frameId: 0};
@@ -44,27 +57,58 @@ async function signInSteps() {
     const native = message => {
         if (message.action === 'fill') return locked ? {status: 'locked'} : {status: 'step', session: 's1', name: 'vaultpass.snapshot', payload: {}};
         if (message.action === 'step') return native.failStep ? {status: 'empty'} : {status: 'deliver', payload: {assignments: []}, identifierStep: message.item === undefined && !native.passwordPage};
-        if (message.action === 'unlock') return {status: 'unlocked', items: [
+        // Face ID opens the session again.
+        if (message.action === 'unlock') { locked = false; return {status: 'unlocked', items: [
             {id: 'a', name: 'A', username: 'ann', matched: true, refused: ''},
-            {id: 'b', name: 'B', username: 'bob', matched: true, refused: ''}]};
+            {id: 'b', name: 'B', username: 'bob', matched: true, refused: ''}]}; }
         return null;
     };
-    const ask = (bg, op, extra = {}) => bg.ask(Object.assign({type: 'vaultpass.inline', op}, extra), top);
+    const ask = async (bg, op, extra = {}) => bg.converse(await bg.ask(Object.assign({type: 'vaultpass.inline', op}, extra), top));
     let bg = load({reply: native});
     assert.equal((await ask(bg, 'pending')).pending, false, 'nothing waits on an ordinary page');
     assert.ok(!bg.sent.some(m => m.action === 'inlineState'), 'and the native side is not asked');
 
-    // Safari sometimes answers a loaded page's script with nothing: asked again, not a failure.
-    let empty = 2, calls = 0;
-    const sendMessage = bg.browser.tabs.sendMessage;
-    bg.browser.tabs.sendMessage = async (...args) => { calls++; return empty-- > 0 ? undefined : sendMessage(...args); };
-    assert.equal((await ask(bg, 'fill', {item: 'a', kind: 'login'})).status, 'ok', 'two empty answers, then the page');
-    assert.equal(bg.sent.filter(m => m.action === 'step').at(-1).reply.status, 'ok', 'the page’s answer goes to VaultPass');
-    empty = 6; calls = 0;
-    await ask(bg, 'fill', {item: 'a', kind: 'login'});
-    assert.equal(bg.sent.filter(m => m.action === 'step').at(-1).reply, undefined, 'three tries at most, then no answer');
-    assert.equal(calls, 7, 'three tries for the page’s snapshot, each by message and by script, then the fill');
-    bg.browser.tabs.sendMessage = sendMessage;
+    // A tapped fill on a sign-in with both boxes (a passkey button first, as news sites have it):
+    // Safari drops messages to the tab while the menu's question waits, so the page's snapshot and
+    // the fill go through the menu's own script, never by a message to the tab.
+    native.passwordPage = true;
+    const asked = await bg.ask({type: 'vaultpass.inline', op: 'fill', item: 'a', kind: 'login'}, top);
+    assert.equal(asked.status, 'page');
+    assert.equal(asked.name, 'vaultpass.snapshot', 'first the page’s snapshot');
+    const tapped = await bg.converse(asked);
+    assert.equal(tapped.status, 'ok', 'filled although Safari dropped every message to the tab');
+    assert.equal(tapped.step, false);
+    assert.deepEqual(bg.page.asked.map(q => q.name), ['vaultpass.snapshot', 'vaultpass.fill']);
+    const step = bg.sent.filter(m => m.action === 'step').at(-1);
+    assert.equal(step.reply.status, 'ok', 'the page’s answer goes to VaultPass');
+    assert.equal(step.session, 's1');
+    assert.equal(step.url, 'https://example.com/login', 'with Safari’s address of the tab');
+    // One answer per question: a ticket used or never given gets nothing.
+    const steps = bg.sent.filter(m => m.action === 'step').length;
+    for (const ticket of [asked.ticket, 'forged', 7]) {
+        assert.equal((await bg.ask({type: 'vaultpass.inline', op: 'page', ticket, reply: bg.page.snapshot}, top)).status,
+                     ticket === 7 ? 'invalid' : 'failed');
+    }
+    assert.equal(bg.sent.filter(m => m.action === 'step').length, steps, 'and VaultPass is not asked');
+    // The tab went to another site between VaultPass's question and the page's answer: nothing goes on.
+    const moved = await bg.ask({type: 'vaultpass.inline', op: 'fill', item: 'a', kind: 'login'}, top);
+    bg.tab.url = 'https://evil.test/login';
+    assert.equal((await bg.converse(moved)).status, 'failed');
+    assert.equal(bg.sent.filter(m => m.action === 'step').length, steps, 'no step for another site');
+    bg.tab.url = 'https://example.com/login';
+    // No snapshot (the page script is missing): VaultPass is not asked to plan.
+    const none = await bg.ask({type: 'vaultpass.inline', op: 'fill', item: 'a', kind: 'login'}, top);
+    assert.equal((await bg.ask({type: 'vaultpass.inline', op: 'page', ticket: none.ticket, reply: null}, top)).status, 'failed');
+    assert.equal(bg.sent.filter(m => m.action === 'step').length, steps);
+    // The page refused the values (a box replaced meanwhile): not filled.
+    bg.page.fill = {status: 'stale'};
+    assert.equal((await ask(bg, 'fill', {item: 'a', kind: 'login'})).status, 'failed');
+    bg.page.fill = {status: 'ok'};
+    // A tap after Face ID's session closed (the list stayed open a while): Face ID, then the fill.
+    locked = true;
+    assert.equal((await ask(bg, 'fill', {item: 'a', kind: 'login'})).status, 'ok', 'unlocked on the tap, then filled');
+    assert.deepEqual(bg.sent.filter(m => m.action !== 'inlineState').slice(-4).map(m => m.action), ['fill', 'unlock', 'fill', 'step']);
+    native.passwordPage = false;
     bg = load({reply: native});
 
     // The first step: a user name only. The choice is kept for the tab.
@@ -119,7 +163,7 @@ async function signInSteps() {
     // A failed delivery into the page (the box was replaced) keeps the step too.
     bg = load({reply: native});
     await ask(bg, 'fill', {item: 'a', kind: 'login'});
-    bg.browser.tabs.sendMessage = async (_tab, message) => message.name === 'vaultpass.fill' ? {status: 'stale'} : {status: 'ok'};
+    bg.page.fill = {status: 'stale'};
     assert.equal((await ask(bg, 'step')).status, 'failed');
     assert.equal((await ask(bg, 'pending')).pending, true);
 

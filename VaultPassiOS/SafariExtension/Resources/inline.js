@@ -24,7 +24,10 @@
     const MENU_MIN = 140;
     const SIZE = 28;
     // Drawn here, not loaded from the extension: a web-accessible image would let any page detect VaultPass.
-    const KEY_ICON = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%23007aff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3m-3 3 2 2m-4 0 2 2"/></svg>'.replace('%23', '#'));
+    const glyph = shape => 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#007aff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + shape + '</svg>');
+    const KEY_ICON = glyph('<circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3m-3 3 2 2m-4 0 2 2"/>');
+    const CARD_ICON = glyph('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/>');
+    const PERSON_ICON = glyph('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>');
     const text = (key, fallback) => { try { return browser.i18n.getMessage(key) || fallback; } catch { return fallback; } };
     // The ID number a confirmation names (messages.json keys).
     const KIND_NAMES = {'passport-number': 'kindPassport', 'license-number': 'kindLicense', ssn: 'kindSSN', 'kr-rrn': 'kindKRResident',
@@ -38,6 +41,25 @@
     function ask(op, extra = {}) {
         return browser.runtime.sendMessage(Object.assign({type: 'vaultpass.inline', op}, extra))
             .then(reply => reply && typeof reply === 'object' ? reply : {status: 'failed'}, () => ({status: 'failed'}));
+    }
+
+    /* A fill asks the page twice, through this script (background.js `answered`): for its
+       snapshot, then to fill the values VaultPass planned for it. The page script that answers
+       lives in this same isolated world (bridge.js `__vaultpassPage`), out of the page's reach.
+       Not a message from the extension to the tab: Safari on iPhone drops those while this
+       script's own question waits, so such a fill always failed there. */
+    async function converse(reply) {
+        for (let turn = 0; reply.status === 'page' && turn < 2; turn++) {
+            let answer = null;
+            try {
+                const page = globalThis.__vaultpassPage;
+                answer = typeof page === 'function' ? await page({name: reply.name, payload: reply.payload}) : null;
+            } catch { answer = null; }
+            // The values are in the page now (or nowhere): this script keeps no copy.
+            if (reply.payload && typeof reply.payload === 'object') for (const key of Object.keys(reply.payload)) delete reply.payload[key];
+            reply = await ask('page', {ticket: reply.ticket, reply: answer && typeof answer === 'object' ? answer : null});
+        }
+        return reply.status === 'page' ? {status: 'failed'} : reply;
     }
 
     /* field-kind:start — the same text in vaultpass-page.js and the iOS inline.js
@@ -218,14 +240,36 @@
             .icon { position: fixed; width: ${SIZE}px; height: ${SIZE}px; border: 0; border-radius: 8px; padding: 0;
                 background: rgba(120,120,128,.16) center/18px no-repeat; cursor: pointer;
                 background-image: url("${KEY_ICON}"); -webkit-tap-highlight-color: transparent; }
-            .menu { position: fixed; min-width: 220px; max-width: 320px; border-radius: 14px; padding: 6px 0; margin: 0;
-                list-style: none; font: 15px -apple-system, system-ui; color: CanvasText; background: Canvas;
-                box-shadow: 0 8px 30px rgba(0,0,0,.25); -webkit-backdrop-filter: blur(20px);
-                overflow-y: auto; overscroll-behavior: contain; }
-            .menu button { display: block; width: 100%; text-align: start; border: 0; background: none; padding: 10px 14px;
-                font: inherit; color: inherit; }
-            .menu .detail { display: block; font-size: 13px; opacity: .6; }
-            .menu .note { padding: 10px 14px; opacity: .7; }
+            /* A compact, system-styled list. Its own colours for light and dark: the host resets
+               everything (all: initial), so Canvas would stay light on a dark page. Secondary text
+               keeps 4.5:1 contrast on both surfaces (WCAG AA). */
+            .menu { --surface: #fff; --ink: #000; --muted: #6c6c70; --line: rgba(60,60,67,.18); --press: rgba(120,120,128,.16);
+                --accent: #007aff; --shadow: 0 6px 20px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08);
+                position: fixed; box-sizing: border-box; min-width: 220px; max-width: min(320px, calc(100vw - 16px));
+                border-radius: 12px; padding: 4px 0; margin: 0; list-style: none; color-scheme: light dark;
+                font: 15px/1.25 -apple-system, system-ui, sans-serif; color: var(--ink); background: var(--surface);
+                border: .5px solid var(--line); box-shadow: var(--shadow); overflow-y: auto; overscroll-behavior: contain; }
+            @media (prefers-color-scheme: dark) {
+                .menu { --surface: #2c2c2e; --ink: #fff; --muted: #aeaeb2; --line: rgba(255,255,255,.14); --press: rgba(120,120,128,.32);
+                    --accent: #0a84ff; --shadow: 0 6px 20px rgba(0,0,0,.5), 0 1px 3px rgba(0,0,0,.3); }
+            }
+            .menu li + li { border-top: .5px solid var(--line); }
+            /* 44 px rows: Apple's smallest comfortable touch target. */
+            .menu button { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 100%; min-height: 44px;
+                text-align: start; border: 0; border-radius: 0; background: none; padding: 7px 12px; margin: 0;
+                font: inherit; color: inherit; -webkit-tap-highlight-color: transparent; cursor: pointer; }
+            .menu button:active { background: var(--press); }
+            .menu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+            .menu .glyph { flex: none; width: 18px; height: 18px; background: center/18px no-repeat; }
+            .menu .glyph.login { background-image: url("${KEY_ICON}"); }
+            .menu .glyph.card { background-image: url("${CARD_ICON}"); }
+            .menu .glyph.identity { background-image: url("${PERSON_ICON}"); }
+            .menu .text { display: flex; flex-direction: column; min-width: 0; }
+            .menu .name, .menu .detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            .menu .detail { font-size: 13px; color: var(--muted); }
+            .menu .note { padding: 10px 12px; font-size: 13px; color: var(--muted); }
+            /* A confirmation names what goes to which site: read in full, not faded. */
+            .menu .note.ask { font-size: 15px; color: var(--ink); }
         `;
         const icon = document.createElement('button');
         icon.className = 'icon';
@@ -361,13 +405,23 @@
                     const button = document.createElement('button');
                     button.type = 'button';
                     button.setAttribute('role', 'menuitem');
-                    button.textContent = row.name;
+                    // The kind's small picture (decorative: the name says what the row is).
+                    const picture = document.createElement('span');
+                    picture.className = 'glyph ' + (row.kind === 'login' ? 'login' : row.kind === 'card' ? 'card' : 'identity');
+                    picture.setAttribute('aria-hidden', 'true');
+                    const words = document.createElement('span');
+                    words.className = 'text';
+                    const name = document.createElement('span');
+                    name.className = 'name';
+                    name.textContent = row.name;
+                    words.append(name);
                     if (row.username) {
                         const detail = document.createElement('span');
                         detail.className = 'detail';
                         detail.textContent = row.username;
-                        button.append(detail);
+                        words.append(detail);
                     }
+                    button.append(picture, words);
                     button.addEventListener('click', event => { if (event.isTrusted && safe(event)) choose(row); });
                     li.append(button);
                     return li;
@@ -387,7 +441,7 @@
     /** A card or ID number: what goes to which site, then a second tap once the list stood still. */
     function confirmChoice(row) {
         const question = document.createElement('li');
-        question.className = 'note';
+        question.className = 'note ask';
         const what = text(KIND_NAMES[row.kind] || 'kindNumber', 'ID number');
         // split/join, not replace: an item name may hold `$&` and the like.
         question.textContent = text(row.kind === 'card' ? 'inlineConfirmCard' : 'inlineConfirmNumber',
@@ -415,8 +469,8 @@
         const target = field;
         hide();
         try {
-            const reply = await ask('fill', row.field ? {item: row.id, kind: row.kind, confirmed, field: row.field}
-                                                      : {item: row.id, kind: row.kind, confirmed});
+            const reply = await converse(await ask('fill', row.field ? {item: row.id, kind: row.kind, confirmed, field: row.field}
+                                                                      : {item: row.id, kind: row.kind, confirmed}));
             // A card or ID number: VaultPass asks first, then the second tap confirms (`confirmChoice`).
             // Asked again too when a confirmation came too late (VaultPass forgets it after 30 s).
             if (reply.status === 'confirm' && target?.isConnected) {
@@ -466,7 +520,7 @@
             scheduled = false;
             if (!stepWatch || !stepField()) return;
             stop();
-            ask('step').then(reply => {
+            ask('step').then(converse).then(reply => {
                 // A box still settling, or VaultPass busy: a few more tries, a second apart.
                 if ((reply.status === 'failed' || reply.status === 'busy') && ++stepTries < STEP_TRIES) setTimeout(watchStep, 1000);
                 // Loaded in a background tab: once the user shows it.

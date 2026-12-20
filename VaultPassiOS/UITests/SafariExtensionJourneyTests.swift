@@ -111,6 +111,7 @@ final class SafariExtensionJourneyTests: XCTestCase {
         let option = web.buttons.containing(NSPredicate(format: "label CONTAINS %@", row)).firstMatch
         XCTAssertTrue(option.waitForExistence(timeout: 10), "row \(row)", file: file, line: line)
         let listed = Date().timeIntervalSince(start)
+        shoot(safari, "list in \(field)")
         // The list counts a tap only once it stood still (clickjacking guard).
         Thread.sleep(forTimeInterval: 0.8)
         press(option)
@@ -172,5 +173,19 @@ final class SafariExtensionJourneyTests: XCTestCase {
         note(timings.sorted { $0.key < $1.key }.map { "\($0.key): \(String(format: "%.2f", $0.value)) s" }.joined(separator: "\n"), "icon tap → list")
         // The list should open well within the Face ID-free session's budget.
         for (name, seconds) in timings { XCTAssertLessThan(seconds, 5, "\(name) list took \(seconds) s") }
+    }
+
+    /// A sign-in that offers a passkey first ("패스키로 로그인", "또는"), then a user name box with
+    /// autocomplete=username and inputmode=email, the password and, outside the form, a "로그인 유지"
+    /// box bound with form=: the login chosen in the user name box fills both boxes.
+    func testInFieldMenuFillsAPasskeyFirstSignIn() throws {
+        enableExtension()
+        open("passkey-first.html")
+        shoot(safari, "passkey-first page")
+        choose(field: "아이디 또는 이메일", row: "Test Site")
+        let filled = status("userid=alice@example.test") && status("password=len14")
+        shoot(safari, "passkey-first after the tap")
+        if !filled { note(safari.webViews.firstMatch.debugDescription, "page tree") }
+        XCTAssertTrue(filled, "user name and password filled")
     }
 }

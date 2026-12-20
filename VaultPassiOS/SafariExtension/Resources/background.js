@@ -4,7 +4,8 @@
    rechecked before each step, so a page that navigates away mid-fill gets nothing. The
    native side (SafariWebVaultSession) unlocks with Face ID, lists names and usernames only,
    and checks the address again before any value leaves the vault; the fill itself goes the
-   popup's way (snapshot, native plan, `vaultpass.fill`). Cards and ID numbers go to the native
+   popup's way (snapshot, native plan, `vaultpass.fill`), with the page's part answered by the
+   content script that asked (`answered` below). Cards and ID numbers go to the native
    side only with `confirmed`, set by inline.js after a second tap that names them. Nothing runs while the setting
    "Show VaultPass in form fields" is off. */
 'use strict';
@@ -66,9 +67,16 @@ function navigated(tabId, url) {
 }
 // Rows kept for each later kind of a list (an e-mail box's identities), so many logins cannot hide them.
 const RESERVED = 3;
-// `toPage`: Safari's empty answers to a loaded page are rare and immediate; three tries 150 ms apart.
-const PAGE_TRIES = 3, PAGE_RETRY = 150;
 const KINDS = new Set(Object.values(LISTS).flat());
+/* A fill's two questions to the page (its snapshot, then the values), one per tab. Each is
+   answered by the content script that asked for the fill, which reaches the page script in its
+   own isolated world (inline.js `converse`, bridge.js `__vaultpassPage`), with a ticket good for
+   one answer within PAGE_LIFETIME. Not a message to the tab: Safari on iPhone answers those with
+   nothing while that same script's own question waits, which is exactly when a fill asks, and
+   executeScript needs host access and may hand back the page script's promise unawaited. The
+   page's snapshot and the plan are checked natively as before (origin, session, one use). */
+const PAGE_LIFETIME = 10000;
+const questions = new Map();
 
 function sendNative(message) {
     const runtime = globalThis.chrome?.runtime;
@@ -156,59 +164,59 @@ async function open(at, wanted) {
     return {status: items.length ? 'ok' : 'empty', items};
 }
 
-/** A message to the page's top frame. Safari sometimes answers at once with nothing, as if no
-    listener were there, though the page's script is loaded (seen in the Simulator while the menu's
-    own question waits): asked again through executeScript, then again, a few times, on the same
-    page only. Filling twice is harmless (the same values; a changed page answers "stale"). */
-async function toPage(at, message) {
-    for (let attempt = 0; ; attempt++) {
-        let reply = await bounded(browser.tabs.sendMessage(at.tab, message, {frameId: 0}), 10000);
-        if (reply === undefined || reply === null) {
-            if ((await same(at)).url !== at.url) throw Error('expired');
-            // The same question through the page script's isolated world (bridge.js `__vaultpassPage`);
-            // without host access for the tab it fails, and the next try asks by message again.
-            const ran = await bounded(browser.scripting.executeScript({target: {tabId: at.tab, frameIds: [0]},
-                func: (name, payload) => globalThis.__vaultpassPage?.({name, payload}), args: [message.name, message.payload]}), 10000)
-                .catch(() => null);
-            // Only a page script's own answer counts (an un-awaited promise would arrive as {}).
-            const result = ran?.[0]?.result;
-            reply = typeof result?.status === 'string' ? result : undefined;
-        }
-        if (reply !== undefined && reply !== null) return reply;
-        if (attempt + 1 >= PAGE_TRIES) return reply;
-        await new Promise(resolve => setTimeout(resolve, PAGE_RETRY));
-        // Asked again only on the very page VaultPass checked: a route change within the site
-        // (pushState) between tries ends it, so a fill never lands on a page it was not made for.
-        if ((await same(at)).url !== at.url) throw Error('expired');
-    }
+/** One question to the page for the content script that asked: kept for its single answer. */
+function question(at, job, name, payload) {
+    const ticket = crypto.randomUUID();
+    questions.set(at.tab, Object.assign(job, {ticket, at, asked: Date.now()}));
+    return {status: 'page', ticket, name, payload};
 }
 
 async function fill(at, item, kind, confirmed, field, automatic = false) {
     const extra = Object.assign({item, confirmed}, field ? {field} : {}, automatic ? {automatic} : {});
     let reply = await native(request('fill', at, kind, extra));
+    // A tap after Face ID's session closed (the list stayed open past a minute): Face ID again, as
+    // the list asks for it. A fill without a tap (`automatic`) never shows a prompt.
+    if (reply.status === 'locked' && !automatic) {
+        const unlocked = await native(request('unlock', at, kind, field ? {field} : {}), 75000);
+        if (unlocked.status === 'unlocked') {
+            await same(at);
+            reply = await native(request('fill', at, kind, extra));
+        }
+    }
     // A card or ID number: the menu shows what goes where; the native side remembers it asked.
     if (reply.status === 'confirm') return {status: 'confirm'};
     if (reply.status !== 'step' || typeof reply.session !== 'string') {
         return {status: reply.status === 'locked' ? 'locked' : reply.status === 'refused' ? 'refused' : 'failed'};
     }
     await same(at);
-    const snapshot = await toPage(at, {name: reply.name, payload: reply.payload});
-    const checked = await same(at);
-    reply = await native(request('step', checked, kind, field ? {session: reply.session, reply: snapshot, field} : {session: reply.session, reply: snapshot}));
-    if (reply.status !== 'deliver' || !reply.payload) return {status: 'failed'};
-    await same(at);
-    const payload = reply.payload;
-    const identifierStep = reply.identifierStep === true;
-    try {
-        const result = await toPage(at, {name: 'vaultpass.fill', payload});
-        const ok = result?.status === 'ok';
-        if (kind === 'login') {
-            if (ok && identifierStep) remember(at, item, automatic);
-            // A failed automatic try keeps the step for another (nextStep); a tapped fill replaces it.
-            else if (ok || !automatic) steps.delete(at.tab);
-        }
-        return {status: ok ? 'ok' : 'failed', step: ok && identifierStep};
-    } finally { for (const key of Object.keys(payload)) delete payload[key]; }
+    return question(at, {stage: 'snapshot', session: reply.session, item, kind, field, automatic}, reply.name, reply.payload);
+}
+
+/** The page's answer to a fill's question (`question`): the snapshot goes to the native plan, whose
+    values the page is then asked to fill; the fill's own answer ends it. */
+async function answered(at, message) {
+    const job = questions.get(at.tab);
+    // One answer per ticket, in time, from the site VaultPass asked (Safari's address of the tab now).
+    if (!job || job.ticket !== message.ticket) return {status: 'failed'};
+    questions.delete(at.tab);
+    if (Date.now() - job.asked > PAGE_LIFETIME || at.origin !== job.at.origin) return {status: 'failed'};
+    const reply = message.reply && typeof message.reply === 'object' && !Array.isArray(message.reply) ? message.reply : null;
+    if (job.stage === 'snapshot') {
+        if (!reply) return {status: 'failed'};
+        const field = job.field ? {field: job.field} : {};
+        const planned = await native(request('step', at, job.kind, Object.assign({session: job.session, reply}, field)));
+        if (planned.status !== 'deliver' || !planned.payload || typeof planned.payload !== 'object') return {status: 'failed'};
+        await same(at);
+        return question(at, {stage: 'fill', item: job.item, kind: job.kind, automatic: job.automatic, identifierStep: planned.identifierStep === true},
+                        'vaultpass.fill', planned.payload);
+    }
+    const ok = reply?.status === 'ok';
+    if (job.kind === 'login') {
+        if (ok && job.identifierStep) remember(at, job.item, job.automatic);
+        // A failed automatic try keeps the step for another (nextStep); a tapped fill replaces it.
+        else if (ok || !job.automatic) steps.delete(at.tab);
+    }
+    return {status: ok ? 'ok' : 'failed', step: ok && job.identifierStep};
 }
 
 /** The next step's password box is on the page (inline.js saw it): fill it while Face ID's session is open. */
@@ -223,10 +231,9 @@ async function nextStep(at) {
     // Not this page's login (another subdomain's, or one that asks for the master password): ended.
     if (result.status === 'refused') { steps.delete(at.tab); return {status: 'none'}; }
     // Failed (busy, a box still appearing): kept for another try within the step's limits.
-    if (result.status !== 'ok') return {status: 'failed'};
-    // Filled. Another user name step after this one (result.step) was remembered by fill().
-    if (!result.step) steps.delete(at.tab);
-    return {status: 'ok'};
+    // Otherwise the page's questions follow; `answered` ends the step or keeps it for a further
+    // user name step.
+    return result.status === 'page' ? result : {status: 'failed'};
 }
 
 async function handle(message, sender) {
@@ -252,6 +259,7 @@ async function handle(message, sender) {
         if (!(await enabled())) { steps.delete(at.tab); return {status: 'off'}; }
         if (message.op === 'open' && Object.hasOwn(LISTS, message.kind)) return await open(at, message.kind);
         if (message.op === 'step') return await nextStep(at);
+        if (message.op === 'page' && typeof message.ticket === 'string' && message.ticket.length <= 64) return await answered(at, message);
         if (message.op === 'fill' && typeof message.item === 'string' && message.item.length <= 128 && KINDS.has(message.kind)) {
             const field = message.field === 'email' && message.kind === 'identity' ? 'email' : undefined;
             return await fill(at, message.item, message.kind, message.confirmed === true, field);
@@ -261,9 +269,9 @@ async function handle(message, sender) {
 }
 
 browser.runtime.onMessage.addListener((message, sender) => {
-    if (!message || message.type !== 'vaultpass.inline' || !['state', 'open', 'fill', 'pending', 'step'].includes(message.op)) return;
+    if (!message || message.type !== 'vaultpass.inline' || !['state', 'open', 'fill', 'pending', 'step', 'page'].includes(message.op)) return;
     if (sender.id !== browser.runtime.id || !sender.tab || !Number.isInteger(sender.tab.id) || sender.frameId !== 0) return;
     return handle(message, sender).catch(() => ({status: 'failed'}));
 });
-browser.tabs.onRemoved?.addListener(tab => steps.delete(tab));
+browser.tabs.onRemoved?.addListener(tab => { steps.delete(tab); questions.delete(tab); });
 browser.tabs.onUpdated?.addListener((tabId, change) => navigated(tabId, change?.url));

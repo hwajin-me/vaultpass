@@ -21,6 +21,12 @@
   custom field section. Clicking an imported one copies the account; a linked login's password stays
   copyable under its row.
 - The "Copied" notice is larger.
+- iPhone and iPad: choosing a login in the in-field menu could end in "VaultPass could not fill this
+  page" (for example on sign-ins that offer a passkey first), because Safari dropped VaultPass's
+  questions to the page while the menu waited for the fill. The menu now asks the page itself. A tap
+  after Face ID's session has closed asks for Face ID again instead of failing. The menu is also
+  smaller and follows dark mode: a dark or white card with a thin border and soft shadow, 15-point
+  names and 13-point usernames, and a small key, card or person icon on each row.
 - The Mac sidebar and item list no longer redraw on every click, keystroke or copy elsewhere in the
   window, which made selecting items, scrolling and resizing slower.
 - New custom field types: Base64 (shows the decoded text on request), UUID (with Generate), Japanese

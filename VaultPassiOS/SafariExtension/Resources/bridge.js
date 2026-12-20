@@ -24,7 +24,7 @@
         });
     };
     browser.runtime.onMessage.addListener(page);
-    // The same, for `browser.scripting.executeScript` (background.js `toPage`), which runs in this
-    // isolated world: never reachable from the page's own scripts.
+    // The same, for the in-field menu (inline.js `converse`), which runs in this isolated world:
+    // never reachable from the page's own scripts.
     Object.defineProperty(globalThis, '__vaultpassPage', {value: page});
 })();
