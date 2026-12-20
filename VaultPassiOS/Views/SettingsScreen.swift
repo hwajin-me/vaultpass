@@ -375,11 +375,13 @@ private struct AppearanceSettings: View {
 
 private struct SyncSettings: View {
     @ObservedObject var settings: SettingsSyncViewModel
+    /// A partly readable item opened from the problem list (Settings has no vault routes).
+    @State private var openedItem: String?
     @ObservedObject var vault: VaultBrowserViewModel
 
     var body: some View {
         Form {
-            SyncAlertsSection(vault: vault, settings: settings)
+            SyncAlertsSection(vault: vault, settings: settings, openItem: { openedItem = $0.id })
             Section("Vault") {
                 SyncStatusView(viewModel: vault)
                 Button("Sync Now") { Task { await vault.syncNow() } }.disabled(!vault.canSync)
@@ -390,5 +392,6 @@ private struct SyncSettings: View {
             }
             SettingsSyncSection(viewModel: settings)
         }
+        .navigationDestination(item: $openedItem) { ItemDetailScreen(vault: vault, itemID: $0) }
     }
 }

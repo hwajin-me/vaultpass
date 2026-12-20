@@ -550,6 +550,14 @@ final class VaultJourneyTests: XCTestCase {
         XCTAssertTrue(app.buttons["Reconnect"].exists)
         XCTAssertTrue(app.buttons["Discard…"].exists)
         shoot("sync-problem-details")
+        // Unreadable items: named when possible, opened to fix, or deleted when nothing is readable.
+        expect(app.staticTexts["Gamma No Seed"].firstMatch, "Partly readable item")
+        XCTAssertTrue(app.staticTexts["Unreadable Card · 5e1f00aa"].exists)
+        XCTAssertFalse(app.buttons["Delete…"].firstMatch.isEnabled, "Offline: nothing can be deleted")
+        shoot("sync-problem-unreadable")
+        app.buttons["Open"].firstMatch.tap()
+        expect(app.buttons["Edit"].firstMatch, "Opened item")
+        shoot("sync-problem-opened")
     }
 
     func testLinkedSignInLayoutFolderIconAndNeverLock() {

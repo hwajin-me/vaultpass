@@ -24,7 +24,8 @@ struct GlassSurface<S: Shape>: ViewModifier {
     func body(content: Content) -> some View {
         if reduceTransparency || contrast == .increased {
             content
-                .background(Color.platformControlBackground, in: shape)
+                // A tinted control keeps its color, so its white label stays readable.
+                .background(tint ?? Color.platformControlBackground, in: shape)
                 .overlay { shape.stroke(Color.platformSeparator, lineWidth: Spacing.lockFieldBorder) }
         } else {
             content.glassEffect(Glass.regular.tint(tint).interactive(interactive), in: shape)

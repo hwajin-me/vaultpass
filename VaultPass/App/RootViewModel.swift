@@ -175,6 +175,13 @@ final class RootViewModel: ObservableObject {
                 if UITestFixtures.hasSyncProblem {
                     self.vaultBrowserVM.markOfflineReadOnly()
                     self.vaultBrowserVM.pendingPasskeyIssues = [PendingPasskeyIssue(id: UUID(), reason: "rejected")]
+                    // One partly readable sample item and one that cannot be read at all.
+                    self.vaultBrowserVM.decryptionFailures = [
+                        CipherDecryptionFailure(cipherID: "gamma", cipherType: 1, isOrganization: false,
+                                                reason: "partialDecryption", failedFieldNames: ["notes"]),
+                        CipherDecryptionFailure(cipherID: "5e1f00aa-0000-4000-8000-000000000000", cipherType: 3,
+                                                isOrganization: false, reason: "macMismatch", failedFieldNames: [])]
+                    self.vaultBrowserVM.failedDecryptionCount = 1
                 }
                 if UITestFixtures.staysOnSync { self.screen = .syncing(message: "Syncing vault…"); return }
 

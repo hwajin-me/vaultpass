@@ -184,6 +184,11 @@ struct SyncAlertsSection: View {
     var openApplePasswords: (() -> Void)?
     @State private var retrying: PendingPasskeyIssue?
     @State private var discarding: PendingPasskeyIssue?
+    /// Opens a partly readable item where it can be fixed; nil where nothing can show it.
+    var openItem: ((VaultItem) -> Void)?
+    @State private var showsFailures: Bool?
+    @State private var deletingUnreadable: String?
+    @State private var deleteError: String?
 
     var body: some View {
         let alerts = vault.syncAlerts
@@ -214,6 +219,19 @@ struct SyncAlertsSection: View {
                 Button("Discard", role: .destructive) { Task { await vault.discardSyncIssue(issue.id) } }
                 Button("Cancel", role: .cancel) {}
             }
+            .alert("Delete this item for good?", isPresented: Binding(get: { deletingUnreadable != nil },
+                                                                     set: { if !$0 { deletingUnreadable = nil } }),
+                   presenting: deletingUnreadable) { id in
+                Button("Delete", role: .destructive) {
+                    Task { deleteError = await vault.deleteUnreadable(id: id) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("It can’t be read here, so it can’t go to Trash. It is removed from your account on every device and can’t be restored.")
+            }
+            .alert("Couldn’t delete the item", isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(deleteError ?? "") }
         }
     }
 
@@ -258,18 +276,43 @@ struct SyncAlertsSection: View {
         Button(title) { Task { await vault.syncNow() } }.modifier(AlertActionStyle()).disabled(!vault.canSync)
     }
 
-    /// Folded: a damaged organization key can make hundreds of items unreadable.
+    /// Folded when long: a damaged organization key can make hundreds of items unreadable.
     @ViewBuilder private func failures(_ list: [CipherDecryptionFailure]) -> some View {
         if !list.isEmpty {
-            DisclosureGroup("Details") {
-                ForEach(Array(list.prefix(50).enumerated()), id: \.offset) { _, failure in
-                    Text(SyncIssueDiagnostics.text(failure)).font(Typography.listSubtitle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+            DisclosureGroup(isExpanded: Binding(get: { showsFailures ?? (list.count <= 5) }, set: { showsFailures = $0 })) {
+                ForEach(list.prefix(50), id: \.cipherID) { failure in failureRow(failure) }
                 if list.count > 50 { Text("And \(list.count - 50) more.").font(Typography.listSubtitle) }
+            } label: {
+                Text(list.count == 1 ? "1 item" : "\(list.count) items").font(Typography.listSubtitle)
             }
-            .font(Typography.listSubtitle)
             Button("Copy Details") { vault.copy(vault.syncIssueDetails, label: "Sync diagnostics") }.modifier(AlertActionStyle())
         }
+    }
+
+    /// Which item it is and what can be done: a partly readable item opens to be fixed or moved to
+    /// Trash; one that cannot be read at all can only be deleted for good.
+    private func failureRow(_ failure: CipherDecryptionFailure) -> some View {
+        let item = vault.item(withID: failure.cipherID)
+        return VStack(alignment: .leading, spacing: Spacing.compact) {
+            Text(item?.name ?? Self.unnamedTitle(failure)).font(Typography.listTitle)
+            Text(SyncIssueDiagnostics.text(failure)).font(Typography.listSubtitle).foregroundStyle(.secondary)
+            HStack {
+                if let item, let openItem {
+                    Button("Open") { openItem(item) }.modifier(AlertActionStyle())
+                } else if item == nil {
+                    Button("Delete…", role: .destructive) { deletingUnreadable = failure.cipherID }
+                        .modifier(AlertActionStyle()).disabled(vault.isReadOnly)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AccessibilityID.Settings.unreadableItem(failure.cipherID))
+    }
+
+    /// The name could not be read either: the type and the start of the server ID tell items apart.
+    nonisolated static func unnamedTitle(_ failure: CipherDecryptionFailure) -> String {
+        let type = [1: "Login", 2: "Secure Note", 3: "Card", 4: "Identity", 5: "SSH Key"][failure.cipherType] ?? "Item"
+        return "Unreadable \(type) · \(failure.cipherID.prefix(8))"
     }
 }

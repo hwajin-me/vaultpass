@@ -160,6 +160,22 @@ extension VaultBrowserViewModel {
         }
     }
 
+    /// Deletes an item the last sync could not decrypt, then syncs so the problem list updates.
+    /// Only IDs from that list are accepted. Returns why it failed, shown where it was asked.
+    func deleteUnreadable(id: String) async -> String? {
+        guard decryptionFailures.contains(where: { $0.cipherID == id }) else { return "This item is no longer in the list." }
+        guard !isReadOnly else { return VaultAccessError.readOnly.localizedDescription }
+        do {
+            try await permanentDeleteUseCase.deleteUnreadable(id: id)
+            logger.info("Unreadable item deleted: \(id, privacy: .public)")
+            await syncNow()
+            return nil
+        } catch {
+            logger.error("Deleting unreadable item \(id, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            return error.localizedDescription
+        }
+    }
+
     /// Permanently deletes the trashed item with `id`.
     ///
     /// The item must already be in Trash (`isDeleted == true`). Calls `DELETE /ciphers/{id}`

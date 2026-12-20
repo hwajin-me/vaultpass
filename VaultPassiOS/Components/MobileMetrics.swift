@@ -12,6 +12,8 @@ enum MobileMetrics {
     static let headerIcon: CGFloat = 72
     static let tileHeight: CGFloat = 84
     static let cardCorner: CGFloat = 16
+    /// One height for every field and button of the sign-in and unlock forms, so they line up.
+    static let authControl: CGFloat = 52
     static let pageMargin: CGFloat = 20
     static let lockIcon: CGFloat = 88
     /// Login and unlock forms stay readable on iPad.

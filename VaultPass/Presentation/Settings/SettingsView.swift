@@ -210,6 +210,10 @@ private struct SettingsSplitView: View {
                     if let vault {
                         SyncAlertsSection(vault: vault, settings: settingsSync, openApplePasswords: credentialExchange.map { exchange in
                             { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true); exchange.open(.appleSync) }
+                        }, openItem: { item in
+                            vault.sidebarSelection = .allItems
+                            vault.itemSelection = item
+                            openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true)
                         })
                     }
                     Section("Vault") {

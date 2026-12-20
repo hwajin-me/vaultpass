@@ -60,7 +60,25 @@ private struct AuthFields<Content: View>: View {
 
 private extension View {
     func authField() -> some View {
-        padding(.horizontal, MobileMetrics.rowGap).frame(minHeight: MobileMetrics.touchTarget + MobileMetrics.labelGap * 2)
+        padding(.horizontal, MobileMetrics.rowGap).frame(minHeight: MobileMetrics.authControl)
+    }
+}
+
+/// The buttons of the sign-in and unlock forms: full width, the fields' height and corner, so
+/// fields and buttons read as one column. The main action is tinted; the others are plain glass.
+private struct AuthButtonStyle: ButtonStyle {
+    var prominent = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: MobileMetrics.cardCorner, style: .continuous)
+        configuration.label
+            .font(prominent ? .headline : .body.weight(.medium))
+            .foregroundStyle(prominent ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
+            .frame(maxWidth: .infinity, minHeight: MobileMetrics.authControl)
+            .contentShape(shape)
+            .glassSurface(shape, interactive: true, tint: prominent && isEnabled ? .accentColor : nil)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.5)
     }
 }
 
@@ -84,11 +102,8 @@ private struct AuthButton: View {
                 else if let symbol { Label(title, systemImage: symbol) }
                 else { Text(title) }
             }
-            .font(.headline)
-            .frame(maxWidth: .infinity, minHeight: MobileMetrics.touchTarget - MobileMetrics.rowGap)
         }
-        .buttonStyle(.glassProminent)
-        .controlSize(.large)
+        .buttonStyle(AuthButtonStyle(prominent: true))
     }
 }
 
@@ -119,9 +134,8 @@ struct LoginScreen: View {
                 demo = true
             } label: {
                 Label("Try Demo", systemImage: "play.circle")
-                    .frame(maxWidth: .infinity, minHeight: 36)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(AuthButtonStyle())
             .disabled(busy)
             .accessibilityIdentifier("login.demo")
             AuthFields(isError: model.errorMessage != nil) {
@@ -260,9 +274,7 @@ struct UnlockScreen: View {
                     .accessibilityIdentifier(AccessibilityID.Unlock.unlockButton)
                 if model.biometricUnlockAvailable {
                     Button("Unlock with \(Biometry.name)", systemImage: Biometry.symbol) { model.requestBiometricUnlock() }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
-                        .frame(minHeight: MobileMetrics.touchTarget)
+                        .buttonStyle(AuthButtonStyle())
                         .disabled(busy)
                 }
                 // Works without the password: sample data in memory, nothing of the locked vault.
@@ -271,9 +283,9 @@ struct UnlockScreen: View {
                     model.password = ""
                     demo = true
                 } label: {
-                    Label("Try Demo", systemImage: "play.circle").frame(maxWidth: .infinity, minHeight: 36)
+                    Label("Try Demo", systemImage: "play.circle")
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(AuthButtonStyle())
                 .disabled(busy)
                 .accessibilityIdentifier(AccessibilityID.Unlock.demoButton)
             }
@@ -333,12 +345,13 @@ struct UnlockScreen: View {
                         Text(host).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
+                Spacer(minLength: Spacing.headerGap)
                 Image(systemName: "chevron.down").imageScale(.small).foregroundStyle(.secondary)
             }
             .foregroundStyle(Color.primary)
             .padding(.horizontal, MobileMetrics.rowGap)
-            .frame(minHeight: MobileMetrics.touchTarget)
-            .glassSurface(Capsule(), interactive: true)
+            .frame(maxWidth: .infinity, minHeight: MobileMetrics.authControl, alignment: .leading)
+            .glassSurface(RoundedRectangle(cornerRadius: MobileMetrics.cardCorner, style: .continuous), interactive: true)
         }
         .disabled(busy)
         .accessibilityLabel("Account: \(accounts.active?.accessibilityDescription ?? model.email)")

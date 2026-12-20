@@ -62,6 +62,7 @@ nonisolated enum AccessibilityID {
 
     enum Settings {
         static let neverLock = "settings.neverLock"
+        static func unreadableItem(_ id: String) -> String { "settings.unreadable.\(id)" }
         static let detailLayout = "settings.detailLayout"
         static let changeOrder = "item.changeOrder"
         static let signInAccount = "item.signInAccount"

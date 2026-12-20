@@ -357,6 +357,25 @@ extension VaultRepositoryImpl {
         logger.info("Vault item permanently deleted: \(id, privacy: .public)")
     }
 
+    /// Permanently deletes a cipher the last sync could not decrypt.
+    ///
+    /// - Security goal: lets the user remove a damaged item that no client can show, without
+    ///   sending anything but its ID. The server still enforces delete permissions.
+    /// - Intentionally not done: no Trash step. Trash would hide it again, as it cannot be read.
+    ///   A readable item is refused so this can never skip Trash for one.
+    func deleteUnreadableItem(id: String) async throws {
+        let generation = sessionGeneration
+        let lease = try await acquireItem(id, generation: generation)
+        defer { releaseItem(lease) }
+        guard generation == sessionGeneration else { throw VaultError.vaultLocked }
+        try await accessState?.requireWritable()
+        guard !items.contains(where: { $0.id == id }) else { throw VaultError.readOnlyItem }
+        try await apiClient.permanentDeleteCipher(id: id)
+        guard generation == sessionGeneration else { throw VaultError.vaultLocked }
+        await dropKey(for: id, generation: generation)
+        logger.info("Unreadable vault item permanently deleted: \(id, privacy: .public)")
+    }
+
     /// Restores the trashed item with `id` by calling `PUT /api/ciphers/{id}/restore`.
     ///
     /// - Security goal: same as `deleteItem` — only the cipher ID is sent; no key material.

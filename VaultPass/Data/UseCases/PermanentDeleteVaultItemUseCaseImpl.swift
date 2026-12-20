@@ -12,4 +12,8 @@ final class PermanentDeleteVaultItemUseCaseImpl: PermanentDeleteVaultItemUseCase
     func execute(id: String) async throws {
         try await repository.permanentDeleteItem(id: id)
     }
+
+    func deleteUnreadable(id: String) async throws {
+        try await repository.deleteUnreadableItem(id: id)
+    }
 }

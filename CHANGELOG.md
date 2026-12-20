@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Unreadable items in Settings > Sync now show which item each one is (its name, or its type and the start of its ID)
+  and what to do: a partly readable item opens to be fixed; one that cannot be read at all can be deleted for good.
+- iPhone and iPad sign-in and lock screens: fields, the account button and every button share one height, width and
+  corner shape; Unlock is the only tinted button.
+- App Store Connect no longer asks the export compliance questions for each build: the answer is in the apps' Info.plist.
 - New in Settings > Security: Never lock keeps the vault open on this device, also after a restart. It is
   off by default and asks first; locking by hand still works, and an organization's timeout policy wins.
 - "Sign in with" shows the linked login with its logo, name and account; choosing it opens that login.

@@ -89,6 +89,10 @@ protocol VaultRepository: AnyObject, Sendable {
     /// Permanently removes the trashed item with `id` by calling `DELETE /ciphers/{id}`.
     func permanentDeleteItem(id: String) async throws
 
+    /// Permanently removes an item that could not be decrypted (so it is not in the vault and
+    /// cannot go to Trash) by calling `DELETE /ciphers/{id}`. Refuses a readable item.
+    func deleteUnreadableItem(id: String) async throws
+
     /// Restores a trashed item by calling `PUT /ciphers/{id}/restore`.
     func restoreItem(id: String) async throws
 
@@ -137,6 +141,8 @@ protocol VaultRepository: AnyObject, Sendable {
 }
 
 extension VaultRepository {
+    /// Test doubles and fixtures have no unreadable items.
+    func deleteUnreadableItem(id: String) async throws { throw VaultError.readOnlyItem }
     func beginBulkChanges() async {}
     func endBulkChanges() async {}
 

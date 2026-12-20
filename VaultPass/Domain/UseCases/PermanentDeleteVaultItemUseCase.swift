@@ -12,9 +12,17 @@ import Foundation
 ///
 /// Implemented by `PermanentDeleteVaultItemUseCaseImpl` in the Data layer.
 protocol PermanentDeleteVaultItemUseCase: AnyObject {
+    /// Permanently deletes an item the last sync could not decrypt (see `VaultRepository`).
+    func deleteUnreadable(id: String) async throws
+
     /// Permanently deletes the trashed item identified by `id`.
     ///
     /// - Parameter id: The cipher UUID of the trashed item to permanently remove.
     /// - Throws: `Error` on network or HTTP failure.
     func execute(id: String) async throws
+}
+
+extension PermanentDeleteVaultItemUseCase {
+    /// Test doubles have no unreadable items.
+    func deleteUnreadable(id: String) async throws { throw VaultError.readOnlyItem }
 }

@@ -81,6 +81,21 @@ final class VaultRepositoryImplDeleteRestoreTests: XCTestCase {
         XCTAssertTrue(trashed.isEmpty, "Item should be removed from cache after permanent delete")
     }
 
+    /// An item that could not be decrypted is not in the vault; it can still be deleted for good.
+    func testUnreadableItemIsDeletedOnTheServer() async throws {
+        await sut.populate(items: [], folders: [], organizations: [], collections: [], syncedAt: Date())
+        try await sut.deleteUnreadableItem(id: "broken")
+        XCTAssertEqual(mockAPI.lastPermanentDeletedId, "broken")
+    }
+
+    /// A readable item goes through Trash: this path must never delete it directly.
+    func testReadableItemIsNotDeletedAsUnreadable() async throws {
+        await sut.populate(items: [makeLogin(id: "ok", name: "Readable")], folders: [], organizations: [], collections: [],
+                           syncedAt: Date())
+        do { try await sut.deleteUnreadableItem(id: "ok"); XCTFail("Expected a refusal") } catch {}
+        XCTAssertEqual(mockAPI.permanentDeleteCallCount, 0)
+    }
+
     func testPermanentDeleteItem_callsAPIOnce() async throws {
         let item = makeLogin(id: "id-2", name: "Trashed Item", isDeleted: true)
         await sut.populate(items: [item], folders: [], organizations: [], collections: [], syncedAt: Date())
