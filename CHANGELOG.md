@@ -24,6 +24,12 @@
   scrolling, when there is little room), so its rows and the card or ID confirmation can be tapped; a
   fill no longer fails when Safari drops the page's first answer; and a slow first question to VaultPass
   no longer turns the menu off for the rest of the page (on the Mac too).
+- Mac AutoFill asks for Touch ID as soon as it opens; the master password is offered only after that
+  prompt is dismissed or when Touch ID is unavailable, in a clearer unlock screen.
+- Safari popover: a solid background instead of see-through glass, a wider and taller list, the Fill menu
+  aligned with its label, and logins saved without a name shown by their website.
+- Item editor: a line under the header so scrolled cards no longer look like an empty field, no scroller
+  beside the cards, and Item Metadata as labelled rows (Tags, Sign in with, Link a login, Icon, Related items).
 - iPhone and iPad AutoFill settings explain the suggestions above the keyboard.
 - Fixed: AutoFill's search only ever looked through the logins saved for the site or app; the extension
   now also lists the other logins (name, username and addresses only) so the search finds them. Their

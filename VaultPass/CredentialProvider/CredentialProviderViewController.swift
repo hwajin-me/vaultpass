@@ -685,6 +685,7 @@ fileprivate struct CredentialPickerView: View {
     @Bindable var model: CredentialPickerModel
     let confirmation: PasswordConfirmation?
     @FocusState private var passwordFocused: Bool
+    @State private var showsPassword = false
     private var biometricsAvailable: Bool {
         LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
     }
@@ -708,6 +709,8 @@ fileprivate struct CredentialPickerView: View {
         Task {
             await model.unlock(biometric: biometric, automatic: automatic)
             if model.unlocked { unlocked() }
+            // Dismissed or failed: the master password is offered next to it.
+            else if biometric { showsPassword = true }
         }
     }
     var body: some View {
@@ -805,31 +808,7 @@ fileprivate struct CredentialPickerView: View {
                              ?? "This login is not saved for this website. Fill it only if you trust this site.")
                     }
                 } else {
-                    Form {
-                        SecureField("Master password", text: $model.password)
-                            .accessibilityLabel("Master password")
-                            .focused($passwordFocused)
-                            .disabled(model.busy)
-                            // Face ID comes first on iOS; the keyboard would cover its prompt.
-                            #if os(macOS)
-                            .onAppear { passwordFocused = true }
-                            #else
-                            .onAppear { passwordFocused = !biometricsAvailable }
-                            #endif
-                            .onSubmit { unlock(biometric: false) }
-                        #if os(macOS)
-                        HStack { unlockButtons }.disabled(model.busy)
-                        #else
-                        // One row each: iOS makes a whole form row tap every button in it.
-                        unlockButtons.disabled(model.busy)
-                        #endif
-                        if let error = model.error { PickerNotice(message: error) }
-                    }
-                    #if os(macOS)
-                    .padding(Spacing.pageMargin)
-                    #else
-                    .onAppear { if biometricsAvailable { unlock(biometric: true, automatic: true) } }
-                    #endif
+                    unlockPanel
                 }
             }
             .navigationTitle("VaultPass AutoFill")
@@ -846,11 +825,76 @@ fileprivate struct CredentialPickerView: View {
         .onDisappear { model.clear() }
     }
 
-    @ViewBuilder private var unlockButtons: some View {
-        Button("Unlock") { unlock(biometric: false) }
-            .keyboardShortcut(.defaultAction)
-        if biometricsAvailable {
-            Button("Use \(biometryName)") { unlock(biometric: true) }
+    /// Locked: Touch ID or Face ID first, asked for as the sheet opens; the master password
+    /// only on request, after that prompt was dismissed or failed, or without biometrics.
+    private var unlockPanel: some View {
+        VStack(spacing: Spacing.authCardGap) {
+            Image(systemName: biometricsAvailable ? Self.biometrySymbol : "lock.fill")
+                .font(Typography.screenIcon)
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
+            VStack(spacing: Spacing.authHeaderGap) {
+                Text("Unlock VaultPass").font(Typography.screenHeading)
+                Text(biometricsAvailable && !showsPassword
+                     ? "Confirm with \(biometryName) to see your logins."
+                     : "Enter your master password to see your logins.")
+                    .font(Typography.screenBody)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            if showsPassword || !biometricsAvailable {
+                SecureField("Master password", text: $model.password)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("Master password")
+                    .focused($passwordFocused)
+                    .disabled(model.busy)
+                    .onSubmit { unlock(biometric: false) }
+                    .onAppear { passwordFocused = true }
+                Button { unlock(biometric: false) } label: {
+                    Text("Unlock").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.busy || model.password.isEmpty)
+                if biometricsAvailable {
+                    Button("Use \(biometryName)") { unlock(biometric: true) }
+                        .buttonStyle(.borderless)
+                        .disabled(model.busy)
+                }
+            } else {
+                Button { unlock(biometric: true) } label: {
+                    Label("Unlock with \(biometryName)", systemImage: Self.biometrySymbol).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.busy)
+                Button("Use Master Password") { showsPassword = true }
+                    .buttonStyle(.borderless)
+                    .disabled(model.busy)
+            }
+            if model.busy { ProgressView().controlSize(.small) }
+            if let error = model.error { PickerNotice(message: error) }
+        }
+        .frame(width: Spacing.authContentWidth)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(Spacing.pageMargin)
+        // Asked for at once, as the system's own AutoFill does; dismissing it leaves the
+        // password, never an error (`automatic`).
+        .task {
+            guard biometricsAvailable, !model.busy else { return }
+            unlock(biometric: true, automatic: true)
+        }
+    }
+
+    private static var biometrySymbol: String {
+        let context = LAContext()
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        return switch context.biometryType {
+        case .faceID: "faceid"
+        case .opticID: "opticid"
+        default: "touchid"
         }
     }
 

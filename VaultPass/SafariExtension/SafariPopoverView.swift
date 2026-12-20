@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The Safari toolbar popover. Keyboard: type to search, ↓ moves into the list, ↑/↓ choose,
@@ -19,8 +20,11 @@ struct SafariPopoverView: View {
             content
         }
         .padding(Spacing.rowHorizontal)
-        .frame(width: ControlMetrics.compactSheetWidth)
+        .frame(width: ControlMetrics.safariPopoverWidth)
         .fixedSize(horizontal: true, vertical: true)
+        // A solid surface under the rows: the popover's own glass let the page show through
+        // and made the list hard to read. The row highlights stay glass.
+        .background(Color(nsColor: .windowBackgroundColor), ignoresSafeAreaEdges: .all)
         .onChange(of: model.visibleRows.map(\.id)) { _, ids in
             // A choice made in the list survives rows that are added or narrowed around it.
             if focus == .list, let selection, ids.contains(selection) { return }
@@ -149,10 +153,16 @@ struct SafariPopoverView: View {
 
     private var ready: some View {
         VStack(alignment: .leading, spacing: Spacing.headerGap) {
-            Picker("Fill", selection: kindSelection) {
-                ForEach([SafariFillKind.login, .otp, .card, .identity]) { Text($0.title).tag($0) }
-                Divider()
-                ForEach(SafariFillKind.documents) { Text($0.title).tag($0) }
+            // The label and the menu on one line, the label in the rows' own font.
+            HStack(spacing: Spacing.headerGap) {
+                Text("Fill").font(Typography.fieldLabelProminent).foregroundStyle(.secondary)
+                Picker("Fill", selection: kindSelection) {
+                    ForEach([SafariFillKind.login, .otp, .card, .identity]) { Text($0.title).tag($0) }
+                    Divider()
+                    ForEach(SafariFillKind.documents) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .frame(maxWidth: .infinity)
             }
             if !model.rows.isEmpty { searchField }
             if let checking = model.provisionalStatus {
@@ -325,7 +335,7 @@ struct SafariPopoverView: View {
                     }
                 }
             }
-            .frame(minHeight: ControlMetrics.listRowMinHeight, maxHeight: ControlMetrics.quickAccessListHeight)
+            .frame(minHeight: ControlMetrics.listRowMinHeight, maxHeight: ControlMetrics.safariPopoverListHeight)
             .scrollBounceBehavior(.basedOnSize)
             .focusable()
             // The highlighted row already shows where the keys act; a ring around the whole

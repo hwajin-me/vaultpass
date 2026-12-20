@@ -43,6 +43,10 @@ struct ItemEditView: View {
             #if !os(iOS)
             header
                 .disabled(readOnly)
+                .padding(.bottom, Spacing.pageHeaderBottom)
+            // The header stays put while the form scrolls: the line says where the form begins,
+            // so a card scrolled under it reads as scrolled, not as an empty field.
+            Divider()
             #endif
             Form {
             #if os(iOS)
@@ -112,6 +116,11 @@ struct ItemEditView: View {
                 }
             }
             }.formStyle(.grouped)
+            #if os(macOS)
+            // The scroller sat between the cards and the sheet's edge, always visible with a
+            // mouse; the form still scrolls with the wheel, trackpad and keyboard.
+            .scrollIndicators(.hidden)
+            #endif
             #if os(iOS)
             .scrollDismissesKeyboard(.immediately)
             .environment(\.font, Typography.fieldValue)

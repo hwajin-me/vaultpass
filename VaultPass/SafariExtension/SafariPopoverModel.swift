@@ -698,9 +698,14 @@ final class SafariPopoverModel {
         guard let object = value.object, let id = object["id"]?.string, let title = object["title"]?.string,
               let requestID = object["requestID"]?.string else { return nil }
         let last4 = object["last4"]?.string.map { " •••• " + $0 } ?? ""
+        // An item saved without a name (common after an import) is shown by its website, never
+        // as an empty row.
+        let named = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (object["host"]?.string).flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "Untitled")
+            : title
         let badge = object["suggested"]?.bool == true ? suggestedBadge
             : object["recent"]?.bool == true ? (kind == .otp ? "The login you just used" : "Last used here") : nil
-        return Row(id: first ? id : kind.rawValue + ":" + id, itemID: id, kind: kind, title: title + last4, subtitle: object["subtitle"]?.string, requestID: requestID, badge: badge,
+        return Row(id: first ? id : kind.rawValue + ":" + id, itemID: id, kind: kind, title: named + last4, subtitle: object["subtitle"]?.string, requestID: requestID, badge: badge,
                    favorite: object["favorite"]?.bool == true, savedHost: object["host"]?.string,
                    sibling: object["sibling"]?.bool == true, signIn: object["signIn"]?.string,
                    passkey: object["passkey"]?.bool == true, keywords: (object["keywords"]?.array ?? []).prefix(16).compactMap(\.string))

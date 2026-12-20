@@ -60,7 +60,9 @@ struct ItemMetadataEditSection: View {
                     .padding(.vertical, Spacing.formRowVertical)
             }
             #else
-            VStack(alignment: .leading, spacing: Spacing.headerGap) {
+            // One form row per control, each with its label on the leading side and its field
+            // or menu on the trailing side, as the rest of the sheet.
+            Group {
                 tagControls()
                 if visible.contains(.signIn) { signInControls(configuration) }
                 if visible.contains(.icon) { iconControls(configuration) }
@@ -99,7 +101,9 @@ struct ItemMetadataEditSection: View {
     @ViewBuilder
     private func tagControls() -> some View {
         let current = tags
+        #if os(iOS)
         Text("Tags").font(Typography.fieldLabel).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+        #endif
         if !current.isEmpty {
             DetailTagLayout {
                 ForEach(current, id: \.self) { tag in
@@ -107,7 +111,7 @@ struct ItemMetadataEditSection: View {
                 }
             }
         }
-        TextField("Add tags", text: $tagInput, prompt: Text("Add tags, separated by commas"))
+        TextField(text: $tagInput, prompt: Text("Add tags, separated by commas")) { Text("Tags") }
                 .focused($tagInputFocused)
                 .accessibilityLabel("Add tags")
                 .accessibilityHint("Type a tag and press Return. Separate several with commas.")
@@ -144,7 +148,7 @@ struct ItemMetadataEditSection: View {
             ItemTag(title: signIn.wrappedValue.hasPrefix("item:") ? linked : signIn.wrappedValue,
                     remove: { signIn.wrappedValue = "" })
         }
-        TextField("Search login items", text: $signInSearch)
+        TextField(text: $signInSearch, prompt: Text("Search login items")) { Text("Link a login") }
         ForEach(ItemLinkSearch.matches(signInSearch, in: items, excluding: [itemID], loginsOnly: true)) { candidate in
             Button(candidate.name, systemImage: "link") {
                 signIn.wrappedValue = "item:" + candidate.id
@@ -159,24 +163,31 @@ struct ItemMetadataEditSection: View {
     /// paste, drop, web address, symbol or remove. Uploads go through the sheet's transaction.
     @ViewBuilder
     private func iconControls(_ configuration: FieldIntegrationSettings) -> some View {
+        let control = DraftItemIconControl(fields: $fields, pendingIconData: $pendingIconData, itemID: itemID,
+                                           isCreating: isCreating, transaction: iconTransaction,
+                                           item: items.first { $0.id == itemID }, fallbackSymbol: "photo",
+                                           showsSummary: true)
+        #if os(iOS)
         Text("Icon").font(Typography.fieldLabel).accessibilityAddTraits(.isHeader)
-        DraftItemIconControl(fields: $fields, pendingIconData: $pendingIconData, itemID: itemID,
-                             isCreating: isCreating, transaction: iconTransaction,
-                             item: items.first { $0.id == itemID }, fallbackSymbol: "photo",
-                             showsSummary: true)
+        control
+        #else
+        LabeledContent("Icon") { control }
+        #endif
     }
 
     @ViewBuilder
     private func relatedControls(_ configuration: FieldIntegrationSettings) -> some View {
         let relatedValue = value(.related, configuration)
         let related = related(configuration)
+        #if os(iOS)
         Text("Related items").font(Typography.fieldLabel).accessibilityAddTraits(.isHeader)
+        #endif
         ForEach(ItemLinkSearch.links(related, in: items)) { link in
             ItemTag(title: link.title ?? "Unavailable item", remove: {
                 relatedValue.wrappedValue = related.filter { $0 != link.id }.joined(separator: ",")
             })
         }
-        TextField("Search items to relate", text: $relatedSearch)
+        TextField(text: $relatedSearch, prompt: Text("Search items to relate")) { Text("Related items") }
         ForEach(ItemLinkSearch.matches(relatedSearch, in: items, excluding: Set(related + [itemID]))) { item in
             Button(item.name, systemImage: "plus.circle") {
                 relatedValue.wrappedValue = (related + [item.id]).joined(separator: ",")
