@@ -13,6 +13,6 @@ Use automatic signing and a supported Xcode version matching the project. Check 
 
 ## Checkout behavior
 
-Xcode Cloud runs `VaultPass/ci_scripts/ci_post_clone.sh` alongside the project. It checks the local Argon2Swift package and creates an ignored LocalConfig.xcconfig in the temporary checkout. Signing.xcconfig includes it. Only macOS Release receives the APP_STORE compilation condition that excludes the standalone updater. Existing developer configuration files are never overwritten.
+Xcode Cloud runs `VaultPass/ci_scripts/ci_post_clone.sh` alongside the project. It checks the local Argon2Swift package and creates an ignored LocalConfig.xcconfig in the temporary checkout. Signing.xcconfig includes it. Only macOS Release receives the APP_STORE compilation condition that excludes the standalone updater. A second run in an already prepared checkout accepts the file it wrote; any other existing LocalConfig.xcconfig is never overwritten, and each failed check names what is missing in the log.
 
 The script does not grant repository access, create a workflow or submit a build to TestFlight. The first workflow needs an authorized connection in [Xcode Cloud](https://developer.apple.com/documentation/xcode/configuring-your-first-xcode-cloud-workflow/).
