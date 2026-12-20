@@ -84,6 +84,13 @@ nonisolated struct DraftCustomField: Equatable {
         return legacy.stored
     }
 
+    /// Applies the kind saved in the sections metadata. JSON fields show stored text
+    /// verbatim, so an importer-shaped value (`{"date":0}`) must not stay normalized under one.
+    mutating func applySavedKind(_ saved: CustomFieldKind?) {
+        if saved == .json, let legacy, value == legacy.shown { value = legacy.stored }
+        kind = saved ?? kind
+    }
+
     init(name: String, type: CustomFieldType) {
         self.sourceIndex = nil
         self.legacy = nil

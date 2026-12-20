@@ -40,18 +40,27 @@ struct SignInProviderRow: View {
     var onCopy: ((String) -> Void)? = nil
 
     var body: some View {
+        if let account, let onCopy {
+            // A real button, so the keyboard and VoiceOver can copy too (Constitution §8).
+            Button { onCopy(account) } label: { layout }
+                .buttonStyle(.plain)
+                .help("Copy \(account)")
+                .accessibilityElement(children: .combine)
+                .accessibilityHint("Copies the account")
+        } else {
+            layout.accessibilityElement(children: .combine)
+        }
+    }
+
+    private var layout: some View {
         let domain = SignInWithFields.providerDomain(provider) ?? SignInProviders.website(for: provider)?.host()
-        SignInRowLayout(name: provider, account: account, showsChevron: false) {
+        return SignInRowLayout(name: provider, account: account, showsChevron: false) {
             if let domain {
                 FaviconView(domain: domain, itemType: .login, loader: faviconLoader, size: ControlMetrics.signInLogo)
             } else {
                 SymbolTile(symbol: "person.crop.circle.badge.checkmark", size: ControlMetrics.signInLogo)
             }
         }
-        .onTapGesture { if let account { onCopy?(account) } }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(account == nil ? [] : .isButton)
-        .accessibilityHint(account == nil ? "" : "Copies the account")
     }
 }
 

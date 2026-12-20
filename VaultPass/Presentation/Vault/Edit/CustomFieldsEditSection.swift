@@ -32,6 +32,17 @@ struct CustomFieldsEditSection: View {
         }
     }
 
+    /// What the editor can tell about a valid value without changing it: the API key's likely
+    /// provider, the IP version, or how a date will read in the detail view.
+    nonisolated static func valueNote(kind: CustomFieldKind?, value: String, locale: Locale = .current) -> String? {
+        guard let kind, !value.isEmpty, kind.validationMessage(value) == nil else { return nil }
+        if kind == .apiKey { return CustomFieldFormat.apiKeyProvider(value).map { "Recognized as \($0)" } }
+        if let badge = kind.valueBadge(value) { return badge }
+        guard kind == .japaneseDate || kind == .unixTimestamp else { return nil }
+        let shown = kind.formatted(value, locale: locale)
+        return shown == value ? nil : "Shows as \(shown)"
+    }
+
     /// Positions of the fields `ItemTags` stores tags in; the tags edit in Item Metadata.
     static func tagIndices(_ fields: [DraftCustomField]) -> Set<Int> {
         Set(fields.indices.filter { ItemTags.isTagField(fields[$0].customField) })
@@ -179,12 +190,10 @@ struct CustomFieldsEditSection: View {
                 .disabled(!CustomFieldSectionDraft(fields).canAddActiveDirectory)
                 Divider()
             }
-            ForEach(CustomFieldKind.allCases, id: \.self) { kind in
-                Button(kind.displayName, systemImage: kind.symbol) {
-                    var field = DraftCustomField(name: CustomFieldNaming.nextName(for: kind.storageType, existing: fields.map(\.name)), type: kind.storageType)
-                    field.kind = kind
-                    edit { $0.appendField(field, section: section) }
-                }
+            CustomFieldKindMenuItems { kind in
+                var field = DraftCustomField(name: CustomFieldNaming.nextName(for: kind.storageType, existing: fields.map(\.name)), type: kind.storageType)
+                field.kind = kind
+                edit { $0.appendField(field, section: section) }
             }
             if !linkTargets.isEmpty {
                 // A Linked field shows another field of this item under its own name (Bitwarden
@@ -361,9 +370,12 @@ private struct CustomFieldEditRow: View {
             HStack(spacing: Spacing.headerGap) {
                 VStack(alignment: .leading, spacing: Spacing.compact) {
                     value
+                    // Keys, encodings and identifiers are not words: no autocorrect, fixed width.
+                    .autocorrectionDisabled(field.kind?.prefersMonospaced == true)
+                    .fontDesign(field.kind?.prefersMonospaced == true ? .monospaced : nil)
                     #if os(iOS)
                     .frame(minHeight: MobileMetrics.touchTarget)
-                    .keyboardType(field.kind == .email ? .emailAddress : field.kind == .phone ? .phonePad : field.kind.map { [.number, .percentage, .currency].contains($0) } == true ? .numbersAndPunctuation : .default)
+                    .keyboardType(field.kind == .email ? .emailAddress : field.kind == .phone ? .phonePad : field.kind.map { [.number, .percentage, .currency, .unixTimestamp].contains($0) } == true ? .numbersAndPunctuation : .default)
                     .textInputAutocapitalization(.never)
                     .textContentType(field.kind == .email ? .emailAddress : field.kind == .phone ? .telephoneNumber : nil)
                     #endif
@@ -378,8 +390,11 @@ private struct CustomFieldEditRow: View {
                             field.country = new.isEmpty ? nil : new
                         }))
                     }
+                    // Advice only: an invalid value is still saved exactly as typed.
                     if let message = field.kind?.validationMessage(field.value ?? "", country: field.country) {
                         InlineNotice(message: message, isError: true)
+                    } else if let note = CustomFieldsEditSection.valueNote(kind: field.kind, value: field.value ?? "") {
+                        InlineNotice(message: note)
                     }
                 }
                 Spacer(minLength: Spacing.none)
@@ -387,11 +402,8 @@ private struct CustomFieldEditRow: View {
                     sectionChoices
                     if field.type != .linked {
                         Menu("Field Type") {
-                            ForEach(CustomFieldKind.allCases, id: \.self) { kind in
-                                Button(kind.displayName, systemImage: kind.symbol) {
-                                    field.kind = kind; field.type = kind.storageType
-
-                                }
+                            CustomFieldKindMenuItems { kind in
+                                field.kind = kind; field.type = kind.storageType
                             }
                         }
                     }
@@ -512,33 +524,46 @@ private struct CustomFieldEditRow: View {
                         InlineNotice(message: "Value is not in the choices. It will be saved as typed.", isError: true)
                     }
                 }
-            } else if field.kind == .date || field.kind == .monthYear {
+            } else if field.kind == .date || field.kind == .monthYear || field.kind == .japaneseDate {
                 VStack(alignment: .leading, spacing: Spacing.compact) {
-                    TextField(field.kind == .monthYear ? "YYYY-MM" : "YYYY-MM-DD", text: rawText)
+                    TextField(field.kind == .monthYear ? "YYYY-MM" : field.kind == .japaneseDate ? "YYYY-MM-DD or R6.5.1" : "YYYY-MM-DD", text: rawText)
                         .accessibilityLabel(displayName)
                     DatePicker("Choose date", selection: Binding(get: {
-                        storageDateFormatter.date(from: (field.value ?? "") + (field.kind == .monthYear ? "-01" : "")) ?? Date()
+                        // Era input (R6.5.1) is read through its ISO form, which is what is saved.
+                        let stored = field.kind == .japaneseDate ? CustomFieldKind.japaneseDate.canonical(field.value ?? "") : field.value ?? ""
+                        return storageDateFormatter.date(from: stored + (field.kind == .monthYear ? "-01" : "")) ?? Date()
                     }, set: {
                         let date = storageDateFormatter.string(from: $0)
                         field.value = field.kind == .monthYear ? String(date.prefix(7)) : date
                     }), displayedComponents: .date)
                 }
-            } else if field.kind == .multiline || field.kind == .address {
+            } else if field.kind?.isMultiLine == true {
                 TextField(displayName, text: rawText, axis: .vertical)
                     .accessibilityLabel(displayName)
             } else if field.kind == .currency {
                 CurrencyCustomFieldInput(value: rawText, label: displayName)
+            } else if field.kind == .uuid {
+                HStack(spacing: Spacing.headerGap) {
+                    plainValueField
+                    Button("Generate") { field.value = CustomFieldFormat.newUUID() }
+                        .help("Replace the value with a new random UUID")
+                        .accessibilityLabel("Generate UUID for \(displayName)")
+                }
             } else {
-            TextField(displayName, text: Binding(get: { field.value ?? "" }, set: { field.value = $0.isEmpty ? nil : $0 }),
-                      prompt: Text("Value"))
-                .labelsHidden()
-                .accessibilityLabel("Value of \(displayName)")
-                #if os(iOS)
-                .focused($valueFocused)
-                .editorFocusArea($valueFocused)
-                #endif
+                plainValueField
             }
         }
+    }
+
+    private var plainValueField: some View {
+        TextField(displayName, text: Binding(get: { field.value ?? "" }, set: { field.value = $0.isEmpty ? nil : $0 }),
+                  prompt: Text("Value"))
+            .labelsHidden()
+            .accessibilityLabel("Value of \(displayName)")
+            #if os(iOS)
+            .focused($valueFocused)
+            .editorFocusArea($valueFocused)
+            #endif
     }
     private func structuredPart(_ index: Int) -> Binding<String> {
         Binding(get: {
@@ -664,6 +689,28 @@ private struct CurrencyCustomFieldInput: View {
                     }
                 }
             }
+        }
+    }
+}
+
+/// The field types as menu items, grouped by `CustomFieldKind.menuGroups`.
+private struct CustomFieldKindMenuItems: View {
+    let choose: (CustomFieldKind) -> Void
+
+    var body: some View {
+        ForEach(CustomFieldKind.menuGroups.indices, id: \.self) { index in
+            let group = CustomFieldKind.menuGroups[index]
+            if let title = group.title {
+                Menu(title) { buttons(group.kinds) }
+            } else {
+                buttons(group.kinds)
+            }
+        }
+    }
+
+    private func buttons(_ kinds: [CustomFieldKind]) -> some View {
+        ForEach(kinds, id: \.self) { kind in
+            Button(kind.displayName, systemImage: kind.symbol) { choose(kind) }
         }
     }
 }

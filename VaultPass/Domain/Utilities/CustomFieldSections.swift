@@ -252,7 +252,7 @@ nonisolated struct CustomFieldSectionDraft: Equatable, Sendable {
                 let name = entries[index].field.name
                 let occurrence = seen[name, default: 0]; seen[name] = occurrence + 1
                 if let reference = references[FieldKey(name: name, occurrence: occurrence)] {
-                    entries[index].field.kind = reference.kind ?? entries[index].field.kind
+                    entries[index].field.applySavedKind(reference.kind)
                     entries[index].field.choices = reference.choices
                     entries[index].field.country = reference.country
                 }

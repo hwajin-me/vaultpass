@@ -31,6 +31,8 @@ struct FieldRowView: View {
     /// Re-prompt items hide this value until the master password is verified. Defaults to
     /// `isMasked`; notes pass `true` because they often hold recovery codes.
     var isSecret: Bool? = nil
+    /// Machine values (UUIDs, keys, hex): only the value is fixed-width, never the label.
+    var monospacedValue = false
     var onCopy:   ((String) -> Void)? = nil
 
     @FocusState private var focusedAction: RowAction?
@@ -75,10 +77,12 @@ struct FieldRowView: View {
                     // Reveal and Copy share the trailing column, reveal first.
                     MaskedFieldView(label: label, value: value, itemId: itemId, onCopy: copyValue,
                                     focus: $focusedAction, emphasized: actionsEmphasized)
+                        .fontDesign(monospacedValue ? .monospaced : nil)
                     hoverActions
                 } else {
                     Text(value ?? "—")
                         .font(Typography.fieldValue)
+                        .fontDesign(monospacedValue ? .monospaced : nil)
                         .textSelection(.enabled)
                         .lineLimit(isMultiLine ? nil : 1)
                         .truncationMode(.middle)

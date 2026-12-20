@@ -35,4 +35,25 @@ final class CustomFieldsEditTests: XCTestCase {
         XCTAssertEqual(copy.type, .hidden)
         XCTAssertEqual(copy.kind, .pin)
     }
+
+    /// Notes describe a valid value without changing it; invalid values get the warning instead.
+    func testValueNotesDescribeValidValuesOnly() {
+        XCTAssertEqual(CustomFieldsEditSection.valueNote(kind: .apiKey, value: "sk-ant-x"), "Recognized as Anthropic")
+        XCTAssertNil(CustomFieldsEditSection.valueNote(kind: .apiKey, value: "plain"))
+        XCTAssertEqual(CustomFieldsEditSection.valueNote(kind: .ipAddress, value: "::1"), "IPv6")
+        XCTAssertEqual(CustomFieldsEditSection.valueNote(kind: .japaneseDate, value: "2024-05-01", locale: Locale(identifier: "ja_JP")),
+                       "Shows as 令和6年5月1日")
+        XCTAssertNil(CustomFieldsEditSection.valueNote(kind: .uuid, value: "nope"))
+        XCTAssertNil(CustomFieldsEditSection.valueNote(kind: .text, value: "x"))
+    }
+
+    /// A UUID field with a value that fails validation still saves exactly what was typed.
+    func testInvalidFormatValuesAreSavedAsTyped() {
+        for (kind, value) in [(CustomFieldKind.uuid, "not-a-uuid"), (.japaneseDate, "R6.13.1"), (.iban, "DE00 typo"), (.json, "{oops")] {
+            var field = DraftCustomField(name: "Field", type: kind.storageType)
+            field.kind = kind
+            field.value = value
+            XCTAssertEqual(CustomFieldSectionDraft([field]).fields().first?.canonicalValue, value, kind.rawValue)
+        }
+    }
 }

@@ -18,6 +18,8 @@ struct FieldRowView: View {
     /// Re-prompt items hide this value until the master password is verified. Defaults to
     /// `isMasked`; notes pass `true` because they often hold recovery codes.
     var isSecret: Bool?
+    /// Machine values (UUIDs, keys, hex): only the value is fixed-width, never the label.
+    var monospacedValue = false
     var onCopy: ((String) -> Void)?
 
     @Environment(\.openURL) private var openURL
@@ -75,7 +77,7 @@ struct FieldRowView: View {
                 Text(label).font(Typography.fieldLabel).foregroundStyle(.secondary)
             }
             Text(showsPlaintext ? (value ?? "—") : MaskedFieldState.maskedPlaceholder)
-                .font(isMasked ? .body.monospaced() : .body)
+                .font(isMasked || monospacedValue ? .body.monospaced() : .body)
                 .foregroundStyle(isLocked ? .secondary : .primary)
                 .lineLimit(isMultiLine || isRevealed ? nil : 1)
                 .truncationMode(.middle)

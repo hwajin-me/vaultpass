@@ -5,6 +5,19 @@ nonisolated enum CustomFieldKind: String, CaseIterable, Sendable, Hashable {
     case text, multiline, password, oneTimePassword, email, phone, url, date, monthYear
     case number, currency, percentage, postalCode, nationalID, creditCard, pin
     case securityQuestion, address, country, choice, toggle
+    // Raw values are persisted in the sections metadata: append new kinds, never rename.
+    // Older app versions read an unknown kind as `.text`, so these degrade to plain text.
+    case base64, uuid, japaneseDate, apiKey, hex, jwt, ipAddress, macAddress, iban, isbn, json, unixTimestamp
+
+    /// The "Add Field" and "Field Type" menus: everyday types first, the rest in named submenus,
+    /// so 33 types are not one long list. Every case appears exactly once (tested).
+    static let menuGroups: [(title: String?, kinds: [CustomFieldKind])] = [
+        (nil, [.text, .multiline, .password, .email, .phone, .url, .oneTimePassword, .toggle, .choice]),
+        ("Dates & Numbers", [.date, .monthYear, .japaneseDate, .unixTimestamp, .number, .currency, .percentage]),
+        ("Personal", [.address, .country, .postalCode, .nationalID, .securityQuestion]),
+        ("Financial & IDs", [.creditCard, .pin, .iban, .isbn, .uuid]),
+        ("Developer", [.apiKey, .jwt, .base64, .hex, .json, .ipAddress, .macAddress]),
+    ]
 
     var displayName: String {
         switch self {
@@ -17,6 +30,18 @@ nonisolated enum CustomFieldKind: String, CaseIterable, Sendable, Hashable {
         case .securityQuestion: "Security Question"
         case .url: "URL"
         case .pin: "PIN"
+        case .base64: "Base64"
+        case .uuid: "UUID"
+        case .japaneseDate: "Japanese Calendar Date"
+        case .apiKey: "API Key"
+        case .hex: "Hex String"
+        case .jwt: "JWT"
+        case .ipAddress: "IP Address"
+        case .macAddress: "MAC Address"
+        case .iban: "IBAN"
+        case .isbn: "ISBN"
+        case .json: "JSON"
+        case .unixTimestamp: "Unix Timestamp"
         default: rawValue.prefix(1).uppercased() + rawValue.dropFirst()
         }
     }
@@ -31,12 +56,21 @@ nonisolated enum CustomFieldKind: String, CaseIterable, Sendable, Hashable {
         case .toggle: "checkmark.square"
         case .country, .address, .postalCode: "globe"
         case .oneTimePassword: "timer"
+        case .japaneseDate: "calendar"
+        case .unixTimestamp: "clock"
+        case .apiKey: "key"
+        case .jwt: "checkmark.seal"
+        case .uuid, .hex, .isbn: "number"
+        case .base64: "doc.plaintext"
+        case .ipAddress, .macAddress: "network"
+        case .iban: "building.columns"
+        case .json: "curlybraces"
         default: "textformat"
         }
     }
     var storageType: CustomFieldType {
         switch self {
-        case .password, .oneTimePassword, .nationalID, .creditCard, .pin, .securityQuestion: .hidden
+        case .password, .oneTimePassword, .nationalID, .creditCard, .pin, .securityQuestion, .apiKey, .jwt: .hidden
         case .toggle: .boolean
         default: .text
         }
@@ -51,6 +85,9 @@ nonisolated enum CustomFieldKind: String, CaseIterable, Sendable, Hashable {
         case .phone:
             guard let phone = PhoneNumber(parsing: value) else { return value }
             return (phone.e164 ?? phone.national) + (phone.extensionNumber.map { " ext " + $0 } ?? "")
+        // Era input (R6.5.1) is stored as ISO, so other Bitwarden clients and sorting see a date.
+        case .japaneseDate: return CustomFieldFormat.japaneseDateISO(value) ?? value
+        case .iban: return CustomFieldFormat.isValidIBAN(value) ? CustomFieldFormat.compactIBAN(value) : value
         default: return value
         }
     }
@@ -80,12 +117,65 @@ nonisolated enum CustomFieldKind: String, CaseIterable, Sendable, Hashable {
             valid = parts.count == 2 && parts.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         case .toggle: valid = value == "true" || value == "false"
         case .oneTimePassword: valid = (try? TOTPSeedParser.parse(value)) != nil
+        case .base64: valid = CustomFieldFormat.base64Data(value) != nil
+        case .uuid: valid = CustomFieldFormat.isUUID(value)
+        case .japaneseDate: valid = CustomFieldFormat.japaneseDateISO(value) != nil
+        // Any provider's key is valid; whitespace inside one is almost always a paste error.
+        case .apiKey: valid = !value.contains(where: \.isWhitespace)
+        case .hex: valid = CustomFieldFormat.isHex(value)
+        case .jwt: valid = CustomFieldFormat.jwt(value) != nil
+        case .ipAddress: valid = CustomFieldFormat.ipVersion(value) != nil
+        case .macAddress: valid = CustomFieldFormat.isMACAddress(value)
+        case .iban: valid = CustomFieldFormat.isValidIBAN(value)
+        case .isbn: valid = CustomFieldFormat.isbnVariant(value) != nil
+        case .json: valid = CustomFieldFormat.prettyJSON(value) != nil
+        case .unixTimestamp: valid = CustomFieldFormat.unixDate(value) != nil
         default: valid = true
         }
-        return valid ? nil : "Enter a valid \(displayName.lowercased())."
+        return valid ? nil : "Enter a valid \(validationNoun)."
     }
-    func formatted(_ value: String, locale: Locale = .current, country: String? = nil) -> String {
+    /// The kind's name inside a sentence: lowercased, except acronyms and proper nouns.
+    private var validationNoun: String {
         switch self {
+        case .base64, .uuid, .jwt, .iban, .isbn, .json: displayName
+        case .apiKey: "API key"
+        case .ipAddress: "IP address"
+        case .macAddress: "MAC address"
+        case .japaneseDate: "date (YYYY-MM-DD or era, like R6.5.1)"
+        case .unixTimestamp: "Unix timestamp"
+        default: displayName.lowercased()
+        }
+    }
+    /// Machine values (keys, identifiers, encodings) read better, and are compared more
+    /// easily character by character, in a fixed-width font.
+    var prefersMonospaced: Bool {
+        switch self {
+        case .base64, .uuid, .apiKey, .hex, .jwt, .ipAddress, .macAddress, .iban, .json: true
+        default: false
+        }
+    }
+    var isMultiLine: Bool { self == .multiline || self == .address || self == .json }
+    /// A short note shown beside the field's label: the card brand, the API key's likely
+    /// provider, the IP version or the ISBN form. Nil when there is nothing to add.
+    func valueBadge(_ value: String) -> String? {
+        switch self {
+        case .creditCard: cardBrand(value)
+        case .apiKey: CustomFieldFormat.apiKeyProvider(value)
+        case .ipAddress: CustomFieldFormat.ipVersion(value).map { "IPv\($0)" }
+        case .isbn: CustomFieldFormat.isbnVariant(value)
+        default: nil
+        }
+    }
+    func formatted(_ value: String, locale: Locale = .current, country: String? = nil, timeZone: TimeZone = .current) -> String {
+        switch self {
+        case .japaneseDate: return CustomFieldFormat.japaneseDateDisplay(value, locale: locale) ?? value
+        case .iban: return CustomFieldFormat.groupedIBAN(value) ?? value
+        case .json: return CustomFieldFormat.prettyJSON(value) ?? value
+        case .unixTimestamp:
+            guard let date = CustomFieldFormat.unixDate(value) else { return value }
+            let formatter = DateFormatter(); formatter.locale = locale; formatter.timeZone = timeZone
+            formatter.dateStyle = .medium; formatter.timeStyle = .medium
+            return formatter.string(from: date)
         case .date:
             guard let date = Self.isoDate(value) else { return value }
             let formatter = DateFormatter(); formatter.locale = locale; formatter.timeZone = TimeZone(secondsFromGMT: 0)

@@ -640,9 +640,17 @@ struct ItemDetailView: View {
                 .padding(.horizontal, Spacing.rowHorizontal))
         }
         // The account is shown only where the linked login's own fields may be shown.
-        return AnyView(SignInAccountRow(target: target, account: target.reprompt == 0 ? login.username : nil,
-                                        faviconLoader: faviconLoader, loadMetadataIcon: loadMetadataIcon) {
-            onSelectRelated?(target)
+        return AnyView(VStack(alignment: .leading, spacing: Spacing.none) {
+            SignInAccountRow(target: target, account: target.reprompt == 0 ? login.username : nil,
+                             faviconLoader: faviconLoader, loadMetadataIcon: loadMetadataIcon) {
+                onSelectRelated?(target)
+            }
+            if target.reprompt == 0, let password = login.password, !password.isEmpty {
+                // The linked login's password, under its own rules: an organization login with
+                // hidden passwords stays hidden when a personal item links to it.
+                FieldRowView(label: "\(target.name) Password", value: password, itemId: target.id, isMasked: true, onCopy: onCopy)
+                    .environment(\.secretGate, linkedGate(item: item, target: target))
+            }
         })
     }
 

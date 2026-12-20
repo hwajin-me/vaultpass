@@ -5,10 +5,20 @@
 - A login's "Sign in with" now shows in its Credentials card under the username and password, with the
   provider's logo, its name and the account, as 1Password shows it. This covers VaultPass's own link to
   another login and "sign in with" sections imported from 1Password, which no longer show as a separate
-  custom field section. Clicking an imported one copies the account.
+  custom field section. Clicking an imported one copies the account; a linked login's password stays
+  copyable under its row.
 - The "Copied" notice is larger.
 - The Mac sidebar and item list no longer redraw on every click, keystroke or copy elsewhere in the
   window, which made selecting items, scrolling and resizing slower.
+- New custom field types: Base64 (shows the decoded text on request), UUID (with Generate), Japanese
+  Calendar Date (type 2024-05-01, 令和6年5月1日 or R6.5.1; saved as 2024-05-01 and shown in the era, e.g.
+  令和6年5月1日), API Key (hidden; names the likely provider from its prefix, such as OpenAI, Anthropic,
+  GitHub, AWS or Stripe), Hex String, JWT (hidden; shows the header and claims on request, signature not
+  verified), IP Address (IPv4/IPv6), MAC Address, IBAN (mod-97 check, shown in groups of four), ISBN
+  (ISBN-10/13 check digit), JSON (shown indented) and Unix Timestamp (shown as a date). Machine values use a
+  fixed-width font. Values are still saved as ordinary text, so other Bitwarden apps show them as typed;
+  a value that doesn't fit its type gets a warning and is saved as typed. Numbers show with your
+  region's digit grouping (1,234,567.89); Copy gives the number as saved.
 - "Show VaultPass in form fields" is now off by default (Settings > Safari on the Mac, Settings > Safari
   Extension on iPhone and iPad), because a page can focus its own fields to make the icon appear. Turn it on
   to keep using it; ⌘\ and the toolbar button work either way.

@@ -49,4 +49,12 @@ final class SignInWithFieldsTests: XCTestCase {
         XCTAssertEqual(SignInWithFields.providerDomain("X"), "x.com")
         XCTAssertNil(SignInWithFields.providerDomain("My Company SSO"))
     }
+
+    /// A hidden field stays masked and gated in the custom field list, never in plain text.
+    func testHiddenFieldsAreNotShownInTheCard() {
+        let fields = [CustomField(name: "sign in with · Provider", value: "Google", type: .hidden, linkedId: nil),
+                      field("sign in with · Provider", "Apple"),
+                      CustomField(name: "sign in with · Account", value: "secret@example.com", type: .hidden, linkedId: nil)]
+        XCTAssertEqual(SignInWithFields.entries(in: fields), [SignInWithFields(provider: "Apple", account: nil, fieldIndices: [1])])
+    }
 }

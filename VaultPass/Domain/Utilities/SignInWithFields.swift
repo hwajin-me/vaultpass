@@ -28,7 +28,8 @@ nonisolated struct SignInWithFields: Equatable, Sendable {
             provider = nil; account = nil
         }
         for (index, field) in fields.enumerated() {
-            guard let label = label(of: field.name) else { continue }
+            // Only plain text: a hidden field stays masked and gated in the custom field list.
+            guard field.type == .text, let label = label(of: field.name) else { continue }
             let value = field.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             switch role(of: label) {
             case .provider:

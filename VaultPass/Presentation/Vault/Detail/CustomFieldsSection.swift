@@ -94,30 +94,42 @@ struct CustomFieldsSection: View {
         let normalized = field.type == .text ? LegacyCustomFieldNormalizer.normalize(field.value ?? "") : LegacyCustomFieldNormalizer.Result(value: field.value ?? "", kind: nil)
         let kind = draftField.kind ?? normalized.kind ?? CustomFieldKind.fallback(field.type)
         let country = draftField.country ?? identityCountry
-        let raw = normalized.value
+        // JSON shows the stored text itself, even when it looks like importer JSON.
+        let raw = kind == .json ? field.value ?? "" : normalized.value
         let useful = kind.canonical(raw)
+        // The badge describes the value ("OpenAI", "IPv4"), so a gated value shows none.
+        let gated = codeGate.isLocked || codeGate.hiddenReason != nil
+        let labelWithBadge = (gated && kind.storageType == .hidden ? nil : kind.valueBadge(raw)).map { label + " (" + $0 + ")" } ?? label
         if kind == .oneTimePassword, let codeGenerator, !codeGate.isLocked, codeGate.hiddenReason == nil {
             OneTimeCodePreview(seed: raw, generator: codeGenerator)
         } else {
         switch field.type {
         case .text:
             FieldRowView(
-                label:  label,
+                label:  labelWithBadge,
                 value:  kind.formatted(raw, country: country),
                 itemId: itemId,
-                isMultiLine: kind == .multiline || kind == .address,
+                isMultiLine: kind.isMultiLine,
                 url: kind == .url ? URL(string: raw) : kind == .email ? URL(string: "mailto:" + raw) : kind == .phone ? URL(string: "tel:" + kind.canonical(raw)) : nil,
+                monospacedValue: kind.prefersMonospaced,
                 onCopy: { _ in onCopy(useful) }
             )
+            DecodedValueDisclosure(kind: kind, value: raw)
 
         case .hidden:
             FieldRowView(
-                label:    kind.cardBrand(raw).map { label + " (" + $0 + ")" } ?? label,
+                label:    labelWithBadge,
                 value:    kind.formatted(raw, country: country),
                 itemId:   itemId,
                 isMasked: true,
+                monospacedValue: kind.prefersMonospaced,
                 onCopy:   { _ in onCopy(useful) }
             )
+            // A concealed value's decoded form is as secret as the value: re-prompt and
+            // "hide passwords" collections withhold it the same way.
+            if !codeGate.isLocked, codeGate.hiddenReason == nil {
+                DecodedValueDisclosure(kind: kind, value: raw)
+            }
 
         case .boolean:
             // Read-only: a value with a symbol, not a control that does nothing when clicked.
@@ -225,7 +237,8 @@ struct CustomFieldGroupSections: View {
                                 let field = fields[position]
                                 let kind = draft.entries[position].field.kind ?? CustomFieldKind.fallback(field.type)
                                 guard field.type != .hidden, field.type != .linked, kind.storageType != .hidden else { return nil }
-                                return "\(CustomFieldSections.layout(fields).usedFallback && group.section != nil ? CustomFieldSections.displayLabel(field.name) : field.name): \(LegacyCustomFieldNormalizer.normalize(field.value ?? "").value)"
+                                let value = kind == .json ? field.value ?? "" : LegacyCustomFieldNormalizer.normalize(field.value ?? "").value
+                                return "\(CustomFieldSections.layout(fields).usedFallback && group.section != nil ? CustomFieldSections.displayLabel(field.name) : field.name): \(value)"
                             }
                             onCopy(lines.joined(separator: "\n"))
                         } label: {
@@ -264,5 +277,61 @@ struct CustomFieldGroupSections: View {
         guard reported.insert(itemId).inserted else { return }
         // The reason only: neither the field's value nor the item's name is logged.
         logger.error("Custom field sections unreadable, showing fields ungrouped: \(String(describing: problem), privacy: .public)")
+    }
+}
+
+/// The read-only decoded form of an encoded value: Base64 as UTF-8 text, a JWT's header and
+/// claims. Collapsed until asked for, so a long payload does not push other fields away and
+/// a concealed token's claims never show without a deliberate click.
+private struct DecodedValueDisclosure: View {
+    let kind: CustomFieldKind
+    let value: String
+    @State private var expanded = false
+    /// Decoded once per value, not on every render (Base64 filter, JSON parse and pretty-print).
+    @State private var decodedText: String?
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        VStack(spacing: Spacing.none) { disclosure }
+            .onChange(of: value, initial: true) { decodedText = decoded }
+    }
+
+    @ViewBuilder private var disclosure: some View {
+        if let decoded = decodedText {
+            DisclosureGroup(isExpanded: $expanded) {
+                Text(decoded)
+                    .font(Typography.fieldValue.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } label: {
+                Text(title)
+                    .font(Typography.fieldLabel)
+                    .secondaryText()
+            }
+            .onChange(of: phase) { if phase != .active { expanded = false } }
+            .onReceive(NotificationCenter.default.publisher(for: .vaultDidLock)) { _ in expanded = false }
+        }
+    }
+
+    // The signature is never checked (see `CustomFieldFormat.jwt`); the title says so.
+    private var title: String { kind == .jwt ? "Decoded Token (signature not verified)" : "Decoded Text" }
+
+    private var decoded: String? {
+        switch kind {
+        case .base64:
+            return CustomFieldFormat.base64Text(value)
+        case .jwt:
+            guard let token = CustomFieldFormat.jwt(value) else { return nil }
+            var lines = ["Header", token.header, "", "Payload", token.payload]
+            var dates: [String] = []
+            if let issued = token.issuedAt { dates.append("Issued " + issued.formatted(date: .abbreviated, time: .shortened)) }
+            if let expiry = token.expiry {
+                dates.append((expiry < Date() ? "Expired " : "Expires ") + expiry.formatted(date: .abbreviated, time: .shortened))
+            }
+            if !dates.isEmpty { lines += [""] + dates }
+            return lines.joined(separator: "\n")
+        default:
+            return nil
+        }
     }
 }
