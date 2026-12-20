@@ -34,25 +34,45 @@ nonisolated struct WiFiNetwork: Equatable, Sendable {
     /// Custom fields named like an SSID and a Wi-Fi password ("SSID", "Wi-Fi Password",
     /// "WLAN key", …), on any item. Both must be present and non-empty.
     init?(customFields fields: [CustomField], itemName: String? = nil, isSecureNote: Bool = false) {
-        func value(_ matches: (String) -> Bool) -> String? {
-            fields.first { field in
-                field.type != .linked && field.type != .boolean && matches(Self.normalized(field.name))
+        guard let match = Self.match(fields, itemName: itemName, isSecureNote: isSecureNote) else { return nil }
+        self = match.network
+    }
+
+    /// The custom fields the Wi-Fi section shows, so the custom field list does not show them a
+    /// second time: the name, password, security and hidden fields and the "apple_sync_wifi"
+    /// marker. Empty when the fields do not describe a network.
+    static func fieldIndices(in fields: [CustomField], itemName: String? = nil, isSecureNote: Bool = false) -> Set<Int> {
+        match(fields, itemName: itemName, isSecureNote: isSecureNote)?.indices ?? []
+    }
+
+    private static func match(_ fields: [CustomField], itemName: String?, isSecureNote: Bool)
+        -> (network: WiFiNetwork, indices: Set<Int>)? {
+        func index(_ matches: (String) -> Bool) -> Int? {
+            fields.indices.first { i in
+                let field = fields[i]
+                return field.type != .linked && field.type != .boolean && matches(normalized(field.name))
                     && !(field.value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            }?.value
+            }
         }
-        let clearlyWiFi = fields.contains { Self.normalized($0.name) == "apple sync wifi" }
-        let wifiPassword = value { name in
-            Self.isPasswordName(name) && ["wifi", "wlan", "wpa", "psk"].contains(where: name.contains)
+        let markers = Set(fields.indices.filter { normalized(fields[$0].name) == "apple sync wifi" })
+        let wifiPassword = index { name in
+            isPasswordName(name) && ["wifi", "wlan", "wpa", "psk"].contains(where: name.contains)
         }
-        let fallback = (isSecureNote || clearlyWiFi) && wifiPassword != nil ? itemName : nil
-        let explicitSSID = value(Self.isSSIDName)
-        guard let ssid = explicitSSID ?? fallback, !ssid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              // A router item often also stores its admin password: the Wi-Fi one wins when both exist.
-              let password = explicitSSID == nil ? wifiPassword : (wifiPassword ?? value(Self.isPasswordName)) else { return nil }
-        let hiddenValue = fields.first { Self.normalized($0.name).contains("hidden") }.flatMap(\.value)?.lowercased()
-        self.init(ssid: ssid, password: password,
-                  security: value { $0.contains("security") || $0.contains("encryption") } ?? "WPA2",
-                  hidden: ["true", "yes", "1"].contains(hiddenValue ?? ""))
+        let fallback = (isSecureNote || !markers.isEmpty) && wifiPassword != nil ? itemName : nil
+        let explicitSSID = index(isSSIDName)
+        // A router item often also stores its admin password: the Wi-Fi one wins when both exist.
+        let passwordIndex = explicitSSID == nil ? wifiPassword : (wifiPassword ?? index(isPasswordName))
+        guard let ssid = explicitSSID.flatMap({ fields[$0].value }) ?? fallback,
+              !ssid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let passwordIndex, let password = fields[passwordIndex].value else { return nil }
+        let hiddenIndex = fields.indices.first { normalized(fields[$0].name).contains("hidden") }
+        let hiddenValue = hiddenIndex.flatMap { fields[$0].value }?.lowercased()
+        let securityIndex = index { $0.contains("security") || $0.contains("encryption") }
+        let network = WiFiNetwork(ssid: ssid, password: password,
+                                  security: securityIndex.flatMap { fields[$0].value } ?? "WPA2",
+                                  hidden: ["true", "yes", "1"].contains(hiddenValue ?? ""))
+        let used = [explicitSSID, passwordIndex, securityIndex, hiddenIndex].compactMap { $0 }
+        return (network, markers.union(used))
     }
 
     private static func normalized(_ name: String) -> String {

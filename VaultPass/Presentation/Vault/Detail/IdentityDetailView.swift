@@ -92,6 +92,7 @@ struct IdentityDetailView: View {
                         FieldRowView(label: "Formatted Address", value: identity.formattedAddress, itemId: item.id, isMultiLine: true, url: mapsURL, onCopy: onCopy)
                         // Looked up only once this section is on screen (privacy note in AddressMapView).
                         AddressMapView(address: identity.postalAddress.mapsQuery(),
+                                       queries: identity.postalAddress.mapLookupQueries(),
                                        title: item.name.isEmpty ? "Address" : item.name,
                                        cacheKey: AddressLocationCache.key(itemID: item.id, revision: item.revisionDate,
                                                                           field: "identityAddress",
@@ -116,11 +117,12 @@ struct IdentityDetailView: View {
             case .wifi:
                 // Wi-Fi details kept in custom fields (the Router / Wi-Fi template shows its own).
                 if item.template != .router, let network = WiFiNetwork(customFields: identity.customFields) {
-                    WiFiNetworkSection(network: network, itemID: item.id)
+                    WiFiNetworkSection(network: network, itemID: item.id, onCopy: onCopy)
                 }
             case .custom:
                 // Ungrouped fields, then one section per custom field section.
-                CustomFieldGroupSections(fields: identity.customFields, itemId: item.id, content: item.content, onCopy: onCopy)
+                CustomFieldGroupSections(fields: identity.customFields, itemId: item.id, content: item.content,
+                                         hiding: item.template == .router ? [] : WiFiNetwork.fieldIndices(in: identity.customFields), onCopy: onCopy)
             default: EmptyView()
             }
         }

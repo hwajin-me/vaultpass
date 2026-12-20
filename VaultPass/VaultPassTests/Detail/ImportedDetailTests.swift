@@ -22,6 +22,16 @@ final class ImportedDetailTests: XCTestCase {
         XCTAssertEqual(WiFiNetwork(customFields: explicit, itemName: "Fallback", isSecureNote: true)?.ssid, "Explicit")
     }
 
+    /// The Wi-Fi section shows these fields, so the custom field list must not repeat them.
+    func testWiFiFieldsAreClaimedByTheWiFiSection() {
+        let fields = [CustomField(name: "Note", value: "keep", type: .text, linkedId: nil),
+                      CustomField(name: "wifi_password", value: "example", type: .hidden, linkedId: nil),
+                      CustomField(name: "apple_sync_wifi", value: "true", type: .hidden, linkedId: nil)]
+        XCTAssertEqual(WiFiNetwork.fieldIndices(in: fields, itemName: "Cafe"), [1, 2])
+        XCTAssertEqual(WiFiNetwork.fieldIndices(in: Array(fields.prefix(2)), itemName: "Login"), [], "Not a network: nothing is claimed")
+        XCTAssertEqual(CustomFieldsSection.visibleIndices(fields, hiding: WiFiNetwork.fieldIndices(in: fields, itemName: "Cafe")), [0])
+    }
+
     func testImportedSectionPathUsesLastSeparator() {
         let fields = [CustomField(name: "Saved on example.com · sign in with · Provider", value: "Example", type: .text, linkedId: nil), CustomField(name: "Saved on example.com · sign in with · Account", value: "Example", type: .text, linkedId: nil)]
         let layout = CustomFieldSections.layout(fields)

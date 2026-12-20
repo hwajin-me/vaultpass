@@ -26,6 +26,30 @@ enum UITestFixtures {
 
     /// With `--ui-test-sign-in-link`, "Gamma No Seed" signs in with "Alpha Bank" and a folder exists.
     static var hasSignInLink: Bool { CommandLine.arguments.contains("--ui-test-sign-in-link") }
+    /// With `--ui-test-detail-samples`, a Wi-Fi note and a Korean address, to look at their cards.
+    static var hasDetailSamples: Bool { CommandLine.arguments.contains("--ui-test-detail-samples") }
+    /// With `--ui-test-select=<item ID>`, open that item on macOS.
+    static var selectedItemID: String? {
+        CommandLine.arguments.first { $0.hasPrefix("--ui-test-select=") }.map { String($0.dropFirst("--ui-test-select=".count)) }
+    }
+
+    private static var detailSamples: [VaultItem] {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        return [
+            VaultItem(id: "wifi", name: "Cafe Network", isFavorite: false, isDeleted: false, creationDate: date, revisionDate: date,
+                      content: .secureNote(SecureNoteContent(notes: nil, customFields: [
+                          CustomField(name: "wifi_password", value: "sample-pass", type: .hidden, linkedId: nil),
+                          CustomField(name: "apple_sync_wifi", value: "true", type: .hidden, linkedId: nil)]))),
+            VaultItem(id: "home", name: "Discord (디스코드) Home Address", isFavorite: false, isDeleted: false,
+                      creationDate: date, revisionDate: date,
+                      content: .identity(IdentityContent(
+                          title: nil, firstName: "Sample", middleName: nil, lastName: "Lee", address1: "38-6, Sowol-ro 40-gil",
+                          address2: nil, address3: nil, city: "Yongsan-gu", state: "Seoul", postalCode: "04342", country: "KR",
+                          company: nil, email: #"{"email_address":"sample@example.com","provider":null}"#, phone: nil, ssn: nil,
+                          username: nil, passportNumber: nil, licenseNumber: nil, notes: nil, customFields: []))),
+        ]
+    }
+
     /// With `--ui-test-sync`, stay on the sync progress screen (to look at its layout).
     static var staysOnSync: Bool { CommandLine.arguments.contains("--ui-test-sync") }
     /// With `--ui-test-no-codes`, every sample item has no TOTP seed (to see the empty state).
@@ -94,7 +118,7 @@ enum UITestFixtures {
             login(id: "gamma", name: "Gamma No Seed", totp: nil),
             login(id: "delta", name: "Delta Bad Seed", totp: "not-a-seed!"),
             login(id: "zeta", name: "Zeta Trashed", totp: rfcSeed, isDeleted: true),
-        ]
+        ] + (hasDetailSamples ? detailSamples : [])
     }
 
     private static func login(id: String, name: String, totp: String?, isDeleted: Bool = false) -> VaultItem {

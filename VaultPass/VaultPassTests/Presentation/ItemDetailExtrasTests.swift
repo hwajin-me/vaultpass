@@ -112,19 +112,33 @@ final class DetailCacheKeyTests: XCTestCase {
             return AddressCoordinate(latitude: 1, longitude: 2)
         }
         do {
-            _ = try await cache.locate("Somewhere", key: "k")
+            _ = try await cache.locate(["Somewhere"], key: "k")
             XCTFail("A network failure must be reported")
         } catch {
             XCTAssertTrue(error is URLError)
         }
         XCTAssertNil(cache.cached("k"), "failures are not cached")
         failure = nil
-        let entry = try await cache.locate("Somewhere", key: "k")
+        let entry = try await cache.locate(["Somewhere"], key: "k")
         XCTAssertEqual(entry, .found(AddressCoordinate(latitude: 1, longitude: 2)))
-        _ = try await cache.locate("Somewhere", key: "k")
+        _ = try await cache.locate(["Somewhere"], key: "k")
         XCTAssertEqual(calls, 2)
         cache.removeAll()
         XCTAssertNil(cache.cached("k"))
+    }
+
+    /// The whole address, then its first line, then its postal code: the first one found wins.
+    func testAddressLookupFallsBackInOrder() async throws {
+        var asked: [String] = []
+        let cache = AddressLocationCache { query in
+            asked.append(query)
+            return query == "line" ? AddressCoordinate(latitude: 3, longitude: 4) : nil
+        }
+        let entry = try await cache.locate(["full", "line", "code"], key: "a")
+        XCTAssertEqual(entry, .found(AddressCoordinate(latitude: 3, longitude: 4)))
+        XCTAssertEqual(asked, ["full", "line"])
+        let missing = try await cache.locate(["x", "y"], key: "b")
+        XCTAssertEqual(missing, .notFound)
     }
 }
 

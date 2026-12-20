@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Wi-Fi: the network name and password are rows of the Wi-Fi card, the QR code is a small tile beside
+  its buttons (click for a larger one), and Wi-Fi fields such as `wifi_password` and the `apple_sync_wifi`
+  marker no longer repeat under Custom Fields.
+- In a narrow detail pane the item's labels move under its icon and title instead of wrapping beside them.
+- Address maps: addresses are geocoded, trying the whole address, then its first line, then its postal code
+  (each with the country). Korean addresses that Maps opened fine were "not found" before. The map and its
+  status take one compact line; clicking the map opens Maps.
+- An identity email saved as `{"email_address": …}` by an older 1Password import shows as the address.
 - Unreadable items in Settings > Sync now show which item each one is (its name, or its type and the start of its ID)
   and what to do: a partly readable item opens to be fixed; one that cannot be read at all can be deleted for good.
 - iPhone and iPad sign-in and lock screens: fields, the account button and every button share one height, width and

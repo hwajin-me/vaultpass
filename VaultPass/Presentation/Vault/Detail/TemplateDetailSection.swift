@@ -45,8 +45,9 @@ struct TemplateDetailSection: View {
                                      url: field.url ? safeURL(value) : nil, onCopy: { _ in onCopy(value) })
                     }
                     if field.key == "branchAddress" {
-                        let query = PostalAddress(lines: [value], country: template.value("branchCountry", in: fields)).mapsQuery()
-                        AddressMapView(address: query, title: template.value("bankName", in: fields) ?? label,
+                        let branch = PostalAddress(lines: [value], country: template.value("branchCountry", in: fields))
+                        let query = branch.mapsQuery()
+                        AddressMapView(address: query, queries: branch.mapLookupQueries(), title: template.value("bankName", in: fields) ?? label,
                                        cacheKey: AddressLocationCache.key(itemID: itemID, revision: revision,
                                                                           field: field.key, address: query))
                     }

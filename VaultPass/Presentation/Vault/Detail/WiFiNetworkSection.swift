@@ -9,6 +9,8 @@ import SwiftUI
 struct WiFiNetworkSection: View {
     let network: WiFiNetwork
     let itemID: String
+    /// Shows the network name and password as rows; nil where other rows show them (Router template).
+    var onCopy: ((String) -> Void)? = nil
 
     @State private var showQR = false
     @State private var showLarger = false
@@ -20,27 +22,40 @@ struct WiFiNetworkSection: View {
 
     var body: some View {
         ItemDetailSection("Wi-Fi") {
-            VStack(alignment: .leading, spacing: Spacing.headerGap) {
-                Text("Scan with a phone camera to join “\(network.ssid)”.")
-                    .font(Typography.fieldLabel)
-                    .secondaryText()
-                HStack(spacing: Spacing.headerGap) {
-                    Button(showQR ? "Hide QR Code" : "Show QR Code", action: toggle)
-                        .accessibilityHint(gate.hiddenReason ?? "The QR code contains the network password")
-                        .help(gate.hiddenReason ?? "Show a QR code that joins this network")
-                        .disabled(gate.hiddenReason != nil)
-                    if showQR, qrImage != nil {
-                        Button("Show Larger") { showLarger = true }
-                            .accessibilityHint("Opens the QR code in a larger window")
-                    }
+            // Fields found in custom fields are shown here instead of the custom field list.
+            if let onCopy {
+                FieldRowView(label: "Network", value: network.ssid, itemId: itemID, onCopy: onCopy)
+                if !network.password.isEmpty {
+                    FieldRowView(label: "Password", value: network.password, itemId: itemID, isMasked: true, onCopy: onCopy)
                 }
-                if showQR {
-                    if let qrImage {
-                        qrCode(qrImage, side: TemplateDisplay.qrSize)
-                    } else {
+            }
+            // Beside the code on a Mac; under it on a phone, where the buttons need the width.
+            #if os(iOS)
+            let layout = AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.itemRowGap))
+            #else
+            let layout = AnyLayout(HStackLayout(alignment: .center, spacing: Spacing.itemRowGap))
+            #endif
+            layout {
+                if showQR, let qrImage {
+                    Button { showLarger = true } label: { qrCode(qrImage, side: ControlMetrics.wifiQRThumbnail) }
+                        .buttonStyle(.plain)
+                        .help("Show larger")
+                        .accessibilityHint("Opens the QR code in a larger window")
+                }
+                VStack(alignment: .leading, spacing: Spacing.compact) {
+                    Text(showQR ? "Scan with a phone camera to join “\(network.ssid)”." : "Join from a phone with a QR code.")
+                        .font(Typography.fieldLabel)
+                        .secondaryText()
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: Spacing.rowHorizontal) { qrButtons }
+                        .buttonStyle(.borderless)
+                        .labelStyle(.titleAndIcon)
+                        .font(Typography.fieldLabel)
+                    if showQR, qrImage == nil {
                         InlineNotice(message: "The QR code could not be generated.", isError: true)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.vertical, Spacing.formRowVertical)
         }
@@ -65,6 +80,16 @@ struct WiFiNetworkSection: View {
         }
     }
 
+    @ViewBuilder private var qrButtons: some View {
+        Button(showQR ? "Hide QR Code" : "Show QR Code", systemImage: "qrcode", action: toggle)
+            .accessibilityHint(gate.hiddenReason ?? "The QR code contains the network password")
+            .help(gate.hiddenReason ?? "Show a QR code that joins this network")
+            .disabled(gate.hiddenReason != nil)
+        if showQR, qrImage != nil {
+            Button("Show Larger", systemImage: "arrow.up.left.and.arrow.down.right") { showLarger = true }
+        }
+    }
+
     private var largerSheet: some View {
         VStack(spacing: Spacing.cardBottom) {
             Text(network.ssid).font(Typography.sectionHeader).accessibilityAddTraits(.isHeader)
@@ -77,11 +102,14 @@ struct WiFiNetworkSection: View {
         .padding(Spacing.pageMargin)
     }
 
+    /// On a white tile with a margin: scanners need the light border around the code, also in Dark Mode.
     private func qrCode(_ image: PlatformImage, side: CGFloat) -> some View {
         Image(platformImage: image)
             .interpolation(.none)
             .resizable()
             .frame(width: side, height: side)
+            .padding(side / 12)
+            .background(.white, in: RoundedRectangle(cornerRadius: ControlMetrics.cardCornerRadius, style: .continuous))
             .accessibilityLabel("QR code for the Wi-Fi network \(network.ssid), containing its password")
     }
 

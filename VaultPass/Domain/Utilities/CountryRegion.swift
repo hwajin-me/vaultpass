@@ -173,6 +173,28 @@ nonisolated struct PostalAddress: Equatable, Sendable {
 
     /// One line for Apple Maps: the same parts, comma separated.
     func mapsQuery(locale: Locale = .current) -> String { formattedLines(locale: locale).joined(separator: ", ") }
+
+    /// What the map looks up, tried in order until one is found: the whole address, then its
+    /// first line, then its postal code. Each ends with the country, because a line or a code
+    /// alone can match another country (04342 is a Seoul code and a Maine ZIP code).
+    ///
+    /// The whole address is in geocoder order (street, city, region, code, country), not in the
+    /// country's display order: a Korean address shown with its postal code first was not found.
+    func mapLookupQueries(locale: Locale = .current) -> [String] {
+        let street = lines.compactMap(Self.clean)
+        let country = Self.clean(country).map { CountryRegion.display($0, locale: locale).name }
+        func query(_ parts: [String?]) -> String? {
+            let parts = parts.compactMap { $0 }
+            return parts.isEmpty || parts.allSatisfy({ $0 == country }) ? nil : parts.joined(separator: ", ")
+        }
+        let candidates = [
+            query(street.map(Optional.some) + [Self.clean(city), Self.clean(state), Self.clean(postalCode), country]),
+            query([street.first, country]),
+            query([Self.clean(postalCode), country]),
+        ]
+        var seen = Set<String>()
+        return candidates.compactMap { $0 }.filter { seen.insert($0).inserted }
+    }
 }
 
 nonisolated extension IdentityContent {

@@ -286,39 +286,48 @@ struct ItemDetailView: View {
     @ViewBuilder
     private func itemHeader(for item: VaultItem) -> some View {
         #if os(iOS)
-        let layout = AnyLayout(HStackLayout(alignment: .center, spacing: Spacing.rowHorizontal))
+        let narrow = false
         #else
-        let layout = paneSize.width < InterfaceAppearance.points(360)
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.headerGap))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: Spacing.rowHorizontal))
+        // A narrow pane: the labels get the full width under the icon and title, instead of
+        // wrapping into a thin column beside a tall icon.
+        let narrow = paneSize.width < ControlMetrics.detailHeaderNarrowWidth
         #endif
-        layout {
+        let icon = ItemDetailIconControl(item: item, collections: collections, readOnly: readOnly || !permissions(for: item).edit,
+                                         makeEditViewModel: makeEditViewModel) {
             // Click, drop or paste on the icon to change it; saved at once (ItemIconEditor.swift).
-            ItemDetailIconControl(item: item, collections: collections, readOnly: readOnly || !permissions(for: item).edit,
-                                  makeEditViewModel: makeEditViewModel) {
-                VaultItemIcon(row: ItemListRow(item: item, orgName: nil), faviconLoader: faviconLoader,
-                              size: ControlMetrics.detailHeaderIcon, loadMetadataIcon: loadMetadataIcon,
-                              onIconFailure: { iconError = $0 })
-                    .clipShape(RoundedRectangle(cornerRadius: ControlMetrics.detailHeaderIconCornerRadius, style: .continuous))
+            VaultItemIcon(row: ItemListRow(item: item, orgName: nil), faviconLoader: faviconLoader,
+                          size: ControlMetrics.detailHeaderIcon, loadMetadataIcon: loadMetadataIcon,
+                          onIconFailure: { iconError = $0 })
+                .clipShape(RoundedRectangle(cornerRadius: ControlMetrics.detailHeaderIconCornerRadius, style: .continuous))
+        }
+        let title = Text(item.name.isEmpty ? "Untitled" : item.name)
+            .font(narrow ? Typography.compactPageTitle : Typography.pageTitle)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier(AccessibilityID.Detail.itemName)
+        let labels = DetailHeaderLabels {
+            ForEach(headerLabels(for: item), id: \.self) { kind in
+                ItemLabel(kind: kind, action: labelAction(kind, item: item))
             }
-            VStack(alignment: .leading, spacing: Spacing.headerGap) {
-                Text(item.name.isEmpty ? "Untitled" : item.name)
-                    .font(Typography.pageTitle)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier(AccessibilityID.Detail.itemName)
-                DetailHeaderLabels {
-                    ForEach(headerLabels(for: item), id: \.self) { kind in
-                        ItemLabel(kind: kind, action: labelAction(kind, item: item))
-                    }
-                    ForEach(ItemTags.tags(of: item), id: \.self) { tag in
-                        Button { onShowLocation?(.tag(tag)) } label: { ItemTag(title: tag, quiet: true) }
-                            .buttonStyle(.plain)
-                            .disabled(onShowLocation == nil)
-                            .help("Tag \(tag). Click to show items with this tag.")
-                            .accessibilityLabel("Tag \(tag)")
-                    }
+            ForEach(ItemTags.tags(of: item), id: \.self) { tag in
+                Button { onShowLocation?(.tag(tag)) } label: { ItemTag(title: tag, quiet: true) }
+                    .buttonStyle(.plain)
+                    .disabled(onShowLocation == nil)
+                    .help("Tag \(tag). Click to show items with this tag.")
+                    .accessibilityLabel("Tag \(tag)")
+            }
+        }
+        return Group {
+            if narrow {
+                VStack(alignment: .leading, spacing: Spacing.headerGap) {
+                    HStack(alignment: .center, spacing: Spacing.rowHorizontal) { icon; title }
+                    labels
+                }
+            } else {
+                HStack(alignment: .center, spacing: Spacing.rowHorizontal) {
+                    icon
+                    VStack(alignment: .leading, spacing: Spacing.headerGap) { title; labels }
                 }
             }
         }

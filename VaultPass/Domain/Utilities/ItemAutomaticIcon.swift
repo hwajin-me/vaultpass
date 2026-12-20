@@ -21,7 +21,9 @@ nonisolated enum ItemAutomaticIcon: Equatable {
             return .text(String(brand.prefix(16)).uppercased())
         }
         if type == .identity {
-            let initials = name.split(whereSeparator: { $0.isWhitespace }).prefix(2).compactMap(\.first)
+            // The first letter or digit of each word: "Discord (디스코드)" is "D디", not "D(".
+            let initials = name.split(whereSeparator: { $0.isWhitespace })
+                .compactMap { $0.first { $0.isLetter || $0.isNumber } }.prefix(2)
             if !initials.isEmpty { return .text(String(initials).uppercased()) }
         }
         return .symbol(symbol ?? type.sfSymbol)

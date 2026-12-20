@@ -26,13 +26,14 @@ struct CustomFieldsSection: View {
     /// Positions of the fields the custom field list shows: not read by an enabled feature
     /// (Settings > Custom Fields), not the sections field, and not shown by the item's
     /// template section. Parses once, not per field.
-    static func visibleIndices(_ fields: [CustomField],
+    /// - Parameter hiding: fields another section of the item already shows (Wi-Fi).
+    static func visibleIndices(_ fields: [CustomField], hiding: Set<Int> = [],
                                configuration: FieldIntegrationSettings = FieldIntegrations.current) -> [Int] {
         let template = ItemTemplate.parse(fields, configuration: configuration)
         let reserved = ItemMetadata.reservedIndices(in: fields, configuration: configuration)
         return fields.indices.filter {
             // Tags show as labels in the header, not as a field.
-            !reserved.contains($0) && !ItemTags.isTagField(fields[$0])
+            !reserved.contains($0) && !hiding.contains($0) && !ItemTags.isTagField(fields[$0])
                 && !(template?.hides(fields[$0].name, configuration: configuration) ?? false)
         }
     }
@@ -54,9 +55,10 @@ struct CustomFieldsSection: View {
     /// Ungrouped fields under "Custom Fields" first, then each section that has a visible
     /// field, in saved order (`CustomFieldSections`). Unreadable sections leave every field
     /// ungrouped; `problem` says why.
-    static func groups(_ fields: [CustomField], configuration: FieldIntegrationSettings = FieldIntegrations.current)
+    static func groups(_ fields: [CustomField], hiding: Set<Int> = [],
+                       configuration: FieldIntegrationSettings = FieldIntegrations.current)
         -> (groups: [FieldGroup], problem: CustomFieldSections.ReadProblem?) {
-        let visible = visibleIndices(fields, configuration: configuration)
+        let visible = visibleIndices(fields, hiding: hiding, configuration: configuration)
         let layout = CustomFieldSections.layout(fields)
         var result: [FieldGroup] = []
         let ungrouped = layout.positions(in: nil, among: visible)
@@ -173,13 +175,17 @@ struct CustomFieldGroupSections: View {
     let fields: [CustomField]
     let itemId: String
     var content: ItemContent? = nil
+    /// Fields another section of the item shows already (see `WiFiNetwork.fieldIndices`).
+    let hiding: Set<Int>
     let onCopy: (String) -> Void
 
     private static let logger = Logger(subsystem: "com.vaultpass", category: "CustomFieldSections")
     /// Items whose unreadable sections were already logged in this run (no log per render).
     @MainActor private static var reported: Set<String> = []
 
-    init(fields: [CustomField], itemId: String, content: ItemContent? = nil, onCopy: @escaping (String) -> Void) {
+    init(fields: [CustomField], itemId: String, content: ItemContent? = nil, hiding: Set<Int> = [],
+         onCopy: @escaping (String) -> Void) {
+        self.hiding = hiding
         self.fields = fields
         self.itemId = itemId
         self.content = content
@@ -192,7 +198,7 @@ struct CustomFieldGroupSections: View {
     @Environment(\.secretGate) private var sectionGate
 
     var body: some View {
-        let grouped = CustomFieldsSection.groups(fields)
+        let grouped = CustomFieldsSection.groups(fields, hiding: hiding)
         ForEach(grouped.groups) { group in
             ItemDetailSection(headerTitle(group), headerActions: {
                 HStack(spacing: Spacing.headerGap) {
@@ -209,7 +215,7 @@ struct CustomFieldGroupSections: View {
                     Group {
                         Button {
                             let draft = CustomFieldSectionDraft(fields.map(DraftCustomField.init))
-                            let positions = CustomFieldSections.layout(fields).positions(in: group.section, among: CustomFieldsSection.visibleIndices(fields))
+                            let positions = CustomFieldSections.layout(fields).positions(in: group.section, among: CustomFieldsSection.visibleIndices(fields, hiding: hiding))
                             let lines = positions.compactMap { position -> String? in
                                 let field = fields[position]
                                 let kind = draft.entries[position].field.kind ?? CustomFieldKind.fallback(field.type)
@@ -230,7 +236,7 @@ struct CustomFieldGroupSections: View {
                 }
             }) {
                 if !collapsed.contains(group.id) {
-                    CustomFieldsSection(fields: fields, itemId: itemId, content: content, shown: group.fields, shownPositions: CustomFieldSections.layout(fields).positions(in: group.section, among: CustomFieldsSection.visibleIndices(fields)), onCopy: onCopy)
+                    CustomFieldsSection(fields: fields, itemId: itemId, content: content, shown: group.fields, shownPositions: CustomFieldSections.layout(fields).positions(in: group.section, among: CustomFieldsSection.visibleIndices(fields, hiding: hiding)), onCopy: onCopy)
                 }
             }
         }

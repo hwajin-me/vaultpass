@@ -617,6 +617,28 @@ final class VaultJourneyTests: XCTestCase {
         shoot("never-lock-settings")
     }
 
+    func testWiFiCardAndAddressMap() {
+        launch("--ui-test-vault", "--ui-test-detail-samples")
+        app.tabBars.buttons["Items"].tap()
+        let wifi = app.staticTexts["Cafe Network"].firstMatch
+        expect(wifi, "Wi-Fi note")
+        wifi.tap()
+        let show = app.buttons["Show QR Code"].firstMatch
+        expect(show, "QR button")
+        XCTAssertFalse(app.staticTexts["wifi_password"].exists, "Wi-Fi fields are not repeated as custom fields")
+        show.tap()
+        expect(app.buttons["Hide QR Code"].firstMatch, "QR shown")
+        shoot("wifi-qr")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let home = app.staticTexts["Discord (디스코드) Home Address"].firstMatch
+        expect(home, "Address item")
+        home.tap()
+        app.swipeUp()
+        expect(app.buttons["Open in Maps"].firstMatch, "Map row")
+        sleep(4)
+        shoot("address-map")
+    }
+
     func testHistorySyncIsSeparateAndOptIn() {
         launch("--ui-test-vault")
         let settings = app.tabBars.buttons["Settings"]

@@ -101,3 +101,23 @@ final class CountryRegionTests: XCTestCase {
         XCTAssertEqual(identity.formattedAddress, "1 Infinite Loop\nCupertino CA 95014\nFreedonia", "Unknown countries keep the former layout")
     }
 }
+
+final class MapLookupQueryTests: XCTestCase {
+    private let english = Locale(identifier: "en_US")
+
+    func testFullAddressThenFirstLineThenPostalCode() {
+        let address = PostalAddress(lines: ["38-6, Sowol-ro 40-gil"], city: "Yongsan-gu", state: "Seoul",
+                                    postalCode: "04342", country: "KR")
+        XCTAssertEqual(address.mapLookupQueries(locale: english), [
+            "38-6, Sowol-ro 40-gil, Yongsan-gu, Seoul, 04342, South Korea",
+            "38-6, Sowol-ro 40-gil, South Korea",
+            "04342, South Korea",
+        ])
+    }
+
+    func testMissingPartsAreSkippedAndRepeatsRemoved() {
+        XCTAssertEqual(PostalAddress(lines: ["1 Infinite Loop"]).mapLookupQueries(locale: english), ["1 Infinite Loop"])
+        XCTAssertEqual(PostalAddress(postalCode: "10115", country: "DE").mapLookupQueries(locale: english), ["10115, Germany"])
+        XCTAssertEqual(PostalAddress(country: "DE").mapLookupQueries(locale: english), [], "A country alone is no address")
+    }
+}

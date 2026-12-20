@@ -24,6 +24,11 @@ enum Typography {
         #endif
     }
 
+    /// The item title in a narrow detail pane, where the large title would wrap early.
+    static var compactPageTitle: Font {
+        InterfaceAppearance.font(.title2.bold(), points: 20, weight: .bold)
+    }
+
     /// Card section headings ("Credentials", "Websites") — clearly above body text.
     static var sectionHeader: Font {
         #if os(iOS)
@@ -251,6 +256,8 @@ enum ControlMetrics {
     static var detailContentMax: CGFloat { InterfaceAppearance.points(720) }
     /// Smallest size of the layout and folder icon sheets on macOS.
     static var layoutSheetSize: CGSize { CGSize(width: InterfaceAppearance.points(420), height: InterfaceAppearance.points(480)) }
+    /// The Wi-Fi QR code inside its card; "Show Larger" opens a big one.
+    static var wifiQRThumbnail: CGFloat { InterfaceAppearance.points(120) }
     /// Logo of the linked login in "Sign in with": larger than a list icon, smaller than the header.
     static var signInLogo: CGFloat { InterfaceAppearance.points(36) }
     /// One symbol in the folder icon grid; also a comfortable touch target.
@@ -324,6 +331,10 @@ enum ControlMetrics {
     static var countdownRing: CGFloat { InterfaceAppearance.points(28) }
     /// Countdown ring in the detail pane's code row: larger, so the seconds inside stay legible.
     static var countdownRingDetail: CGFloat { InterfaceAppearance.points(30) }
+    /// The address map preview: a glance at the area, not a map to use.
+    static var addressMapHeight: CGFloat { InterfaceAppearance.points(140) }
+    /// Below this detail pane width the header labels move under the icon and title.
+    static var detailHeaderNarrowWidth: CGFloat { InterfaceAppearance.points(480) }
     /// Item icon in the detail header. 40, not `iconLarge` (48): the title leads the header.
     static var detailHeaderIcon: CGFloat {
         #if os(iOS)

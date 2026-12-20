@@ -19,6 +19,8 @@ final class ItemAutomaticIconTests: XCTestCase {
     func testFallbacks() {
         XCTAssertEqual(ItemAutomaticIcon.choose(type: .card, name: "Test", brand: "Visa"), .text("VISA"))
         XCTAssertEqual(ItemAutomaticIcon.choose(type: .identity, name: "Ada Lovelace"), .text("AL"))
+        XCTAssertEqual(ItemAutomaticIcon.choose(type: .identity, name: "Discord (디스코드)"), .text("D디"), "Punctuation is skipped")
+        XCTAssertEqual(ItemAutomaticIcon.choose(type: .identity, name: "- Home"), .text("H"))
         for type in [ItemType.login, .secureNote, .sshKey] {
             XCTAssertEqual(ItemAutomaticIcon.choose(type: type, name: "Test"), .symbol(type.sfSymbol))
         }

@@ -202,9 +202,9 @@ final class RootViewModel: ObservableObject {
                 }
                 #if os(macOS)
                 // iOS would push the item over the home screen its UI test starts from.
-                if UITestFixtures.hasSignInLink {
+                if let id = UITestFixtures.selectedItemID ?? (UITestFixtures.hasSignInLink ? "gamma" : nil) {
                     try? await Task.sleep(for: .milliseconds(600))
-                    self.vaultBrowserVM.itemSelection = self.vaultBrowserVM.displayedItems.first { $0.id == "gamma" }
+                    self.vaultBrowserVM.itemSelection = self.vaultBrowserVM.displayedItems.first { $0.id == id }
                 }
                 #endif
             }

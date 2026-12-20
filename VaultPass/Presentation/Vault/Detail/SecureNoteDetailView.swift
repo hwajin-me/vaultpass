@@ -24,7 +24,7 @@ struct SecureNoteDetailView: View {
             case .wifi:
                 if item.template != .router,
                    let network = WiFiNetwork(customFields: secureNote.customFields, itemName: item.name, isSecureNote: true) {
-                    WiFiNetworkSection(network: network, itemID: item.id)
+                    WiFiNetworkSection(network: network, itemID: item.id, onCopy: onCopy)
                 }
             case .notes:
                 if let notes = secureNote.notes, !notes.isEmpty {
@@ -34,7 +34,8 @@ struct SecureNoteDetailView: View {
                 }
             case .custom:
                 // Ungrouped fields, then one section per custom field section.
-                CustomFieldGroupSections(fields: secureNote.customFields, itemId: item.id, content: item.content, onCopy: onCopy)
+                CustomFieldGroupSections(fields: secureNote.customFields, itemId: item.id, content: item.content,
+                                         hiding: item.template == .router ? [] : WiFiNetwork.fieldIndices(in: secureNote.customFields, itemName: item.name, isSecureNote: true), onCopy: onCopy)
             default: EmptyView()
             }
         }

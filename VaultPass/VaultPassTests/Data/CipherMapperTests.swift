@@ -371,3 +371,13 @@ final class CipherMapperTests: XCTestCase {
         XCTAssertNil(raw.folderId)
     }
 }
+
+final class CipherMapperIdentityEmailTests: XCTestCase {
+    func testImportedJSONEmailReadsAsTheAddress() {
+        XCTAssertEqual(CipherMapper.identityEmail(#"{"email_address":"a@example.com","provider":null}"#), "a@example.com")
+        XCTAssertEqual(CipherMapper.identityEmail("a@example.com"), "a@example.com")
+        XCTAssertEqual(CipherMapper.identityEmail(#"{"email_address":"a@example.com","provider":"x"}"#),
+                       #"{"email_address":"a@example.com","provider":"x"}"#, "Other JSON stays as typed")
+        XCTAssertNil(CipherMapper.identityEmail(nil))
+    }
+}

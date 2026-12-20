@@ -473,7 +473,7 @@ nonisolated final class CipherMapper: Sendable {
             postalCode:     try dec(id.postalCode,      field: "postalCode"),
             country:        try dec(id.country,         field: "country"),
             company:        try dec(id.company,         field: "company"),
-            email:          try dec(id.email,           field: "email"),
+            email:          Self.identityEmail(try dec(id.email, field: "email")),
             phone:          try dec(id.phone,           field: "phone"),
             ssn:            try dec(id.ssn,             field: "ssn"),
             username:       try dec(id.username,        field: "username"),
@@ -1043,4 +1043,14 @@ extension CipherMapper {
         }
         return false
     }
+
+    /// Fix: an older 1Password import stored identity emails as `{"email_address":…,"provider":null}`,
+    /// which the list, the detail pane and AutoFill showed or filled as JSON. Only that exact shape
+    /// is read as its address; the next save stores the plain address.
+    nonisolated static func identityEmail(_ stored: String?) -> String? {
+        guard let stored else { return nil }
+        let normalized = LegacyCustomFieldNormalizer.normalize(stored)
+        return normalized.kind == .email ? normalized.value : stored
+    }
+
 }
