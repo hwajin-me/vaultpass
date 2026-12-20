@@ -13,6 +13,12 @@
 - Fix: a custom icon whose download failed once, or whose attachment got a new ID, was not shown.
 - Cards without a custom icon show the issuer's icon when their name contains a known issuer, else the card network. The
   icon comes from your server's icon service, which is asked only for the issuer's public site.
+- The Safari extension on iPhone and iPad has a Liquid Glass look: translucent rows and buttons under a
+  bar that blurs what scrolls beneath it, opaque with Increase Contrast. The menu in
+  web page fields on the Mac is clearer, too.
+- Safari extension hardening: simulated submit, click and key events no longer count as a login you
+  submitted; on iPhone and iPad the login is matched to the page's address again right before filling,
+  and the page script no longer keeps a submitted password or takes ⌘\ from the page.
 - The lock and sign-in screens use fields and buttons of one size and shape; Try Demo is also on
   the lock screen, in the Help menu and in Settings on iPhone and iPad. Smaller gaps above an item's title and between list groups.
 

@@ -6,7 +6,9 @@
     const waiting = new Map();
     globalThis.safari = {
         self: {addEventListener: (name, fn) => { if (name === 'message') listeners.push(fn); }},
-        extension: {dispatchMessage: (name, message) => {
+        // Nothing here answers the page script's own requests or collects a submitted login, so
+        // it must not start either (vaultpass-page.js `asks`).
+        extension: {repliesOnly: true, dispatchMessage: (name, message) => {
             if (name !== 'vaultpass.reply') return;
             const done = waiting.get(message.id);
             if (done) { waiting.delete(message.id); done(message); }

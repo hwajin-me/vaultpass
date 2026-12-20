@@ -45,7 +45,7 @@ final class SafariPageScriptTests: XCTestCase {
     }
 
     /// `onScreen`: in a window behind every other one, so the page counts as visible.
-    private func load(_ body: String, onScreen: Bool = false) async throws {
+    private func load(_ body: String, onScreen: Bool = false, repliesOnly: Bool = false) async throws {
         webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         if onScreen {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -64,7 +64,8 @@ final class SafariPageScriptTests: XCTestCase {
             .appendingPathComponent("SafariExtension/Resources/vaultpass-page.js")
         // Shim and script in one evaluation, as Safari injects the script into a world that
         // already has `safari`.
-        let source = Self.shim + "\n" + (try String(contentsOf: script, encoding: .utf8)) + "\n'ok';"
+        let source = Self.shim + (repliesOnly ? "\nsafari.extension.repliesOnly = true;" : "")
+            + "\n" + (try String(contentsOf: script, encoding: .utf8)) + "\n'ok';"
         let loaded = try await webView.evaluateJavaScript(source, contentWorld: world) as? String
         XCTAssertEqual(loaded, "ok")
     }
@@ -944,6 +945,42 @@ final class SafariPageScriptTests: XCTestCase {
         XCTAssertEqual(submission?["trigger"]?.string, "spa")
         XCTAssertEqual(submission?["confirmed"]?.bool, true)
         XCTAssertEqual(submission?["username"]?.string, "ann")
+    }
+
+    /// A page cannot make VaultPass offer to save a login the user never sent: events its
+    /// scripts dispatch are not the user's.
+    func testEventsDispatchedByThePageAreNotSubmissions() async throws {
+        try await load(Self.staying, onScreen: true)
+        try await focus("p")
+        try await page("document.getElementById('u').value = 'ann'; document.getElementById('p').value = 'planted'")
+        for event in ["document.getElementById('f').dispatchEvent(new Event('submit', {bubbles: true}))",
+                      "document.getElementById('go').dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: false}))",
+                      "document.getElementById('p').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}))"] {
+            // The page stops its own click from sending the form: only the events are tested.
+            try await page("document.getElementById('go').type = 'button'; \(event)")
+            let asUser = try await take()
+            XCTAssertEqual(asUser?["status"]?.string, "ok", "Control, taken as the user's: \(event)")
+            _ = try await webView.evaluateJavaScript("globalThis.__vaultpassInlineTest.trusted = false; 1", contentWorld: world)
+            try await page(event)
+            let reply = try await take()
+            XCTAssertEqual(reply?["status"]?.string, "none", event)
+            _ = try await webView.evaluateJavaScript("globalThis.__vaultpassInlineTest.trusted = true; 1", contentWorld: world)
+        }
+    }
+
+    /// iOS: the bridge carries replies only, so the script must not ask, take ⌘\\ from the
+    /// page, or keep a submitted password nobody will collect.
+    func testWithoutAnExtensionToAskNothingIsKeptOrIntercepted() async throws {
+        try await load("<script>window.keys = 0; document.addEventListener('keydown', e => { if (!e.defaultPrevented) window.keys++; });</script>" + Self.staying,
+                       onScreen: true, repliesOnly: true)
+        let (_, filled) = try await fillLogin()
+        XCTAssertEqual(filled?["status"]?.string, "ok")
+        try await page("document.getElementById('p').focus(); document.getElementById('f').requestSubmit()")
+        let held = try await take()
+        XCTAssertEqual(held?["status"]?.string, "none")
+        try await page("document.body.dispatchEvent(new KeyboardEvent('keydown', {key: '\\\\', metaKey: true, bubbles: true, cancelable: true}))")
+        let keys = try await webView.evaluateJavaScript("window.keys", contentWorld: .page) as? Int
+        XCTAssertEqual(keys, 1, "The page keeps its own shortcut")
     }
 
     func testNothingIsHeldWithoutAPasswordOrBeforeAnyPasswordFocus() async throws {

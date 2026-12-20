@@ -201,8 +201,12 @@ nonisolated struct WebVaultRequest {
             }
             guard r.action == "step", let p = pending else { return ["status": "expired"] }
             pending = nil // one use, including malformed, expired or navigated replies
-            guard p.id == r.session, p.tab == r.tab, p.origin == r.origin, p.deadline > now(),
-                  let reply = r.reply, reply["status"]?.string == "ok", let json = reply["snapshot"]?.object,
+            guard p.id == r.session, p.tab == r.tab, p.origin == r.origin, p.deadline > now() else { return ["status": "expired"] }
+            // Matched again on the page's address now: within one origin a page can change its
+            // path (pushState) after the user chose, and a login can be saved for a path only.
+            guard let item = items.first(where: { $0.id == p.item }), case .login(let saved) = item.content,
+                  saved.uris.contains(where: { $0.matches(service: r.url) }) else { return ["status": "refused"] }
+            guard let reply = r.reply, reply["status"]?.string == "ok", let json = reply["snapshot"]?.object,
                   let snapshot = SafariPageSnapshot(json: json), Self.sameOrigin(snapshot.scriptOrigin, p.origin) else {
                 return ["status": "expired"]
             }

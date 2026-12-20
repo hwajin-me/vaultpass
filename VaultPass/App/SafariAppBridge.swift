@@ -269,8 +269,10 @@ import os
             close(fd); return Self.report("address")
         }
         guard bound == 0 else { let code = errno; close(fd); return Self.report("bind errno=\(code)") }
+        // Owner only before anything can connect, and no listener without it. The container
+        // folder and the peer's code signature (`SafariSocket.verify`) protect it as well.
+        guard chmod(path, 0o600) == 0 else { let code = errno; close(fd); return Self.report("chmod errno=\(code)") }
         guard Darwin.listen(fd, 4) == 0 else { let code = errno; close(fd); return Self.report("listen errno=\(code)") }
-        chmod(path, 0o600)
         var node = stat()
         guard lstat(path, &node) == 0 else { let code = errno; close(fd); return Self.report("lstat errno=\(code)") }
         let inode = node.st_ino

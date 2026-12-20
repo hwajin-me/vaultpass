@@ -252,3 +252,14 @@ test('missing API and malformed replies are distinct from transport failures', a
     assert.equal(ui.status.textContent, 'nativeInvalidReply');
     assert.equal(calls, 1);
 });
+
+/** Loads bridge.js as Safari injects it. */
+function bridge() {
+    const world = {browser: {runtime: {onMessage: {addListener() {}}}}};
+    vm.runInNewContext(fs.readFileSync(path.join(resources, 'bridge.js'), 'utf8'), world);
+    return world;
+}
+
+test('the bridge tells the page script that nothing answers its own requests', () => {
+    assert.equal(bridge().safari.extension.repliesOnly, true);
+});

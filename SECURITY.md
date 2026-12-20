@@ -48,9 +48,21 @@ read-only.
 
 - The AutoFill provider unlocks the same offline snapshot in its own process. macOS receives the
   site address, user name and passkey identifiers it needs to offer suggestions, never a secret.
-- The Safari extension holds no vault data. Each fill asks the running, unlocked app through a local
+- The macOS Safari extension holds no vault data. Each fill asks the running, unlocked app through a local
   socket; the app checks the code signature of the caller, the page's origin against the item's URIs,
-  and a single-use grant that expires in seconds. One-time code seeds never leave the app.
+  and a single-use grant that expires in seconds. One-time code seeds never leave the app. The
+  extension is sandboxed with one extra entitlement, the shared App Group: no network, files or Keychain.
+- On iPhone and iPad the Safari extension cannot ask the app, so it unlocks the offline snapshot in its own
+  process with Face ID or Touch ID and can use the app's Keychain group. While unlocked it holds the
+  vault keys, names, user names and website addresses; a password or code seed is decrypted only for
+  the one login you choose. It locks after 60 seconds without use and at an absolute limit, and checks
+  the page's address against the login again right before filling.
+- Web pages cannot message either extension. The page script runs in Safari's isolated world, opens
+  its menu and fills only on real clicks and keys, and every request from it is checked again outside the
+  page. A page can send its own form by script, which may make VaultPass offer to save what it contains
+  for that page's address; nothing is saved until you confirm. What remains: if
+  a flaw in Safari itself let a page control its web content process, that page could ask for the
+  names of, and fill, the logins saved for its own address (macOS), and read anything filled into it.
 - Login data is never filled over plain HTTP (except on this Mac) or into embedded frames. Card data in a
   payment frame, and passport, licence or social security numbers, need an explicit confirmation each time.
 - Items that require the master password again are never filled automatically.

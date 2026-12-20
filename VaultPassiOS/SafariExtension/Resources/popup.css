@@ -1,38 +1,133 @@
-:root { color-scheme: light dark; font: -apple-system-body; --card: rgba(120, 120, 128, .12); --accent: #0a66d6; }
-@media (prefers-color-scheme: dark) { :root { --accent: #5aa9ff; } }
+/* Liquid Glass for a web view. Safari gives extension pages no access to the system material, so
+   the look is drawn here: a translucent backdrop (Safari's own sheet shows through where it is
+   transparent), one bar that blurs the rows scrolling under it, and translucent surfaces with a
+   lit edge. Only the bar uses backdrop-filter: rows lie on a still backdrop, where a blur would
+   cost a layer per row and change nothing. Increase Contrast, and Reduce
+   Transparency where Safari reports it, get opaque surfaces with a visible border. */
+:root {
+    color-scheme: light dark;
+    font: -apple-system-body;
+    --accent: #0a5cc2;
+    --fill: #0a66d6;
+    --surface: rgba(255, 255, 255, .58);
+    --control: rgba(255, 255, 255, .72);
+    --bar: rgba(246, 248, 252, .62);
+    --edge: rgba(255, 255, 255, .85);
+    --line: rgba(60, 70, 90, .14);
+    --shadow: 0 6px 20px rgba(30, 50, 90, .10);
+    --secondary: rgba(20, 24, 34, .72);
+    --glow-a: rgba(64, 140, 255, .30);
+    --glow-b: rgba(128, 104, 255, .22);
+    --glow-c: rgba(40, 190, 200, .18);
+    --base: rgba(236, 241, 250, .55);
+    --lit: inset 0 1px 0 var(--edge), inset 0 0 0 .5px var(--line);
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --accent: #8cc2ff;
+        --surface: rgba(255, 255, 255, .09);
+        --control: rgba(255, 255, 255, .13);
+        --bar: rgba(28, 32, 42, .58);
+        --edge: rgba(255, 255, 255, .24);
+        --line: rgba(255, 255, 255, .12);
+        --shadow: 0 6px 20px rgba(0, 0, 0, .28);
+        --secondary: rgba(240, 244, 255, .74);
+        --glow-a: rgba(48, 120, 240, .34);
+        --glow-b: rgba(112, 84, 230, .26);
+        --glow-c: rgba(30, 150, 170, .20);
+        --base: rgba(18, 21, 29, .60);
+    }
+}
 * { box-sizing: border-box; }
-body { margin: 0; padding: 16px; min-width: 280px; }
-header { display: flex; align-items: center; gap: 10px; }
-header img { width: 32px; height: 32px; border-radius: 8px; }
+body { margin: 0; padding: 0 16px calc(16px + env(safe-area-inset-bottom)); min-width: 280px; }
+/* Its own fixed layer, so the colour stays still while rows scroll (iOS ignores
+   background-attachment: fixed). */
+body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+        radial-gradient(90% 60% at 8% 0%, var(--glow-a), transparent 70%),
+        radial-gradient(80% 55% at 100% 22%, var(--glow-b), transparent 70%),
+        radial-gradient(90% 60% at 40% 100%, var(--glow-c), transparent 70%),
+        var(--base);
+}
+#bar {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    margin: 0 -16px;
+    padding: 12px 16px;
+    border-radius: 0 0 26px 26px;
+    background: var(--bar);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    backdrop-filter: blur(24px) saturate(180%);
+    box-shadow: inset 0 -.5px 0 var(--line);
+}
+header { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+header img { width: 32px; height: 32px; border-radius: 9px; }
 h1 { font: -apple-system-headline; margin: 0; flex: 1; }
-button, a, input { font: inherit; min-height: 44px; border-radius: 10px; border: 0; }
-button, a { color: var(--accent); background: var(--card); padding: 10px 14px; }
-a { display: flex; align-items: center; justify-content: center; text-decoration: none; margin-top: 8px; }
+button, a, input { font: inherit; min-height: 44px; border-radius: 22px; border: 0; }
+button, a {
+    color: var(--accent);
+    background: var(--control);
+    box-shadow: var(--lit);
+    padding: 10px 16px;
+    font-weight: 500;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+}
+a { display: flex; align-items: center; justify-content: center; text-decoration: none; margin-top: 12px; }
 button:disabled { opacity: .45; }
-.plain { background: none; }
-.primary { width: 100%; color: #fff; background: #0a66d6; font-weight: 600; }
-input { width: 100%; padding: 10px 12px; background: var(--card); color: inherit; }
-#status { margin: 12px 0; opacity: .75; }
+.primary { width: 100%; min-height: 50px; border-radius: 25px; color: #fff; background: var(--fill); font-weight: 600; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), var(--shadow); }
+input { width: 100%; padding: 10px 16px; margin-top: 10px; background: var(--control); box-shadow: var(--lit); color: inherit; -webkit-appearance: none; appearance: none; }
+input::placeholder { color: var(--secondary); }
+#status { margin: 12px 4px 0; color: var(--secondary); }
 #status:empty { display: none; }
-ul { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
-li { background: var(--card); border-radius: 12px; padding: 12px; }
-li p { margin: 0; overflow-wrap: anywhere; }
+#locked { margin-top: 16px; }
+ul { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
+li { background: var(--surface); box-shadow: var(--lit), var(--shadow); border-radius: 22px; padding: 14px; scroll-margin-top: 8.5rem; }
+li p { margin: 0; padding: 0 2px; overflow-wrap: anywhere; }
 li .name { font-weight: 600; }
-li .detail { font: -apple-system-subheadline; opacity: .7; }
-.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+li .detail { font: -apple-system-subheadline; color: var(--secondary); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .actions button { flex: 1 1 100px; overflow-wrap: anywhere; }
-#more { width: 100%; margin-top: 8px; }
+#more { width: 100%; margin-top: 10px; }
 :focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
-body:not([data-state=unlocked]):not([data-state=loading]) #unlocked, body:not([data-state=unlocked]) #lock,
+body:not([data-state=unlocked]):not([data-state=loading]) :is(#unlocked, #search), body:not([data-state=unlocked]) #lock,
 body:not([data-state=locked]) #locked { display: none; }
 body[data-state=loading] #items::before {
     content: "";
-    height: calc(2.5em + 78px);
-    border-radius: 12px;
+    height: calc(2.5em + 84px);
+    border-radius: 22px;
+    box-shadow: var(--lit);
     background:
-        linear-gradient(var(--card), var(--card)) 12px 12px / 52% 1em no-repeat,
-        linear-gradient(var(--card), var(--card)) 12px calc(18px + 1em) / 72% .8em no-repeat,
-        linear-gradient(var(--card), var(--card)) center bottom 12px / calc(100% - 24px) 44px no-repeat,
-        var(--card);
+        linear-gradient(var(--control), var(--control)) 16px 14px / 52% 1em no-repeat,
+        linear-gradient(var(--control), var(--control)) 16px calc(20px + 1em) / 72% .8em no-repeat,
+        linear-gradient(var(--control), var(--control)) center bottom 14px / calc(100% - 28px) 44px no-repeat,
+        var(--surface);
 }
-#scan { width: 100%; height: 4px; margin-top: 8px; accent-color: var(--accent); }
+#scan { width: 100%; height: 4px; margin-top: 12px; accent-color: var(--accent); }
+@media (prefers-reduced-motion: no-preference) {
+    button, a { transition: transform .18s ease-out, filter .18s ease-out; }
+    button:active:not(:disabled), a:active { transform: scale(.97); }
+}
+button:active:not(:disabled), a:active { filter: brightness(1.08); }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    :root {
+        --surface: #fff; --control: #e9edf4; --bar: #f3f5f9; --base: #f3f5f9;
+        --edge: transparent; --line: rgba(60, 70, 90, .45); --secondary: #33384a;
+        --shadow: 0 0 transparent;
+        --glow-a: transparent; --glow-b: transparent; --glow-c: transparent;
+        --lit: inset 0 0 0 1px var(--line);
+    }
+    #bar { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@media (prefers-color-scheme: dark) and (prefers-reduced-transparency: reduce), (prefers-color-scheme: dark) and (prefers-contrast: more) {
+    :root {
+        --surface: #20242e; --control: #303645; --bar: #15181f; --base: #15181f;
+        --line: rgba(255, 255, 255, .45); --secondary: #dde2ee;
+    }
+}

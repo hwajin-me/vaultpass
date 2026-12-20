@@ -134,6 +134,24 @@ extension SafariWebExtensionTests {
             XCTAssertEqual(replay["status"] as? String, "expired")
         }
     }
+    /// The item must match the page at the step too: a page can change its path (pushState)
+    /// within the origin, and a login can be saved for one path only.
+    @MainActor func testStepIsRefusedWhenThePageLeftTheSavedPath() async {
+        let vault = WebVaultFake()
+        vault.login = LoginContent(username: "user", password: "never-display-this-secret",
+                                   uris: [LoginURI(uri: "https://example.com/team/", matchType: .startsWith)],
+                                   totp: nil, notes: nil, customFields: [])
+        for (path, expected) in [("https://example.com/team/in", "expired"), ("https://example.com/other", "refused")] {
+            let service = SafariWebVaultSession(vault: vault, now: { Date() })
+            let page: [String: Any] = ["url": "https://example.com/team/", "tab": 1]
+            _ = await service.respond(page.merging(["action": "unlock"]) { _, b in b })
+            let step = await service.respond(page.merging(["action": "fill", "item": "item"]) { _, b in b })
+            XCTAssertEqual(step["status"] as? String, "step")
+            // No page reply: on the saved path the request gets as far as "expired".
+            let result = await service.respond(["url": path, "tab": 1, "action": "step", "session": step["session"] as? String ?? ""])
+            XCTAssertEqual(result["status"] as? String, expected)
+        }
+    }
     @MainActor func testRefusalsAndNoSecretInSummary() async throws {
         for reprompt in [0, 1] {
             let vault = WebVaultFake(); vault.reprompt = reprompt; vault.unreadable = reprompt == 0

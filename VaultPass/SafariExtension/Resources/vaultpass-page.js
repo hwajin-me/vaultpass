@@ -12,6 +12,9 @@
     if (typeof safari === 'undefined' || !safari.self || !safari.extension) return;
     const LIMIT = {fields: 300, controls: 300, frames: 50, options: 300, totalOptions: 3000, text: 512, page: 4000, nodes: 30000, near: 120};
     const isTop = window === window.top;
+    // Whether VaultPass answers what this script asks on its own (inline menu, shortcut) and
+    // collects submissions. Not on iOS, where the popup only sends commands (bridge.js).
+    const asks = !safari.extension.repliesOnly;
     let token = null;
     let sequence = 0;
     // Element references of the latest snapshot only; replaced by every new snapshot.
@@ -870,7 +873,11 @@
        VaultPass can offer to save or update the login. Kept in this closure only (never in page
        storage), for SUBMIT.keep at most, and handed over once, to `vaultpass.takeSubmission`:
        the script never sends it on its own. Every frame keeps its own, with its own origin.
-       Listening starts only when a password box gets the focus or VaultPass fills one. */
+       Listening starts only when a password box gets the focus or VaultPass fills one. Events
+       dispatched by the page's scripts are not the user's (`userAction`) and keep nothing. A
+       page can still send its form by script (`requestSubmit`), as many real sign-ins do: the
+       browser itself reports that one, it names this page's origin only, and nothing is saved
+       before the user confirms it in VaultPass. */
     // `credential`: the longest user name or password kept. Longer ones are never cut short
     // (a shortened password saved over a working one would lock the user out): such a
     // submission is not kept at all.
@@ -888,14 +895,16 @@
     let lastFill = null;        // {sequence, complete, form}: what `vaultpass.submit` may press.
 
     function armSubmissions() {
-        if (submitArmed) return;
+        if (submitArmed || !asks) return;
         submitArmed = true;
-        document.addEventListener('submit', event => captureFrom(event.target, 'submit', true), true);
+        document.addEventListener('submit', event => { if (userAction(event)) captureFrom(event.target, 'submit', true); }, true);
         document.addEventListener('click', event => {
+            if (!userAction(event)) return;
             const control = event.composedPath().find(node => node.nodeType === 1 && submitLike(node));
             if (control) captureFrom(control.form || control, 'click', false);
         }, true);
         document.addEventListener('keydown', event => {
+            if (!userAction(event)) return;
             const el = event.composedPath()[0];
             if (event.key === 'Enter' && el && el.tagName === 'INPUT' && el.type === 'password') captureFrom(el.form || el, 'enter', false);
         }, true);
@@ -1055,12 +1064,12 @@
        a host whose inline style is `all: initial !important`, so the page cannot restyle it. */
     const STYLE = `
         :host { all: initial; }
-        .icon, .menu { --text: #1d1d1f; --sub: rgba(60, 60, 67, .7); --material: rgba(246, 246, 248, .74); --solid: #f6f6f8;
+        .icon, .menu { --text: #1d1d1f; --sub: rgba(50, 50, 57, .9); --lit: rgba(255, 255, 255, .8); --material: rgba(246, 246, 248, .66); --solid: #f6f6f8;
                        --edge: rgba(0, 0, 0, .14); --tint: AccentColor; --tint-soft: rgba(107, 79, 216, .14); color-scheme: light; }
-        .theme-dark { --text: #f5f5f7; --sub: rgba(235, 235, 245, .66); --material: rgba(38, 38, 42, .74); --solid: #26262a;
+        .theme-dark { --text: #f5f5f7; --sub: rgba(235, 235, 245, .84); --lit: rgba(255, 255, 255, .22); --material: rgba(38, 38, 42, .72); --solid: #26262a;
                       --edge: rgba(255, 255, 255, .16); --tint: AccentColor; --tint-soft: rgba(167, 139, 250, .2); color-scheme: dark; }
         @media (prefers-color-scheme: dark) {
-            .theme-system { --text: #f5f5f7; --sub: rgba(235, 235, 245, .66); --material: rgba(38, 38, 42, .74); --solid: #26262a;
+            .theme-system { --text: #f5f5f7; --sub: rgba(235, 235, 245, .84); --lit: rgba(255, 255, 255, .22); --material: rgba(38, 38, 42, .72); --solid: #26262a;
                             --edge: rgba(255, 255, 255, .16); --tint: AccentColor; --tint-soft: rgba(167, 139, 250, .2); color-scheme: dark; }
         }
         .icon { position: fixed; display: none; box-sizing: border-box; padding: 2px; margin: 0; border: 0; border-radius: 4px;
@@ -1069,8 +1078,8 @@
         .icon svg { display: block; width: 100%; height: 100%; }
         .menu { position: fixed; display: none; box-sizing: border-box; min-width: 220px; max-width: 340px; max-height: 320px; overflow-y: auto;
                 padding: 6px; color: var(--text); background: var(--material);
-                -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%);
-                border: .5px solid var(--edge); border-radius: 10px; box-shadow: 0 10px 32px rgba(0, 0, 0, .22), 0 0 0 .5px rgba(0, 0, 0, .06);
+                -webkit-backdrop-filter: blur(28px) saturate(190%); backdrop-filter: blur(28px) saturate(190%);
+                border: .5px solid var(--edge); border-radius: 16px; box-shadow: inset 0 1px 0 var(--lit), 0 10px 32px rgba(0, 0, 0, .22), 0 0 0 .5px rgba(0, 0, 0, .06);
                 font: 13px/1.3 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif; }
         .size-small { font-size: 12px; } .size-large { font-size: 15px; } .size-extraLarge { font-size: 17px; }
         @media (prefers-reduced-transparency: reduce) {
@@ -1080,7 +1089,7 @@
             .menu { background: var(--solid); -webkit-backdrop-filter: none; backdrop-filter: none; border: 1px solid var(--text); }
             .sub, .note { opacity: 1; }
         }
-        .row { display: block; box-sizing: border-box; width: 100%; margin: 0; padding: .45em .6em; border: 0; border-radius: 6px;
+        .row { display: block; box-sizing: border-box; width: 100%; margin: 0; padding: .45em .6em; border: 0; border-radius: 10px;
                background: transparent; color: inherit; font: inherit; text-align: left; cursor: default; }
         .row[aria-selected="true"] { background: AccentColor; color: AccentColorText; }
         .row:focus, .menu:focus { outline: none; }
@@ -1095,7 +1104,7 @@
         .tile.type { background: var(--tint-soft); color: var(--tint); padding: .3em; }
         .tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
         .title { font-weight: 600; }
-        .sub { opacity: .75; font-size: .9em; color: var(--sub); }
+        .sub { opacity: .9; font-size: .9em; color: var(--sub); }
         .row[aria-selected="true"] .sub { color: inherit; }
         .note { padding: .45em .6em; opacity: .75; }`;
     // A key, for the passkey row.
@@ -1648,7 +1657,7 @@
         inlineDistrust = false;
     }
 
-    if (isTop) document.addEventListener('focusin', inlineFocus, true);
+    if (isTop && asks) document.addEventListener('focusin', inlineFocus, true);
 
     /* ⌘\ (as in 1Password): fill the best login for this page, or open VaultPass's popover; the
        extension decides. A real key press only (`userAction`). One keydown listener, top
@@ -1662,7 +1671,7 @@
         event.stopPropagation();
         inlineAsk({action: 'shortcut'}, () => {});
     }
-    if (isTop) document.addEventListener('keydown', shortcutKey, true);
+    if (isTop && asks) document.addEventListener('keydown', shortcutKey, true);
 
     safari.self.addEventListener('message', event => {
         const message = event.message || {};
