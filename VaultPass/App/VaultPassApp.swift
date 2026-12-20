@@ -36,7 +36,9 @@ struct VaultPassApp: App {
 
     var body: some Scene {
         let _ = lifetime.configureOnce { configureReopen() }
-        WindowGroup(id: "main") {
+        // `Window`, not `WindowGroup`: a group restores every window it ever had and adds one for
+        // each reopen or external event, so VaultPass came up with two windows.
+        Window("VaultPass", id: "main") {
             rootView
                 .environment(rootVM.accountSwitcher)
                 .vaultpassWindowChrome()
@@ -122,6 +124,11 @@ struct VaultPassApp: App {
                 .disabled(!rootVM.isVaultUnlocked)
             }
 
+            // Works in every state: signed out, locked or with the vault open.
+            CommandGroup(before: .help) {
+                Button("Try Demo") { openWindow(id: "demo") }
+            }
+
             VaultCommands()
             InterfaceSizeCommands(settings: container.settingsSyncViewModel)
             CommandGroup(after: .newItem) {
@@ -144,8 +151,22 @@ struct VaultPassApp: App {
 
         .windowResizability(.contentSize)
 
+        // Help ▸ Try Demo. Sample data in memory, apart from the vault: nothing of the account is
+        // passed in, so it may stay open while the vault locks or unlocks.
+        Window("VaultPass Demo", id: "demo") {
+            ReviewDemoView()
+                .environment(optionKeyMonitor)
+                .environment(\.oneTimeCodeGenerator, container.generateTOTPCodeUseCase)
+                .environment(\.randomnessProvider, CryptographicRandomnessProvider())
+                .preferredColorScheme(container.settingsSyncViewModel.colorScheme)
+                .interfaceAppearance()
+        }
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .commandsRemoved()
+
         // Settings window — opened via ⌘, (macOS convention) or the gear toolbar button.
-        // The Settings scene does not inherit the WindowGroup environment, so we pass
+        // The Settings scene does not inherit the main window's environment, so we pass
         // the container explicitly via .environmentObject().
         MenuBarExtra("VaultPass", systemImage: rootVM.isVaultUnlocked ? "lock.open" : "lock", isInserted: Binding(
             get: { !container.settingsSyncViewModel.settings.hideMenuBarIcon },

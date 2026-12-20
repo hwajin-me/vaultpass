@@ -64,11 +64,26 @@ final class SettingsSyncViewModel: ObservableObject {
         self.repository = repository
         settings = repository.settings
         isEnabled = repository.isEnabled
+        errorMessage = repository.error?.localizedDescription
+        if let sync = repository as? SettingsSyncRepositoryImpl {
+            securityNotice = sync.securityNotice
+            let incoming = settings
+            var local = incoming
+            copyServer(from: sync.approvedServer, to: &local)
+            if isEnabled, !incoming.serverURL.isEmpty, Self.endpoints(incoming) != Self.endpoints(local) {
+                pendingServer = incoming
+            }
+            settings = local
+        }
         applyInterfaceAppearance()
         history?.onReady = { [weak self] ready in self?.historyReady = ready }
         history?.onError = { [weak self] error in self?.historyError = error }
         repository.onChange = { [weak self] in self?.refresh() }
         repository.onRemoteChange = { [weak self] in self?.refresh(remote: true) }
+    }
+
+    private static func endpoints(_ settings: AppSettings) -> [String] {
+        [settings.serverURL, settings.apiURL, settings.identityURL, settings.iconsURL]
     }
 
     private func copyServer(from source: AppSettings, to target: inout AppSettings) {
@@ -146,6 +161,7 @@ final class SettingsSyncViewModel: ObservableObject {
             var published = settings
             if let pendingServer { copyServer(from: pendingServer, to: &published) }
             try repository.update(published)
+            (repository as? SettingsSyncRepositoryImpl)?.rememberApprovedServer(settings)
             self.settings = settings
             refresh()
             return true
@@ -192,9 +208,7 @@ final class SettingsSyncViewModel: ObservableObject {
         if !repository.isEnabled { pendingServer = nil }
         if !localUpdate || pendingServer != nil {
             if remote && repository.isEnabled {
-                let incoming = [next.serverURL, next.apiURL, next.identityURL, next.iconsURL]
-                let active = [settings.serverURL, settings.apiURL, settings.identityURL, settings.iconsURL]
-                pendingServer = !next.serverURL.isEmpty && incoming != active ? next : nil
+                pendingServer = !next.serverURL.isEmpty && Self.endpoints(next) != Self.endpoints(settings) ? next : nil
             }
             copyServer(from: settings, to: &next)
         }

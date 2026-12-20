@@ -76,20 +76,21 @@ nonisolated struct VaultSearchIndex: Sendable {
     private var signInReferences: [String: Int] = [:]
     /// Revision of the field-integration settings (`FieldIntegrations.revision`) the entries were built with. Renaming or switching off a
     /// custom-field feature changes what is content, so every entry is folded again.
-    private var integrationsRevision: Int?
+    private(set) var integrationsRevision: Int?
     /// The settings of the last `rebuild`, for items searched before they were indexed.
     private var configuration = FieldIntegrationSettings()
 
     init() {}
 
     var count: Int { entries.count }
+    func isSignInTarget(_ id: String) -> Bool { signInReferences[id] != nil }
 
     /// Replaces the indexed vault. Returns how many items had to be folded again; unchanged
     /// items keep their entry.
     @discardableResult
     mutating func rebuild(items: [VaultItem], folders: [Folder], collections: [OrgCollection],
                           organizations: [Organization], configuration: FieldIntegrationSettings,
-                          integrationsRevision revision: Int) -> Int {
+                          integrationsRevision revision: Int, discardIfCancelled: Bool = false) -> Int {
         folderNames = Dictionary(folders.map { ($0.id, Name($0.name)) }, uniquingKeysWith: { first, _ in first })
         collectionNames = Dictionary(collections.map { ($0.id, Name($0.name)) }, uniquingKeysWith: { first, _ in first })
         organizationNames = Dictionary(organizations.map { ($0.id, Name($0.name)) }, uniquingKeysWith: { first, _ in first })
@@ -100,14 +101,20 @@ nonisolated struct VaultSearchIndex: Sendable {
         var next: [String: Entry] = [:]
         next.reserveCapacity(items.count)
         var refolded = 0
+        var lastCreation: (date: Date, text: String)?
         for item in items {
+            // Only disposable builds may abandon the index. Repository rebuilds always finish.
+            if discardIfCancelled && next.count & 255 == 0 && Task.isCancelled { return 0 }
             let canView = item.canViewPassword(in: collections)
             let fingerprint = Self.fingerprint(item, canView: canView)
             if let existing = entries[item.id], existing.fingerprint == fingerprint {
                 next[item.id] = existing
             } else {
+                if lastCreation?.date != item.creationDate {
+                    lastCreation = (item.creationDate, Self.dateText(item.creationDate))
+                }
                 next[item.id] = Self.entry(for: item, canView: canView, fingerprint: fingerprint,
-                                           configuration: configuration)
+                                           configuration: configuration, creationText: lastCreation?.text)
                 refolded += 1
             }
         }
@@ -115,6 +122,56 @@ nonisolated struct VaultSearchIndex: Sendable {
         signInReferences = [:]
         for case let target? in next.values.lazy.map(\.signInTargetId) { signInReferences[target, default: 0] += 1 }
         return refolded
+    }
+
+    /// Cold build for a standalone sample vault. Limit both CPU and temporary storage.
+    static func sampleIndex(_ rows: [VaultItem], progress: @Sendable (Int) async -> Void) async -> Self {
+        var result = Self()
+        let config = FieldIntegrationSettings()
+        result.integrationsRevision = 0
+        result.configuration = config
+        result.entries.reserveCapacity(rows.count)
+        let system = ProcessInfo.processInfo
+        let workers = system.isLowPowerModeEnabled || [.serious, .critical].contains(system.thermalState)
+            ? 1 : min(4, max(1, system.activeProcessorCount / 2))
+        let size = 2048
+        for start in stride(from: 0, to: rows.count, by: size * workers) {
+            guard !Task.isCancelled else { return Self() }
+            let end = min(start + size * workers, rows.count)
+            let chunks = await withTaskGroup(of: (Int, [Entry]).self) { group in
+                for base in stride(from: start, to: end, by: size) {
+                    group.addTask {
+                        var batch: [Entry] = []
+                        batch.reserveCapacity(size)
+                        var created: (Date, String)?
+                        for i in base..<min(base + size, end) {
+                            if i.isMultiple(of: 64), Task.isCancelled { break }
+                            let item = rows[i]
+                            if created?.0 != item.creationDate {
+                                created = (item.creationDate, dateText(item.creationDate))
+                            }
+                            let visible = item.canViewPassword(in: [])
+                            batch.append(entry(for: item, canView: visible,
+                                               fingerprint: fingerprint(item, canView: visible),
+                                               configuration: config, creationText: created?.1))
+                        }
+                        return (base, batch)
+                    }
+                }
+                var batches: [(Int, [Entry])] = []
+                for await batch in group { batches.append(batch) }
+                return batches.sorted { $0.0 < $1.0 }
+            }
+            guard !Task.isCancelled else { return Self() }
+            for (base, batch) in chunks {
+                for (offset, entry) in batch.enumerated() {
+                    let old = result.entries.updateValue(entry, forKey: rows[base + offset].id)
+                    result.moveSignInReference(from: old?.signInTargetId, to: entry.signInTargetId)
+                }
+            }
+            await progress(end)
+        }
+        return result
     }
 
     /// Re-indexes one added or edited item (folders, collections and organizations unchanged
@@ -168,6 +225,11 @@ nonisolated struct VaultSearchIndex: Sendable {
                 concealedMatches: [String: VaultConcealedSearch.Match] = [:]) throws -> VaultSearchResults {
         guard !query.isEmpty else { return VaultSearchResults(items: candidates) }
         let resolved = query.terms.map { resolve($0) }
+        // A longer term often rules out the row before a common prefix is scored.
+        // Keep original positions for concealed masks and equal-tier field attribution.
+        let terms = query.terms.enumerated().sorted { $0.element.text.bytes.count > $1.element.text.bytes.count }
+        let hasFilters = !query.filters.isEmpty
+        let hasConcealed = !concealedMatches.isEmpty
         var scored: [(worst: Int, total: Int, position: Int)] = []
         var matches: [String: VaultSearchMatch] = [:]
         for (position, item) in candidates.enumerated() {
@@ -175,29 +237,34 @@ nonisolated struct VaultSearchIndex: Sendable {
             let entry = entries[item.id]
                 ?? Self.entry(for: item, canView: item.canViewPassword(in: collections), fingerprint: 0,
                               configuration: configuration)
-            guard passes(query.filters, entry, item: item) else { continue }
-            let concealed = concealedMatches[item.id]
+            if hasFilters && !passes(query.filters, entry, item: item) { continue }
+            let concealed = hasConcealed ? concealedMatches[item.id] : nil
+            var firstWorst = Int.max
             var worst = 0
             var total = 0
             var reported: VaultSearchField? = .name
             var matched = true
-            for (index, term) in query.terms.enumerated() {
+            for (index, term) in terms {
                 guard case let (tier, field)? = Self.evaluate(term, index: index, in: entry, resolved: resolved[index],
                                                         concealed: concealed) else {
                     matched = false
                     break
                 }
                 total += tier
-                if tier > worst {
+                if tier > worst || (tier == worst && tier > 0 && index < firstWorst) {
+                    firstWorst = index
                     worst = tier
                     reported = field
                 }
             }
             guard matched else { continue }
             scored.append((worst, total, position))
-            matches[item.id] = VaultSearchMatch(field: reported, inHiddenField: worst == 4)
+            matches[item.id] = VaultSearchMatch(field: reported, inHiddenField: reported == nil)
         }
-        scored.sort { ($0.worst, $0.total, $0.position) < ($1.worst, $1.total, $1.position) }
+        // A filter-only query has no ranking tiers. Candidate order is already final.
+        if !query.terms.isEmpty {
+            scored.sort { ($0.worst, $0.total, $0.position) < ($1.worst, $1.total, $1.position) }
+        }
         return VaultSearchResults(items: scored.map { candidates[$0.position] }, matches: matches)
     }
 
@@ -218,20 +285,20 @@ nonisolated struct VaultSearchIndex: Sendable {
                         organizations: ids(organizationNames), signInTargets: targets)
     }
 
-    /// Best place a term matched: tier and non-secret field, or tier 4 and nil for a concealed value.
+    /// Best place a term matched: tier and non-secret field, or tier 5 and nil for a concealed value.
     private static func evaluate(_ term: VaultSearchQuery.Term, index: Int, in entry: Entry, resolved: Resolved,
                                  concealed: VaultConcealedSearch.Match?) -> (tier: Int, field: VaultSearchField?)? {
         if let hit = entry.bestHit(for: term.text, digits: term.digits) { return (hit.tier, hit.field) }
-        if let id = entry.folderId, resolved.folders.contains(id) { return (3, .folder) }
-        if entry.collectionIds.contains(where: { resolved.collections.contains($0) }) { return (3, .collection) }
-        if let id = entry.organizationId, resolved.organizations.contains(id) { return (3, .organization) }
-        if let id = entry.signInTargetId, resolved.signInTargets.contains(id) { return (3, .signInWith) }
+        if let id = entry.folderId, resolved.folders.contains(id) { return (VaultSearchField.folder.tier, .folder) }
+        if entry.collectionIds.contains(where: { resolved.collections.contains($0) }) { return (VaultSearchField.collection.tier, .collection) }
+        if let id = entry.organizationId, resolved.organizations.contains(id) { return (VaultSearchField.organization.tier, .organization) }
+        if let id = entry.signInTargetId, resolved.signInTargets.contains(id) { return (VaultSearchField.signInWith.tier, .signInWith) }
         // A number run that is not one number may still be several words that each match,
         // visibly or in a concealed value ("2026 987": username 2026, hidden PIN 987).
         if !term.parts.isEmpty, let parts = partsMatch(term.parts, in: entry, concealed: concealed?.parts[index] ?? 0) {
             return parts
         }
-        if let concealed, concealed.terms & (UInt64(1) << UInt64(index)) != 0 { return (4, nil) }
+        if let concealed, concealed.terms & (UInt64(1) << UInt64(index)) != 0 { return (5, nil) }
         return nil
     }
 
@@ -243,7 +310,7 @@ nonisolated struct VaultSearchIndex: Sendable {
             if let hit = entry.bestHit(for: part, digits: []) {
                 found = (hit.tier, hit.field)
             } else if concealed & (UInt64(1) << UInt64(index)) != 0 {
-                found = (4, nil)
+                found = (5, nil)
             } else {
                 return nil
             }
@@ -312,7 +379,23 @@ nonisolated extension VaultSearchIndex.Entry {
     }
 
     func bestHit(for needle: VaultSearchQuery.Needle, digits forms: [[UInt8]]) -> VaultSearchIndex.Hit? {
-        var best = VaultSearchIndex.firstMatch(needle, in: text, initials: initials).map(hit(at:))
+        let first = VaultSearchIndex.firstMatch(needle, in: text, initials: initials)
+        var best = first.map(hit(at:))
+        // Name prefix, then a word boundary, then an infix. A later word may be
+        // a better match than an earlier substring ("Embankment Bank").
+        if var offset = first, offset > 0, best?.field == .name {
+            let end = starts.dropFirst().first ?? text.count
+            while offset < end {
+                switch text[offset - 1] {
+                case 9...13, 32...47, 58...64, 91...96, 123...126:
+                    return .init(tier: 1, field: .name)
+                default: break
+                }
+                guard offset + needle.bytes.count < end,
+                      let next = VaultSearchIndex.firstMatch(needle, in: text, initials: initials, from: offset + 1) else { break }
+                offset = next
+            }
+        }
         for form in forms {
             guard let offset = SearchFolding.find(form, in: digits) else { continue }
             let field = digitFields[VaultSearchIndex.segment(at: offset, in: digitStarts)]
@@ -397,7 +480,7 @@ nonisolated extension VaultSearchIndex {
     }
 
     static func entry(for item: VaultItem, canView: Bool, fingerprint: Int,
-                      configuration: FieldIntegrationSettings) -> Entry {
+                      configuration: FieldIntegrationSettings, creationText: String? = nil) -> Entry {
         var sources: [(field: VaultSearchField, value: String)] = [(.name, item.name)]
         var phones: [(field: VaultSearchField, value: String)] = []
         func add(_ field: VaultSearchField, _ value: String?) {
@@ -457,43 +540,47 @@ nonisolated extension VaultSearchIndex {
             add(.sshComment, sshComment(of: key.publicKey))
             notes = key.notes
         }
-        let template = item.template(configuration: configuration)
+        let fields = item.metadataFields
+        let template = fields.isEmpty ? nil : item.template(configuration: configuration)
         if let template { typeKey = template.rawValue }
         // Every detail view keeps notes behind master-password re-prompt (they often hold
         // recovery codes), so a re-prompt item's notes are never searchable.
         if item.reprompt == 0 { add(.notes, notes) }
 
-        let fields = item.metadataFields
-        let metadata = ItemMetadata(fields: fields, configuration: configuration)
-        // Feature fields (under configured or default names) are not content while the feature
-        // is on; switched off, they are ordinary custom fields and searchable like any other.
-        let markerNames = Set(configuration.readNames(.itemType))
-        for field in ItemMetadata.unreservedFields(fields, configuration: configuration)
-            where !markerNames.contains(field.name) {
-            let label = template.flatMap { template in
-                template.fields.first { template.prefix + $0.key == field.name }?.label
-            } ?? field.name
-            add(.customField(label), label)
-            // Concealed values (`isConcealed`) stay out; booleans and linked fields carry no text.
-            if field.type == .text && !VaultConcealedSearch.isConcealed(field) {
-                add(.customField(label), field.value)
-                if let value = field.value, value.trimmingCharacters(in: .whitespaces).hasPrefix("+") {
-                    phones.append((.customField(label), value))
+        var signInTargetId: String?
+        if !fields.isEmpty {
+            let metadata = ItemMetadata(fields: fields, configuration: configuration)
+            // Feature fields (under configured or default names) are not content while the feature
+            // is on; switched off, they are ordinary custom fields and searchable like any other.
+            let markerNames = Set(configuration.readNames(.itemType))
+            for field in ItemMetadata.unreservedFields(fields, configuration: configuration)
+                where !markerNames.contains(field.name) {
+                let label = template.flatMap { template in
+                    template.fields.first { template.prefix + $0.key == field.name }?.label
+                } ?? field.name
+                add(.customField(label), label)
+                // Concealed values (`isConcealed`) stay out; booleans and linked fields carry no text.
+                if field.type == .text && !VaultConcealedSearch.isConcealed(field) {
+                    add(.customField(label), field.value)
+                    if let value = field.value, value.trimmingCharacters(in: .whitespaces).hasPrefix("+") {
+                        phones.append((.customField(label), value))
+                    }
                 }
             }
+            signInTargetId = metadata.signInItemID
+            if signInTargetId == nil, let provider = metadata.signInWith { add(.signInWith, provider) }
         }
-        let signInTargetId = metadata.signInItemID
-        if signInTargetId == nil, let provider = metadata.signInWith { add(.signInWith, provider) }
 
         let attachments = item.attachments.filter { !$0.isItemIcon }
         for attachment in attachments { add(.attachment, attachment.fileName) }
-        add(.itemType, (typeAliases[typeKey] ?? []).map { String(decoding: $0, as: UTF8.self) }.joined(separator: ", "))
+        add(.itemType, typeText[typeKey])
         let flags = Flags(isFavorite: item.isFavorite, isShared: item.organizationId != nil,
                           hasOneTimeCode: item.hasTOTPSeed, hasPasskey: hasPasskey,
                           hasAttachment: !attachments.isEmpty, isReprompt: item.reprompt != 0)
         add(.label, labels(flags))
-        add(.created, dateText(item.creationDate))
-        add(.modified, dateText(item.revisionDate))
+        let created = creationText ?? dateText(item.creationDate)
+        add(.created, created)
+        add(.modified, item.revisionDate == item.creationDate ? created : dateText(item.revisionDate))
 
         // Tier order makes the first occurrence the best one; the sort is stable.
         let ordered = sources.enumerated().sorted { ($0.element.field.tier, $0.offset) < ($1.element.field.tier, $1.offset) }
@@ -510,8 +597,15 @@ nonisolated extension VaultSearchIndex {
             digitFields.append(field)
             digits += run
         }
-        for (_, source) in ordered {
-            let folded = SearchFolding.foldedBytes(source.value)
+        let name = Name(item.name)
+        starts.reserveCapacity(ordered.count)
+        segmentFields.reserveCapacity(ordered.count)
+        for (offset, source) in ordered {
+            // Source zero is always the item name, also used by linked sign-in searches.
+            let folded: [UInt8]
+            if offset == 0 { folded = name.bytes }
+            else if case .itemType = source.field, let cached = foldedTypes[typeKey] { folded = cached }
+            else { folded = SearchFolding.foldedBytes(source.value) }
             guard !folded.isEmpty else { continue }
             if !text.isEmpty { text.append(SearchFolding.fieldSeparator) }
             starts.append(text.count)
@@ -527,7 +621,7 @@ nonisolated extension VaultSearchIndex {
             appendDigits(Array(number.nationalWithTrunk.utf8), phone.field)
             appendDigits(Array((code + number.national).utf8), phone.field)
         }
-        return Entry(fingerprint: fingerprint, name: Name(item.name), text: text,
+        return Entry(fingerprint: fingerprint, name: name, text: text,
                      initials: SearchFolding.initialConsonantProjection(text), starts: starts, fields: segmentFields,
                      digits: digits, digitStarts: digitStarts, digitFields: digitFields, typeKey: typeKey,
                      folderId: item.folderId, organizationId: item.organizationId, collectionIds: item.collectionIds,
@@ -543,6 +637,13 @@ nonisolated extension VaultSearchIndex {
         let hasAttachment: Bool
         let isReprompt: Bool
     }
+
+    // Type aliases are constant across vaults. Fold the joined names once per type.
+    private static let typeText = typeAliases.mapValues { names in
+        names.map { String(decoding: $0, as: UTF8.self) }.joined(separator: ", ")
+    }
+
+    private static let foldedTypes = typeText.mapValues(SearchFolding.foldedBytes)
 
     /// Words a person might type for an item's badges, in English, Korean and Japanese.
     private static func labels(_ flags: Flags) -> String {

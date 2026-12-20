@@ -64,7 +64,7 @@ extension SafariCorpusForm {
             <h2>Passport information</h2><form><label>Passport/Travel document number<input x="passport-number" name=tdn></label><label>Place of issue<input x="document-country" name=poi></label><div><span>Passport expiration date</span><select x="document-expiry-month" name=em><option value="">MM</option><option>01</option><option>02</option><option>03</option><option>04</option><option>05</option><option>06</option><option>07</option><option>08</option><option>09</option><option>10</option><option>11</option><option>12</option></select><select x="document-expiry-year" name=ey><option value="">YYYY</option><option>2027</option><option>2028</option><option>2029</option><option>2030</option></select></div><label>Country of birth<input x="-" name=cob></label></form>
             """#),
         .init("document", "age check without an ID", "ko", #"""
-            <form><label>이름<input x="name" name=nm></label><label>주민번호 앞 6자리 + 뒤 1자리<input x="-" name=j maxlength=7></label><label>통신사<select x="-" name=tc><option>SKT</option><option>KT</option><option>LGU+</option></select></label><label>휴대폰 번호<input x="tel" name=p></label></form>
+            <form><label>이름<input x="name" name=nm></label><label>주민번호 앞 6자리 + 뒤 1자리<input x="kr-rrn" name=j maxlength=7></label><label>통신사<select x="-" name=tc><option>SKT</option><option>KT</option><option>LGU+</option></select></label><label>휴대폰 번호<input x="tel" name=p></label></form>
             """#),
         .init("card", "Italian", "it", #"""
             <form><label>Numero carta<input x="cc-number" name=nc></label><label>Scadenza (MM/AA)<input x="cc-exp" name=sc></label><label>CVV2<input x="cc-csc" name=cv></label><label>Intestatario carta<input x="cc-name" name=ic></label></form>

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 // MARK: - VerificationCodesListView
@@ -6,8 +7,9 @@ import SwiftUI
 ///
 /// `list` arrives finished from the view model (filtered, searched, sorted, grouped), so this
 /// view never builds rows or compares items itself.
-/// One tracker keeps every visible code current; it is restarted when the items change and
-/// stopped when the list goes away or the app is hidden or minimized.
+/// One tracker keeps every visible code current. Rows scrolling in and out, and new codes, never
+/// invalidate this view: only the row concerned updates (`TOTPCodeSlot`). Anything here that
+/// changes while scrolling would make SwiftUI diff every row of the list for every row passed.
 struct VerificationCodesListView: View {
 
     let list: ItemListSnapshot
@@ -20,7 +22,7 @@ struct VerificationCodesListView: View {
     /// Opens the Google Authenticator import; nil when read-only or not wired.
     var onImport: (() -> Void)?
 
-    @StateObject private var codes: TOTPCodesViewModel
+    @StateObject private var tracker: VisibleCodesTracker
 
     init(
         list: ItemListSnapshot,
@@ -39,21 +41,16 @@ struct VerificationCodesListView: View {
         self.faviconLoader = faviconLoader
         self.searchQuery = searchQuery
         self.onCopy = onCopy
-        _codes = StateObject(wrappedValue: makeViewModel())
+        _tracker = StateObject(wrappedValue: VisibleCodesTracker(codes: makeViewModel()))
     }
 
-    /// Rows currently on screen. Only these get codes, so a large vault does not compute codes
-    /// for thousands of rows nobody can see.
-    @State private var visibleIDs: Set<String> = []
     /// Width of the widest code row, measured once from `codeColumnTemplate`.
     @State private var codeColumnWidth: CGFloat?
 
-    /// Re-prompt items never get a code in the list; the detail pane verifies first. Items in a
-    /// collection that hides passwords never get one at all.
-    private var trackedItems: [VaultItem] {
-        // Looks up the few visible rows; filtering every item on each update was slow.
-        visibleIDs.sorted().compactMap { list.rowsByID[$0] }
-            .filter { $0.permissions.viewSecrets && $0.item.reprompt == 0 }.map(\.item)
+    /// By ID: tagging rows with whole items made the list hash and compare every field of them.
+    private var selectedID: Binding<String?> {
+        Binding(get: { selection?.id },
+                set: { id in selection = id.flatMap { list.rowsByID[$0]?.item } })
     }
 
     var body: some View {
@@ -83,7 +80,7 @@ struct VerificationCodesListView: View {
             } else {
                 // Clicking a row opens the item in the detail pane (countdown included); the hover
                 // copy button on the row copies the code.
-                List(selection: $selection) {
+                List(selection: selectedID) {
                     if list.items.count > Self.letterHeadersFrom {
                         ForEach(list.sections) { section in
                             Section {
@@ -109,14 +106,10 @@ struct VerificationCodesListView: View {
                 .accessibilityIdentifier(AccessibilityID.VerificationCodes.list)
             }
         }
-        .task(id: trackedItems) {
-            // Scrolling changes the visible set many times a second; settle first.
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-            codes.setVisible(AppVisibility.isAnyWindowVisible, items: trackedItems)
-        }
-        .onDisappear { codes.stop() }
+        .onChange(of: list.id, initial: true) { tracker.rows = list.rowsByID }
+        .onDisappear { tracker.stop() }
         .onAppVisibilityChange { visible in
-            if visible { codes.start(items: trackedItems) } else { codes.stop() }
+            if visible { tracker.resume() } else { tracker.stop() }
         }
     }
 
@@ -125,19 +118,45 @@ struct VerificationCodesListView: View {
 
     private func listRow(_ row: ItemListRow) -> some View {
         self.row(for: row)
-            .tag(row.item)
+            .tag(row.id)
             .listRowSeparator(.hidden)
-            .onAppear { visibleIDs.insert(row.id) }
-            .onDisappear { visibleIDs.remove(row.id) }
+            .onAppear { tracker.appeared(row.id) }
+            .onDisappear { tracker.disappeared(row.id) }
     }
 
-    @ViewBuilder
     private func row(for row: ItemListRow) -> some View {
+        CodeListRow(row: row, slot: tracker.codes.slot(for: row.id), faviconLoader: faviconLoader,
+                    codeColumnWidth: codeColumnWidth,
+                    currentCopyValue: { [codes = tracker.codes] in await codes.currentCopyValue(for: row.id) },
+                    onCopy: onCopy)
+    }
+
+    /// Invisible copy of the widest code row (copy button, "0000 0000" in the code font, ring),
+    /// laid out like `TOTPCodeRowView`. It sizes the trailing column, so 8-digit codes never wrap
+    /// or meet the ring, at every interface size and in bold for the last seconds.
+    private var codeColumnTemplate: some View {
+        CodeRowSkeleton().fixedSize().hidden().accessibilityHidden(true)
+    }
+}
+
+// MARK: - CodeListRow
+
+/// One login with its code. Observes only its own slot.
+private struct CodeListRow: View {
+
+    let row: ItemListRow
+    let slot: TOTPCodeSlot
+    let faviconLoader: FaviconLoader
+    let codeColumnWidth: CGFloat?
+    let currentCopyValue: @MainActor () async -> String?
+    let onCopy: (String) -> Void
+
+    var body: some View {
         // Icon and name lead; the code sits in a fixed trailing column, so digits line up across
         // rows whatever the name length, with clear room between the two.
         HStack(spacing: Spacing.itemRowGap) {
             VaultItemIcon(row: row, faviconLoader: faviconLoader)
-            nameStack(row)
+            nameStack
             Spacer(minLength: Spacing.codeNameGap)
             Group {
                 if !row.permissions.viewSecrets {
@@ -152,7 +171,7 @@ struct VerificationCodesListView: View {
                         .foregroundStyle(.secondary)
                         .help("Select the item and verify your master password to see its code")
                         .accessibilityLabel("Code hidden until you verify your master password")
-                } else if codes.states[row.id] == .unavailable {
+                } else if slot.state == .unavailable {
                     Label("Code unavailable", systemImage: "exclamationmark.triangle")
                         .font(Typography.listSubtitle)
                         .foregroundStyle(.tertiary)
@@ -160,10 +179,10 @@ struct VerificationCodesListView: View {
                         .accessibilityLabel("Verification code for \(row.name): unavailable")
                         .accessibilityHint("The setup key cannot be read; edit the login to enter it again")
                         .accessibilityIdentifier(AccessibilityID.VerificationCodes.code(row.id))
-                } else if let state = codes.states[row.id] {
+                } else if let state = slot.state {
                     TOTPCodeRowView(itemId: row.id, name: row.name, state: state, showsName: false,
                                     copiesOnTap: false, showsCountdown: true,
-                                    currentCopyValue: { await codes.currentCopyValue(for: row.id) }, onCopy: onCopy)
+                                    currentCopyValue: currentCopyValue, onCopy: onCopy)
                 } else {
                     CodeRowSkeleton()
                 }
@@ -174,14 +193,7 @@ struct VerificationCodesListView: View {
         .frame(minHeight: ControlMetrics.listRowMinHeight)
     }
 
-    /// Invisible copy of the widest code row (copy button, "0000 0000" in the code font, ring),
-    /// laid out like `TOTPCodeRowView`. It sizes the trailing column, so 8-digit codes never wrap
-    /// or meet the ring, at every interface size and in bold for the last seconds.
-    private var codeColumnTemplate: some View {
-        CodeRowSkeleton().fixedSize().hidden().accessibilityHidden(true)
-    }
-
-    private func nameStack(_ row: ItemListRow) -> some View {
+    private var nameStack: some View {
         VStack(alignment: .leading, spacing: Spacing.itemRowTextGap) {
             Text(row.name).font(Typography.listTitle).lineLimit(1)
                 // UI tests find the row by its name, as before the code moved to its own column.
@@ -189,6 +201,83 @@ struct VerificationCodesListView: View {
             if let subtitle = row.subtitle, !subtitle.isEmpty {
                 Text(subtitle).font(Typography.listSubtitle).foregroundStyle(.secondary).lineLimit(1)
             }
+        }
+    }
+}
+
+// MARK: - VisibleCodesTracker
+
+/// Generates codes for the rows on screen only, so a large vault does not compute codes for
+/// thousands of rows nobody can see.
+///
+/// Publishes nothing on purpose: the list owns it, and must not update while it scrolls.
+@MainActor
+final class VisibleCodesTracker: ObservableObject {
+
+    let codes: TOTPCodesViewModel
+
+    /// Every row of the list by ID. Set when the list changes.
+    var rows: [String: ItemListRow] = [:] {
+        didSet { schedule() }
+    }
+
+    private var visibleIDs: Set<String> = []
+    private var isActive = false
+    private var scheduled: Task<Void, Never>?
+    private var tracked: [VaultItem] = []
+    /// Rows pass many times a second while scrolling; codes follow at most this often. Not a
+    /// debounce: during a long scroll that would leave every row without its code.
+    static let interval: Duration = .milliseconds(60)
+
+    private var lockObserver: AnyCancellable?
+
+    init(codes: TOTPCodesViewModel) {
+        self.codes = codes
+        // `codes` stops itself on lock; forget what was tracked, or the same rows would not restart.
+        lockObserver = NotificationCenter.default.publisher(for: .vaultDidLock).sink { [weak self] _ in
+            Task { @MainActor [weak self] in self?.tracked = [] }
+        }
+    }
+
+    func appeared(_ id: String) {
+        if visibleIDs.insert(id).inserted { schedule() }
+    }
+
+    func disappeared(_ id: String) {
+        if visibleIDs.remove(id) != nil { schedule() }
+    }
+
+    func resume() {
+        isActive = true
+        schedule()
+    }
+
+    /// Stops generating and clears every code (list gone, app hidden or minimized).
+    func stop() {
+        isActive = false
+        scheduled?.cancel()
+        scheduled = nil
+        tracked = []
+        codes.stop()
+    }
+
+    /// Re-prompt items never get a code in the list; the detail pane verifies first. Items in a
+    /// collection that hides passwords never get one at all.
+    var trackableItems: [VaultItem] {
+        visibleIDs.sorted().compactMap { rows[$0] }
+            .filter { $0.permissions.viewSecrets && $0.item.reprompt == 0 }.map(\.item)
+    }
+
+    private func schedule() {
+        guard isActive, scheduled == nil else { return }
+        scheduled = Task { [weak self] in
+            do { try await Task.sleep(for: Self.interval) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.scheduled = nil
+            let items = self.trackableItems
+            guard items != self.tracked else { return }
+            self.tracked = items
+            self.codes.start(items: items)
         }
     }
 }

@@ -62,9 +62,27 @@ extension VaultRepositoryImpl: VaultSearchRepository {
     /// a search. Cancelling the calling task (a newer keystroke) stops the ranking.
     func search(_ query: VaultSearchQuery, in selection: SidebarSelection,
                 includeConcealed: Bool) async throws -> VaultSearchResults {
+        try Task.checkCancellation()
         let base = _bySelection[selection] ?? []
-        return try await Self.rank(query, in: base, index: searchIndex, collections: collectionStore,
-                                   includeConcealed: includeConcealed)
+        guard !query.isEmpty else { return VaultSearchResults(items: base) }
+        let revision = FieldIntegrations.revision
+        if searchIndex.integrationsRevision != revision {
+            searchCache.removeAll()
+            searchIndex.rebuild(items: items, folders: folderStore, collections: collectionStore,
+                                organizations: organizationStore)
+        }
+        if !includeConcealed, let hit = searchCache.lookup(query, in: selection, index: searchIndex) { return hit }
+        let generation = searchCache.generation
+        let results = try await Self.rank(query, in: base, index: searchIndex, collections: collectionStore,
+                                          includeConcealed: includeConcealed)
+        try Task.checkCancellation()
+        guard searchCache.generation == generation, FieldIntegrations.revision == revision else {
+            throw CancellationError()
+        }
+        if !includeConcealed {
+            searchCache.insert(results, for: query, in: selection, generation: generation)
+        }
+        return results
     }
 
     @concurrent

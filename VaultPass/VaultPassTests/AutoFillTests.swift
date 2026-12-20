@@ -1,8 +1,39 @@
+import AuthenticationServices
 import XCTest
 @testable import VaultPass
 
 @MainActor
 final class AutoFillTests: XCTestCase {
+    func testPasswordSaveCreatesIndependentHostBoundDrafts() throws {
+        let credential = ASPasswordCredential(user: "alice", password: " sample ")
+        let page = ASCredentialServiceIdentifier(identifier: "https://Login.example.test:8443/path?q=x#fragment", type: .URL)
+        let draft = try AutoFillPasswordDraft.make(service: page, credential: credential)
+        guard case .login(let login) = draft.content else { return XCTFail("Expected login") }
+        XCTAssertEqual(draft.name, "login.example.test")
+        XCTAssertEqual(login.username, credential.user)
+        XCTAssertEqual(login.password, credential.password)
+        XCTAssertEqual(login.uris.map(\.uri), ["https://login.example.test:8443"])
+        XCTAssertEqual(login.uris.first?.matchType, .host)
+        let domain = ASCredentialServiceIdentifier(identifier: "login.example.test", type: .domain)
+        let second = try AutoFillPasswordDraft.make(service: domain, credential: credential)
+        XCTAssertNotEqual(second.id, draft.id)
+        guard case .login(let other) = second.content else { return XCTFail("Expected login") }
+        XCTAssertEqual(other.uris.first?.uri, "https://login.example.test")
+    }
+
+    func testPasswordSaveRejectsUnsafeOriginsAndEmptyPasswords() {
+        let credential = ASPasswordCredential(user: "alice", password: "sample")
+        for value in ["http://example.test", "https://user@example.test", "https://", "https://example.test:99999"] {
+            XCTAssertThrowsError(try AutoFillPasswordDraft.make(
+                service: ASCredentialServiceIdentifier(identifier: value, type: .URL), credential: credential))
+        }
+        XCTAssertThrowsError(try AutoFillPasswordDraft.make(
+            service: ASCredentialServiceIdentifier(identifier: "example.test/path", type: .domain), credential: credential))
+        XCTAssertThrowsError(try AutoFillPasswordDraft.make(
+            service: ASCredentialServiceIdentifier(identifier: "example.test", type: .domain),
+            credential: ASPasswordCredential(user: "alice", password: "")))
+    }
+
     func testPickerQueryFiltersOrdersAndStopsWhenCancelled() async {
         func login(_ id: String, _ uri: String, user: String, passkeys: [PasskeySummary] = []) -> VaultItem {
             VaultItem(id: id, name: id, isFavorite: false, isDeleted: false, creationDate: .distantPast, revisionDate: .distantPast,

@@ -47,6 +47,21 @@ nonisolated enum AuthenticatorImportMatching {
         return result.sorted { $0.score != $1.score ? $0.score > $1.score : $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
+    /// Editable logins whose name or username contains the text, by name; at most `limit`.
+    static func search(_ text: String, in items: [VaultItem], canEdit: (VaultItem) -> Bool, limit: Int = 20) -> [Candidate] {
+        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return [] }
+        var result: [Candidate] = []
+        for item in items where !item.isDeleted && item.reprompt == 0 {
+            guard case .login(let login) = item.content,
+                  item.name.localizedStandardContains(query) || login.username?.localizedStandardContains(query) == true,
+                  canEdit(item) else { continue }
+            result.append(Candidate(id: item.id, name: item.name, username: login.username,
+                                    hasCode: !(login.totp ?? "").isEmpty, score: 0))
+        }
+        return Array(result.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.prefix(limit))
+    }
+
     private static func normalized(_ text: String?) -> String {
         (text ?? "").lowercased().filter { $0.isLetter || $0.isNumber }
     }
@@ -73,6 +88,8 @@ final class AuthenticatorImportViewModel: ObservableObject {
         var destination: Destination = .newLogin
         var candidates: [AuthenticatorImportMatching.Candidate] = []
         var replaceExisting = false
+        /// Finds a login the automatic matching did not suggest.
+        var search = ""
         var id: String { account.uri }
 
         var target: AuthenticatorImportMatching.Candidate? {
@@ -89,6 +106,9 @@ final class AuthenticatorImportViewModel: ObservableObject {
     @Published private(set) var isWorking = false
     @Published private(set) var partsLabel: String?
     @Published private(set) var skippedSummary: String?
+
+    /// Opened by a setup link from another app: one website's code, not an export to collect.
+    @Published private(set) var isSetupLink = false
 
     private let create: any CreateVaultItemUseCase
     private let edit: any EditVaultItemUseCase
@@ -147,6 +167,60 @@ final class AuthenticatorImportViewModel: ObservableObject {
         }
     }
 
+    /// Adds the code of a setup link another app opened (`OneTimeCodeLinkInbox`).
+    func add(setupLink: String) {
+        if AuthenticatorMigration.isMigrationLink(setupLink) { return add(payloads: [setupLink]) }
+        if entries.isEmpty { isSetupLink = true }
+        do {
+            for setup in try OneTimeCodeQR.setups(from: [setupLink])
+            where !entries.contains(where: { $0.account.uri == setup.uri }) {
+                append(AuthenticatorMigrationAccount(id: entries.count, issuer: setup.issuer,
+                                                     account: setup.account, uri: setup.uri))
+            }
+            message = nil
+        } catch {
+            // The message names the kind of problem, never the link.
+            show(error.localizedDescription, error: true)
+        }
+    }
+
+    /// Right after unlocking, a link can arrive before the items do. Accounts without any
+    /// suggestion are matched again when the items change; a choice already made is kept.
+    func matchAgain() {
+        let waiting = entries.filter { $0.candidates.isEmpty && $0.destination == .newLogin }
+        for entry in waiting {
+            guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { continue }
+            let candidates = AuthenticatorImportMatching.candidates(for: entry.account, in: items, canEdit: canEdit)
+            entries[index].candidates = candidates
+            if let best = candidates.first, candidates.dropFirst().first?.score != best.score {
+                entries[index].destination = .existing(best.id)
+            }
+        }
+    }
+
+    private func append(_ account: AuthenticatorMigrationAccount) {
+        let candidates = AuthenticatorImportMatching.candidates(for: account, in: items, canEdit: canEdit)
+        var entry = Entry(account: account, candidates: candidates)
+        // Suggest the best match only when it is unambiguous.
+        if let best = candidates.first, candidates.dropFirst().first?.score != best.score {
+            entry.destination = .existing(best.id)
+        }
+        entries.append(entry)
+    }
+
+    /// Adds the logins matching the typed text to the choices of one account.
+    func search(_ text: String, entryID: Entry.ID) {
+        guard let index = entries.firstIndex(where: { $0.id == entryID }) else { return }
+        let found = AuthenticatorImportMatching.search(text, in: items, canEdit: canEdit)
+        var candidates = AuthenticatorImportMatching.candidates(for: entries[index].account, in: items, canEdit: canEdit)
+        // The current choice stays in the list, or the picker would show nothing selected.
+        if let target = entries[index].target, !candidates.contains(where: { $0.id == target.id }) { candidates.append(target) }
+        candidates += found.filter { hit in !candidates.contains { $0.id == hit.id } }
+        entries[index].candidates = candidates
+        if let first = found.first { entries[index].destination = .existing(first.id) }
+        entries[index].replaceExisting = false
+    }
+
     /// Adds the accounts of every export link among `payloads` (QR texts or pasted text).
     func add(payloads: [String]) {
         let links = payloads.filter(AuthenticatorMigration.isMigrationLink)
@@ -165,13 +239,7 @@ final class AuthenticatorImportViewModel: ObservableObject {
                 skippedCounterBased += batch.skippedCounterBased
                 skippedUnsupported += batch.skippedUnsupported
                 for account in batch.accounts where !entries.contains(where: { $0.account.uri == account.uri }) {
-                    let candidates = AuthenticatorImportMatching.candidates(for: account, in: items, canEdit: canEdit)
-                    var entry = Entry(account: account, candidates: candidates)
-                    // Suggest the best match only when it is unambiguous.
-                    if let best = candidates.first, candidates.dropFirst().first?.score != best.score {
-                        entry.destination = .existing(best.id)
-                    }
-                    entries.append(entry)
+                    append(account)
                     added += 1
                 }
             } catch let error as AuthenticatorMigrationError {
@@ -255,6 +323,7 @@ final class AuthenticatorImportViewModel: ObservableObject {
     func clear() {
         generation &+= 1
         entries = []
+        isSetupLink = false
         parts = []
         batchSize = 0
         skippedCounterBased = 0
@@ -301,10 +370,12 @@ struct AuthenticatorImportSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    sources
-                } footer: {
-                    Text("In Google Authenticator, choose Transfer Accounts > Export Accounts, then add each QR code here by image, screen capture or drag and drop.")
+                if !model.isSetupLink {
+                    Section {
+                        sources
+                    } footer: {
+                        Text("In Google Authenticator, choose Transfer Accounts > Export Accounts, then add each QR code here by image, screen capture or drag and drop.")
+                    }
                 }
                 if let message = model.message {
                     InlineNotice(message: message, isError: model.messageIsError)
@@ -316,7 +387,7 @@ struct AuthenticatorImportSheet: View {
                     Section {
                         ForEach($model.entries) { $entry in entryRow($entry) }
                     } header: {
-                        Text("Accounts")
+                        Text(model.isSetupLink ? "Account" : "Accounts")
                     } footer: {
                         VStack(alignment: .leading) {
                             Text("Logins that ask for your master password are not offered here; add their code in the login's editor.")
@@ -327,13 +398,13 @@ struct AuthenticatorImportSheet: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("Import Google Authenticator Export")
+            .navigationTitle(model.isSetupLink ? "Set Up Verification Code" : "Import Google Authenticator Export")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { model.clear(); dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(model.selectedCount > 0 ? "Import \(model.selectedCount)" : "Import") {
+                    Button(model.isSetupLink ? "Add Code" : model.selectedCount > 0 ? "Import \(model.selectedCount)" : "Import") {
                         Task {
                             let count = await model.importSelected(readOnly: readOnly)
                             if count > 0 { onImported() }
@@ -348,8 +419,8 @@ struct AuthenticatorImportSheet: View {
         .frame(minWidth: ControlMetrics.editorMinWidth, idealWidth: ControlMetrics.editorIdealWidth,
                minHeight: ControlMetrics.editorMinHeight)
         #endif
-        .onAppear { model.items = items; model.canEdit = canEdit }
-        .onChange(of: itemsRevision) { _, _ in model.items = items }
+        .onAppear { model.items = items; model.canEdit = canEdit; model.matchAgain() }
+        .onChange(of: itemsRevision) { _, _ in model.items = items; model.matchAgain() }
         .onDisappear { model.clear(); pastedLink = "" }
         .onDrop(of: [.image, .fileURL], isTargeted: $isDropTargeted, perform: drop)
     }
@@ -381,6 +452,10 @@ struct AuthenticatorImportSheet: View {
                 Text(value.account.title).font(Typography.fieldValue)
             }
             if value.isSelected {
+                if model.isSetupLink {
+                    TextField("Find a Login", text: entry.search, prompt: Text("Name or username"))
+                        .onChange(of: value.search) { _, text in model.search(text, entryID: value.id) }
+                }
                 Picker("Save to", selection: entry.destination) {
                     Text("New Login").tag(AuthenticatorImportViewModel.Destination.newLogin)
                     ForEach(value.candidates) { candidate in

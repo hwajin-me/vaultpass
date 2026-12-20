@@ -17,12 +17,29 @@ final class SearchUITests: XCTestCase {
         XCTAssertEqual(Set(bold), ["Café", "Bank"])
     }
 
+    func testFilterMenuPreservesPhrasesAndReplacesOnlyActualTypes() {
+        let query = "type:login \"my type:card phrase\" has:otp"
+        let changed = SearchOperators.toggling("type:card", in: query)
+        XCTAssertEqual(changed, "type:card \"my type:card phrase\" has:otp")
+        XCTAssertEqual(SearchOperators.toggling("type:card", in: changed), "\"my type:card phrase\" has:otp")
+    }
+
     func testSuggestionsOnlyForOperators() {
         XCTAssertTrue(SearchOperators.suggestions(for: "bank", folderNames: []).isEmpty, "plain words get no menu")
         let has = SearchOperators.suggestions(for: "work has:", folderNames: [])
         XCTAssertEqual(has.map(\.completion), ["work has:otp ", "work has:passkey ", "work has:attachment "])
         let folders = SearchOperators.suggestions(for: "folder:W", folderNames: ["Work", "Home Stuff"])
-        XCTAssertEqual(folders.map(\.completion), ["folder:Work "], "names with spaces are not offered")
+        XCTAssertEqual(folders.map(\.completion), ["folder:Work "])
+    }
+
+    func testMetadataSuggestionsAreLazyQuotedAndDeduplicated() {
+        func unexpected() -> [String] { XCTFail("Unrelated metadata was requested"); return [] }
+        XCTAssertTrue(SearchOperators.suggestions(for: "alice", folderNames: unexpected(), tagNames: unexpected()).isEmpty)
+        let result = SearchOperators.suggestions(for: "bank folder:\"Home S", folderNames: ["Home Stuff", "Home Stuff"],
+                                                 tagNames: unexpected())
+        XCTAssertEqual(result.map(\.completion), ["bank folder:\"Home Stuff\" "])
+        XCTAssertEqual(SearchOperators.suggestions(for: "tag:\"New Y", folderNames: unexpected(),
+                                                   tagNames: ["New York"]).first?.completion, "tag:\"New York\" ")
     }
 
     func testTagSuggestionsOfferExistingTags() {

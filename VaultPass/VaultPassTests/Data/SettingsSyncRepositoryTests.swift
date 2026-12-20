@@ -207,6 +207,47 @@ final class SettingsSyncRepositoryTests: XCTestCase {
         try await Task.sleep(for: .seconds(2.2))
         XCTAssertTrue(store.writtenKeys.isEmpty)
     }
+    func testRemoteServerStillNeedsApprovalAfterRestart() async throws {
+        let store = Store(), defaults = InMemoryDefaults()
+        do {
+            let repo = SettingsSyncRepositoryImpl(store: store, defaults: defaults)
+            let vm = SettingsSyncViewModel(repository: repo, defaults: defaults)
+            vm.edit { $0.serverURL = "https://local.example" }
+            vm.setEnabled(true)
+            let proposal = SettingsSyncEnvelope(settings: AppSettings(serverURL: "https://remote.example"),
+                                                modifiedAt: .distantFuture, writer: "remote")
+            store.values[SettingsSyncRepositoryImpl.cloudKey] = try JSONEncoder().encode(proposal)
+            store.onExternalChange?()
+            XCTAssertEqual(vm.settings.serverURL, "https://local.example")
+            XCTAssertEqual(vm.pendingServer?.serverURL, "https://remote.example")
+        }
+        let repo = SettingsSyncRepositoryImpl(store: store, defaults: defaults)
+        let vm = SettingsSyncViewModel(repository: repo, defaults: defaults)
+        XCTAssertEqual(vm.settings.serverURL, "https://local.example")
+        XCTAssertEqual(vm.pendingServer?.serverURL, "https://remote.example")
+        vm.canApplyServer = { true }
+        await vm.applyRemoteServer()
+        let reopened = SettingsSyncViewModel(repository: SettingsSyncRepositoryImpl(store: store, defaults: defaults),
+                                              defaults: defaults)
+        XCTAssertEqual(reopened.settings.serverURL, "https://remote.example")
+        XCTAssertNil(reopened.pendingServer)
+    }
+
+    func testUnavailableWithCachedSettingsIsVisibleOnLaunch() throws {
+        let store = Store(), defaults = InMemoryDefaults()
+        store.available = false
+        defaults.set(true, forKey: "vaultpass.settingsSyncEnabled")
+        let cached = SettingsSyncEnvelope(settings: AppSettings(), modifiedAt: .now, writer: "device")
+        store.values[SettingsSyncRepositoryImpl.cloudKey] = try JSONEncoder().encode(cached)
+        let repo = SettingsSyncRepositoryImpl(store: store, defaults: defaults)
+        let vm = SettingsSyncViewModel(repository: repo, defaults: defaults)
+        XCTAssertNotNil(repo.error)
+        XCTAssertNotNil(vm.errorMessage)
+        store.available = true
+        vm.setEnabled(true)
+        XCTAssertNil(vm.errorMessage)
+    }
+
     func testRemoteServerRequiresLocalApproval() async throws {
         let store = Store()
         let repo = SettingsSyncRepositoryImpl(store: store, defaults: InMemoryDefaults())

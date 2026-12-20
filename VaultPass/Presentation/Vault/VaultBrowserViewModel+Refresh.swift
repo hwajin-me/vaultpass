@@ -128,11 +128,13 @@ extension VaultBrowserViewModel {
             list = cached
         }
         loadingIndicatorTask?.cancel()
-        isListLoadingDelayed = false
-        loadingIndicatorTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-            guard let self, generation == self.searchGeneration, self.list.pane != pane else { return }
-            self.isListLoadingDelayed = true
+        if isListLoadingDelayed { isListLoadingDelayed = false }
+        if !needsSearchSnapshot && list.pane != pane {
+            loadingIndicatorTask = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                guard let self, generation == self.searchGeneration, self.list.pane != pane else { return }
+                self.isListLoadingDelayed = true
+            }
         }
 
         searchTask = Task { [weak self] in
@@ -140,11 +142,7 @@ extension VaultBrowserViewModel {
             do {
                 // Typing restarts this task, so a burst of keystrokes runs one search.
                 if debounce {
-                    #if os(iOS)
-                    if !query.isEmpty { try await Task.sleep(for: .milliseconds(120)) }
-                    #else
-                    try await Task.sleep(for: .milliseconds(200))
-                    #endif
+                    if !query.isEmpty { try await Task.sleep(for: .milliseconds(85)) }
                 }
                 var results: VaultSearchResults
                 if let ranked = search as? any RankedSearchVaultUseCase {
@@ -243,7 +241,7 @@ extension VaultBrowserViewModel {
     func refreshCounts() {
         // Mutation callers arrive here before the asynchronous metadata comparison finishes.
         // Withdraw old panes immediately; only changed metadata advances the revision.
-        paneCache.removeAll()
+        paneCache.beginRefresh()
         metadataRefreshPending = true
         guard metadataRefresh == nil else { return }
         let generation = lockGeneration
@@ -258,8 +256,10 @@ extension VaultBrowserViewModel {
                     if self.itemCounts != counts { self.itemCounts = counts }
                     self.metadataLoaded = true
                     if let snapshot { self.applyMetadata(snapshot) }
+                    if !self.metadataRefreshPending { self.paneCache.endRefresh(revision: self.vaultContentRevision) }
                     await self.refreshAccessMode()
                 } catch {
+                    if generation == self.lockGeneration { self.paneCache.removeAll() }
                     self.logger.error("Failed to load item counts: \(error.localizedDescription, privacy: .public)")
                 }
             }

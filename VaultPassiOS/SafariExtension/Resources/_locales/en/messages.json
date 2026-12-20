@@ -89,6 +89,12 @@
   "nativeTimeout": {
     "message": "VaultPass took too long to respond. Try again."
   },
+  "nativeUnavailable": {
+    "message": "Native messaging is unavailable. Check that VaultPass is enabled in Safari settings."
+  },
+  "nativeInvalidReply": {
+    "message": "VaultPass returned an unexpected reply. Reopen the extension and try again."
+  },
   "nativeConnection": {
     "message": "Safari could not connect to VaultPass. Open the app and try again."
   }

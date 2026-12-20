@@ -322,6 +322,21 @@ nonisolated struct CustomFieldSectionDraft: Equatable, Sendable {
         return "Section \(number)"
     }
 
+    private static let directoryTitle = "Active Directory (LDAP)"
+
+    var canAddActiveDirectory: Bool {
+        sections.count < CustomFieldSections.maximumSections &&
+            !sections.contains { $0.caseInsensitiveCompare(Self.directoryTitle) == .orderedSame }
+    }
+
+    /// Use the login's native username and password for binding. Never duplicate the secret.
+    mutating func addActiveDirectory() {
+        guard canAddActiveDirectory, let index = addSection(named: Self.directoryTitle) else { return }
+        for name in ["Domain", "LDAP Server", "Port", "Base DN", "Bind DN", "User Principal Name", "sAMAccountName"] {
+            appendField(DraftCustomField(name: name, type: .text), section: index)
+        }
+    }
+
     /// Adds a section at the end and returns its index; nil at the limit.
     @discardableResult
     mutating func addSection(named name: String? = nil) -> Int? {

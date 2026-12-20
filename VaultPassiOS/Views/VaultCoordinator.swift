@@ -5,7 +5,25 @@ import UIKit
 enum VaultRoute: Hashable {
     case list(SidebarSelection)
     case item(String)
+    case recommendation(SecurityRecommendation)
     case securityCheck, sends, generator
+}
+
+/// Keep the exact report (including optional breach results) while drilling into an item.
+struct SecurityRecommendation: Hashable {
+    let model: SecurityCheckViewModel
+    let kind: SecurityIssueKind
+    let filterIDs: Set<String>?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.model === rhs.model && lhs.kind == rhs.kind && lhs.filterIDs == rhs.filterIDs
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(ObjectIdentifier(model))
+        hasher.combine(kind)
+        hasher.combine(filterIDs)
+    }
 }
 
 /// What a permanent deletion covers, for its confirmation.
@@ -24,12 +42,23 @@ final class VaultCoordinator {
     @ObservationIgnored let container: AppContainer
     @ObservationIgnored let vault: VaultBrowserViewModel
 
-    var tab: Tab = .home
-    var paths: [Tab: [VaultRoute]] = [:]
+    var tab: Tab = .home {
+        didSet {
+            if tab != oldValue { editRequest = nil }
+        }
+    }
+    var paths: [Tab: [VaultRoute]] = [:] {
+        didSet {
+            // An unconsumed Edit belongs only to the original destination.
+            // Both NavigationLink and interactive Back write through the path binding.
+            if editRequest != nil, paths[tab] != oldValue[tab] { editRequest = nil }
+        }
+    }
     var createModel: ItemEditViewModel?
     var choosesNewItem = false
     var sharingItem: VaultItem?
     var trashPending: [String] = []
+    var trashConfirmation = 0
     var deletionPending: PermanentDeletion?
     var showsCreateSend = false
     /// The item whose detail screen should open its editor.
@@ -97,7 +126,7 @@ final class VaultCoordinator {
 
     func create(_ type: ItemType, template: ItemTemplate? = nil) {
         vault.createTemplate = template
-        // Refused (and reset to nil) while read-only or in Trash.
+        // The browser rejects requests while read-only.
         vault.createItemType = type
         guard vault.createItemType != nil else { return }
         openEditor(type)
@@ -107,9 +136,14 @@ final class VaultCoordinator {
     func create(_ template: ItemTemplate) { create(template.isIdentity ? .identity : .secureNote, template: template) }
 
     private func openEditor(_ type: ItemType) {
+        // Home and Search may still have another tab's last list in the shared browser.
+        let inList = tab == .items || (tab == .home && paths[.home]?.contains {
+            if case .list = $0 { return true }
+            return false
+        } == true)
         let model = container.makeItemCreateViewModel(
             type: type, template: vault.createTemplate,
-            contextID: vault.selectedCollectionId ?? vault.selectedFolderId, browser: vault)
+            contextID: inList ? (vault.selectedCollectionId ?? vault.selectedFolderId) : nil, browser: vault)
         if let duplicate = vault.pendingDuplicate { model.loadDuplicate(duplicate, notice: DuplicateNotice.text) }
         createModel = model
     }
@@ -198,6 +232,7 @@ final class VaultCoordinator {
     }
 
     func moveToTrash(_ ids: [String]) {
+        trashConfirmation &+= 1
         Task {
             if ids.count == 1, let id = ids.first { await vault.performSoftDelete(id: id) }
             else { await vault.moveToTrash(ids: ids) }

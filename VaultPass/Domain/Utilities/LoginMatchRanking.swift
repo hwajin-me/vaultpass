@@ -88,11 +88,12 @@ nonisolated enum LoginMatchRanking {
     static func rank(_ items: [VaultItem], services: [String], order: LoginOrder = .bestMatch,
                      lastUsed: [String: Date] = [:],
                      priorityFieldNames: [String] = [defaultPriorityFieldName],
-                     suffixes: PublicSuffixList = .shared) -> [Ranked] {
+                     suffixes: PublicSuffixList = .shared,
+                     listingMatches: [String: LoginURIMatch] = [:]) -> [Ranked] {
         let requestedHost = services.lazy.compactMap { host(of: $0) }.first
         return items.map { item in
             Ranked(item: item, reason: Reason(priority: priority(of: item, fieldNames: priorityFieldNames),
-                                              match: bestMatch(for: item, services: services, suffixes: suffixes),
+                                              match: listingMatches[item.id] ?? bestMatch(for: item, services: services, suffixes: suffixes),
                                               isFavorite: item.isFavorite, lastUsed: lastUsed[item.id],
                                               requestedHost: requestedHost))
         }

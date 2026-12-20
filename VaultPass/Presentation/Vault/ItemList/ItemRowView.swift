@@ -176,10 +176,12 @@ struct SymbolTile: View {
         RoundedRectangle(cornerRadius: size * ControlMetrics.monogramCornerRadius / Spacing.itemRowIconSize, style: .continuous)
             .fill(.quaternary)
             .overlay {
-                Image(systemName: symbol)
-                    .resizable().scaledToFit()
-                    .padding(size * 0.22)
-                    .foregroundStyle(.secondary)
+                if !symbol.isEmpty {
+                    Image(systemName: symbol)
+                        .resizable().scaledToFit()
+                        .padding(size * 0.22)
+                        .foregroundStyle(.secondary)
+                }
             }
             .frame(width: size, height: size)
             .accessibilityHidden(true)

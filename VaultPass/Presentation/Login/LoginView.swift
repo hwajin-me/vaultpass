@@ -14,6 +14,7 @@ struct LoginView: View {
 
     /// Focus state used to advance through fields on Return.
     @FocusState private var focusedField: Field?
+    @State private var demo = false
     @State private var serverOptionsExpanded = false
 
     private enum Field: Hashable {
@@ -115,13 +116,23 @@ struct LoginView: View {
                     AuthPrimaryLabel(title: "Sign In", loading: viewModel.flowState == .loading)
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .buttonStyle(LockPrimaryButtonStyle())
                 .frame(width: Spacing.authContentWidth)
                 .disabled(isSignInDisabled)
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier(AccessibilityID.Login.signInButton)
 
+                Button {
+                    focusedField = nil
+                    viewModel.password = ""
+                    demo = true
+                } label: {
+                    Label("Try Demo", systemImage: "play.circle").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(LockPrimaryButtonStyle(prominent: false))
+                .frame(width: Spacing.authContentWidth)
+                .disabled(viewModel.flowState == .loading)
+                .accessibilityIdentifier("login.demo")
                 SSOLoginControls(model: viewModel)
 
                 if let accounts, accounts.isAddingAccount {
@@ -137,6 +148,7 @@ struct LoginView: View {
             }
         }
         .lockScreenLayout()
+        .sheet(isPresented: $demo) { ReviewDemoView() }
         .task(id: viewModel.serverURL) { await viewModel.discoverSSO() }
         .onAppear {
             // Expand before focusing: a collapsed field cannot take focus.

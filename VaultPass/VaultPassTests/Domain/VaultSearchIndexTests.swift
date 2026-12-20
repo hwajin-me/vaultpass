@@ -8,6 +8,14 @@ final class VaultSearchIndexTests: XCTestCase {
     // 2027-01-15T08:00:00Z
     private static let date = Date(timeIntervalSince1970: 1_800_000_000)
 
+    func testByteFoldingMatchesStringFoldingAcrossASCIIAndMixedScripts() {
+        let ascii = String(decoding: Array(UInt8(0)...UInt8(127)), as: UTF8.self)
+        for value in ["", ascii, "USER@EXAMPLE.COM", "ABC\u{1F}XYZ\r\n", "ABCİß", "ＡＢＣ",
+                      "Hello 한글", "ｶﾞカード", "Cafe\u{301}", ascii + "É", "🔐A"] {
+            XCTAssertEqual(SearchFolding.foldedBytes(value), Array(SearchFolding.fold(value).utf8))
+        }
+    }
+
     // MARK: - Fixtures
 
     private func item(_ id: String, _ name: String, _ content: ItemContent, favorite: Bool = false,
@@ -79,6 +87,12 @@ final class VaultSearchIndexTests: XCTestCase {
     }
 
     // MARK: - Every non-secret field
+
+    func testEqualTierFieldFollowsQueryOrderEvenWhenLongTermRunsFirst() throws {
+        let items = [login("l", "Work", username: "octocat", uris: ["https://accounts.example.com"])]
+        XCTAssertEqual(try match("octocat accounts.example", "l", in: items)?.field, .username)
+        XCTAssertEqual(try match("accounts.example octocat", "l", in: items)?.field, .websiteHost)
+    }
 
     func testLoginFieldsAreSearchable() throws {
         let items = [login("l", "Work Mail", username: "octocat",
@@ -361,6 +375,12 @@ final class VaultSearchIndexTests: XCTestCase {
         XCTAssertEqual(try ids("tag:café", in: items, index: built), ["home"])
         XCTAssertEqual(try ids("tag:work b", in: items, index: built), ["work"], "AND with text")
         XCTAssertEqual(try ids("tag:nothing", in: items, index: built), [])
+    }
+
+    func testWordStartsOutrankInfixEvenWhenTheFirstOccurrenceIsInternal() throws {
+        let rows = [login("middle", "Embankment"), login("later", "Embankment Bank"),
+                    login("word", "Atlas-Bank"), login("prefix", "Banking")]
+        XCTAssertEqual(try ids("bank", in: rows), ["prefix", "later", "word", "middle"])
     }
 
     func testRankingNamePrefixThenNameThenUserThenOther() throws {

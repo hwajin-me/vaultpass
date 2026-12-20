@@ -103,7 +103,7 @@ final class SafariFillTests: XCTestCase {
         let kinds = ["passport-number", "license-number", "ssn", "kr-rrn", "jp-my-number", "jp-residence-card"]
 
         let card = document(.krResidentRegistrationCard, ["residentNumber": "900101-1234567", "issuedOn": "2020-01-02"])
-        XCTAssertEqual(SafariFillProjection.fields(card, kind: "kr-rrn"), ["kr-rrn": "900101-1234567", "document-issued": "2020-01-02"])
+        XCTAssertEqual(SafariFillProjection.fields(card, kind: "kr-rrn"), ["kr-rrn": "9001011", "document-issued": "2020-01-02"])
         for kind in kinds { XCTAssertEqual(try eligible(card, kind), kind == "kr-rrn", kind) }
         XCTAssertNil(SafariFillProjection.fields(card)["kr-rrn"], "an ordinary identity fill carries no national number")
 
@@ -112,7 +112,7 @@ final class SafariFillTests: XCTestCase {
         XCTAssertEqual(SafariFillProjection.fields(license, kind: "license-number"),
                        ["license-number": "11-22-333333-44", "kr-license-serial": "A1B2C3", "document-expiry": "2030-12-31", "document-issued": "2021-01-01"])
         // One national number per fill: the RRN on a licence comes without the licence's dates.
-        XCTAssertEqual(SafariFillProjection.fields(license, kind: "kr-rrn"), ["kr-rrn": "900101-1234567"])
+        XCTAssertEqual(SafariFillProjection.fields(license, kind: "kr-rrn"), ["kr-rrn": "9001011"])
 
         let myNumber = document(.jpMyNumberCard, ["individualNumber": "123456789012", "expiry": "2031-04-01"])
         XCTAssertEqual(SafariFillProjection.fields(myNumber, kind: "jp-my-number"), ["jp-my-number": "123456789012", "document-expiry": "2031-04-01"])

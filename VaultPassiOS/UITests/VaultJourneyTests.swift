@@ -62,6 +62,11 @@ final class VaultJourneyTests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         expect(row, "Returned to list")
         XCTAssertFalse(row.firstMatch.isSelected)
+        row.firstMatch.tap()
+        expect(edit, "Reopening an item shows its detail")
+        XCTAssertFalse(cancel.waitForExistence(timeout: 1), "A consumed edit request must not replay")
+        app.navigationBars.buttons.firstMatch.tap()
+        expect(row, "Back to list after reopening")
         row.firstMatch.swipeLeft()
         shoot("list-swipe")
     }
@@ -101,6 +106,117 @@ final class VaultJourneyTests: XCTestCase {
         XCTAssertEqual(match.value as? String, "Exact")
     }
 
+    func testReviewDemoSearchSecurityAndCreate() {
+        launch()
+        let demo = app.buttons["login.demo"].firstMatch
+        expect(demo, "Demo entry")
+        demo.tap()
+        let search = app.searchFields.firstMatch
+        expect(search, "Demo search")
+        search.tap()
+        search.typeText("Visa")
+        let card = app.buttons["demo.item.Travel Visa"].firstMatch
+        expect(card, "Card search result")
+        XCTAssertFalse(app.buttons["demo.item.Atlas Workspace"].exists)
+        card.tap()
+        expect(app.buttons["demo.edit"].firstMatch, "Card details")
+        app.navigationBars.buttons.firstMatch.tap()
+        if app.buttons["Cancel"].firstMatch.exists { app.buttons["Cancel"].firstMatch.tap() }
+        let security = app.buttons["Security Check"].firstMatch
+        expect(security, "Security Check")
+        security.tap()
+        let reused = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Atlas Workspace")).firstMatch
+        expect(reused, "Reused demo login")
+        shoot("demo-security")
+        reused.tap()
+        expect(app.buttons["demo.edit"].firstMatch, "Finding details")
+        app.navigationBars.buttons.firstMatch.tap()
+        expect(reused, "Security findings on return")
+        app.navigationBars.buttons.firstMatch.tap()
+        let create = app.buttons["demo.create"].firstMatch
+        expect(create, "New demo item")
+        create.tap()
+        app.buttons["Secure Note"].firstMatch.tap()
+        let name = app.textFields["Name"].firstMatch
+        expect(name, "Note name")
+        name.tap()
+        name.typeText("Trip plan")
+        app.buttons["Save"].firstMatch.tap()
+        let note = app.buttons["demo.item.Trip plan"].firstMatch
+        expect(note, "Created note")
+        XCTAssertTrue(note.isHittable)
+        note.tap()
+        let delete = app.buttons["Delete Demo Item"].firstMatch
+        expect(delete, "Delete demo item")
+        delete.tap()
+        app.buttons["Delete"].firstMatch.tap()
+        expect(create, "Demo list after deletion")
+        XCTAssertFalse(note.exists)
+        app.buttons["demo.exit"].tap()
+    }
+
+    func testReviewDemoBeforeSignIn() {
+        launch()
+        let demo = app.buttons["login.demo"].firstMatch
+        expect(demo, "Try Demo before sign in")
+        shoot("demo-entry")
+        demo.tap()
+        let atlas = app.buttons["demo.item.Atlas Workspace"].firstMatch
+        expect(atlas, "Sample login")
+        shoot("demo-list")
+        atlas.tap()
+        let edit = app.buttons["demo.edit"].firstMatch
+        expect(edit, "Demo details")
+        shoot("demo-detail")
+        edit.tap()
+        let name = app.textFields["Name"].firstMatch
+        expect(name, "Demo name")
+        name.tap()
+        name.typeText(" Edited")
+        app.buttons["Save"].firstMatch.tap()
+        expect(edit, "Saved detail")
+        app.navigationBars.buttons.firstMatch.tap()
+        expect(app.buttons["demo.item.Atlas Workspace Edited"].firstMatch, "In-memory edit")
+        app.buttons["demo.exit"].tap()
+        expect(demo, "Return to sign in")
+        demo.tap()
+        expect(atlas, "Fresh demo after exit")
+        XCTAssertFalse(app.buttons["demo.item.Atlas Workspace Edited"].exists)
+        app.buttons["demo.exit"].tap()
+    }
+
+    func testDirectoryPresetCanBeAddedAndRemoved() {
+        launch("--ui-test-vault")
+        let create = app.buttons["create.button.newItem"].firstMatch
+        expect(create, "New Item")
+        create.tap()
+        let login = app.buttons["Login"].firstMatch
+        expect(login, "Login choice")
+        login.tap()
+        let add = app.buttons["Add Field"].firstMatch
+        for _ in 0..<4 {
+            if add.exists && add.isHittable && add.frame.midY < app.frame.height * 0.85 { break }
+            app.swipeUp()
+        }
+        expect(add, "Add Field")
+        add.tap()
+        let preset = app.buttons["Active Directory (LDAP)"].firstMatch
+        expect(preset, "Directory preset")
+        preset.tap()
+        let actions = app.buttons["Actions for section Active Directory (LDAP)"].firstMatch
+        expect(actions, "Directory section")
+        shoot("directory-fields")
+        actions.tap()
+        let remove = app.buttons["Delete Section…"].firstMatch
+        expect(remove, "Delete section menu")
+        remove.tap()
+        let confirm = app.buttons["Delete Section"].firstMatch
+        expect(confirm, "Confirm removal")
+        confirm.tap()
+        XCTAssertTrue(actions.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.textFields["Value of Domain"].exists)
+    }
+
     func testCardLabelTapFocusesItsInput() {
         launch("--ui-test-vault")
         let newItem = app.buttons["create.button.newItem"].firstMatch
@@ -136,6 +252,37 @@ final class VaultJourneyTests: XCTestCase {
         app.staticTexts["Trash"].firstMatch.tap()
         expect(app.staticTexts["Zeta Trashed"], "Trashed item")
         shoot("trash")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["create.button.newItem"].firstMatch.tap()
+        app.buttons["Login"].firstMatch.tap()
+        expect(app.textFields["Name"].firstMatch, "Create from Home after Trash")
+        shoot("create-after-trash")
+    }
+
+    func testAccessibilitySizeCanReachSearchDetailAndEdit() {
+        launch("--ui-test-vault", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL")
+        let tab = app.tabBars.buttons["Search"]
+        expect(tab, "Search tab at accessibility size")
+        shoot("ax-home")
+        tab.tap()
+        let field = app.searchFields.firstMatch
+        expect(field, "Accessible search field")
+        field.tap()
+        field.typeText("beta")
+        let result = app.staticTexts["Beta Mail"].firstMatch
+        expect(result, "Accessible search result")
+        shoot("ax-search")
+        XCTAssertTrue(result.isHittable)
+        result.tap()
+        let edit = app.buttons["Edit"].firstMatch
+        expect(edit, "Accessible edit button")
+        shoot("ax-detail")
+        edit.tap()
+        let cancel = app.buttons["Cancel"].firstMatch
+        expect(cancel, "Accessible cancel button")
+        shoot("ax-editor")
+        cancel.tap()
+        expect(edit, "Return to detail")
     }
 
     func testSearchFindsAnItem() {
@@ -169,6 +316,56 @@ final class VaultJourneyTests: XCTestCase {
         XCTAssertEqual(field.value as? String, "beta")
     }
 
+    private func removeRecentRow(_ row: XCUIElement) {
+        row.swipeLeft()
+        let action = app.buttons.matching(NSPredicate(format: "label IN %@",
+            ["Remove", "Remove from Recently Used", "Remove from Recent Activity"])).firstMatch
+        expect(action, "Reveal removal action without opening the item")
+        action.tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5), "Removed shortcut must disappear")
+    }
+
+    func testSwipeRecentlyUsedAcrossHomeAndSearch() {
+        launch("--ui-test-vault", "--ui-test-recents")
+        let alpha = app.staticTexts["Alpha Bank"].firstMatch
+        let beta = app.staticTexts["Beta Mail"].firstMatch
+        expect(alpha, "Recently used login on Home")
+        expect(beta, "Second shortcut")
+        removeRecentRow(alpha)
+        XCTAssertTrue(beta.exists)
+        app.tabBars.buttons["Search"].tap()
+        expect(beta, "Remaining shortcut on Search")
+        XCTAssertFalse(alpha.exists)
+        let clear = app.buttons["search.clearActivity"].firstMatch
+        expect(clear, "Usage-only history is manageable")
+        removeRecentRow(beta)
+        XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
+        app.tabBars.buttons["Home"].tap()
+        expect(app.staticTexts["Codes"].firstMatch, "Home after removal")
+        XCTAssertFalse(alpha.exists || beta.exists)
+        app.tabBars.buttons["Items"].tap()
+        expect(alpha, "Original Alpha item retained")
+        expect(beta, "Original Beta item retained")
+        beta.tap()
+        expect(app.buttons["Edit"].firstMatch, "Original item still opens")
+    }
+
+    func testSwipeViewedAndUsedOverlap() {
+        launch("--ui-test-vault", "--ui-test-recents")
+        let alpha = app.staticTexts["Alpha Bank"].firstMatch
+        expect(alpha, "Home shortcut")
+        alpha.tap()
+        expect(app.buttons["Edit"].firstMatch, "Viewed login")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.tabBars.buttons["Search"].tap()
+        expect(app.staticTexts["Recently Viewed"].firstMatch, "Viewed section")
+        XCTAssertEqual(app.staticTexts.matching(identifier: "Alpha Bank").count, 1)
+        removeRecentRow(alpha)
+        expect(app.staticTexts["Beta Mail"].firstMatch, "Neighbor retained")
+        app.tabBars.buttons["Items"].tap()
+        expect(alpha, "Removed shortcut still exists in Items")
+    }
+
     func testEmptySearchAndHistoryRemoval() {
         launch("--ui-test-vault")
         let search = app.tabBars.buttons["Search"]
@@ -179,9 +376,9 @@ final class VaultJourneyTests: XCTestCase {
         field.tap()
         field.typeText("nomatchxyz")
         expect(app.staticTexts["No Results"].firstMatch, "Empty result message")
-        let toggle = app.switches["Also search passwords and hidden fields"].firstMatch
-        expect(toggle, "Hidden fields switch")
-        XCTAssertTrue(toggle.isHittable)
+        let filters = app.buttons["search.filters"].firstMatch
+        expect(filters, "Search filter menu")
+        XCTAssertTrue(filters.isHittable)
         shoot("no-results")
         field.typeText("\n")
         field.tap()
@@ -191,6 +388,94 @@ final class VaultJourneyTests: XCTestCase {
         history.swipeLeft()
         app.buttons["Delete"].firstMatch.tap()
         XCTAssertTrue(history.waitForNonExistence(timeout: 5))
+    }
+
+    func testNoResultsRecoveryAndActivityConfirmation() {
+        launch("--ui-test-vault")
+        let search = app.tabBars.buttons["Search"]
+        expect(search, "Search tab")
+        search.tap()
+        let field = app.searchFields.firstMatch
+        expect(field, "Search field")
+        field.tap()
+        field.typeText("missing987xyz\n")
+        let reset = app.buttons["search.clearQuery"].firstMatch
+        expect(reset, "Recover from an empty result")
+        reset.tap()
+        let term = app.buttons["missing987xyz"].firstMatch
+        expect(term, "Clearing input keeps search history")
+        let clear = app.buttons["search.clearActivity"].firstMatch
+        expect(clear, "Activity action")
+        clear.tap()
+        let cancel = app.alerts.buttons["Cancel"].firstMatch
+        expect(cancel, "Cancel history removal")
+        cancel.tap()
+        XCTAssertTrue(term.exists)
+        clear.tap()
+        let confirm = app.alerts.buttons["Clear All Activity"].firstMatch
+        expect(confirm, "Confirm history removal")
+        confirm.tap()
+        XCTAssertTrue(term.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(field.exists)
+    }
+
+    func testConcealedSearchHistoryAfterTabSwitch() {
+        launch("--ui-test-vault")
+        let search = app.tabBars.buttons["Search"]
+        expect(search, "Search tab")
+        search.tap()
+        let field = app.searchFields.firstMatch
+        expect(field, "Search input")
+        field.tap()
+        field.typeText("beta")
+        let result = app.staticTexts["Beta Mail"].firstMatch
+        expect(result, "Fixture match")
+        let filters = app.buttons["search.filters"].firstMatch
+        for _ in 0..<2 {
+            filters.tap()
+            let option = app.buttons.matching(NSPredicate(format: "label IN %@",
+                ["Also search passwords and hidden fields", "Passwords & Hidden Fields"])).firstMatch
+            expect(option, "Concealed search toggle")
+            option.tap()
+        }
+        field.tap()
+        field.typeText("\n")
+        app.tabBars.buttons["Items"].tap()
+        expect(app.staticTexts["Alpha Bank"].firstMatch, "All items restored")
+        search.tap()
+        expect(result, "Restored search")
+        field.tap()
+        field.typeText("\n")
+        field.tap()
+        field.buttons.firstMatch.tap()
+        expect(app.staticTexts["Search Tips"].firstMatch, "Cleared input")
+        XCTAssertFalse(app.buttons["beta"].exists)
+    }
+
+    func testSearchFilterMenuAndCombinedTerms() {
+        launch("--ui-test-vault")
+        app.tabBars.buttons["Search"].tap()
+        let field = app.searchFields.firstMatch
+        expect(field, "Search field")
+        field.tap()
+        field.typeText("beta")
+        expect(app.staticTexts["Beta Mail"].firstMatch, "Initial match")
+        let filters = app.buttons["search.filters"].firstMatch
+        filters.tap()
+        let hidden = app.buttons.matching(NSPredicate(format: "label IN %@", ["Also search passwords and hidden fields", "Passwords & Hidden Fields"])).firstMatch
+        expect(hidden, "Concealed search option")
+        XCTAssertTrue(hidden.isHittable)
+        shoot("search-filter-menu")
+        app.buttons["Logins"].firstMatch.tap()
+        expect(app.staticTexts["Beta Mail"].firstMatch, "Filtered login")
+        XCTAssertTrue((field.value as? String)?.contains("type:login") == true)
+        filters.tap()
+        app.buttons["Cards"].firstMatch.tap()
+        expect(app.staticTexts["No Results"].firstMatch, "Card type replaces login filter")
+        filters.tap()
+        app.buttons["Cards"].firstMatch.tap()
+        expect(app.staticTexts["Beta Mail"].firstMatch, "Removing filter keeps text")
     }
 
     func testFilteredSearchRecovery() {
@@ -212,6 +497,21 @@ final class VaultJourneyTests: XCTestCase {
         expect(reset, "Remove the active filter")
         reset.tap()
         expect(app.staticTexts["Beta Mail"].firstMatch, "Result after resetting filter")
+    }
+
+    func testBackFromSecurityItemKeepsCategory() {
+        launch("--ui-test-vault")
+        app.tabBars.buttons["Security"].tap()
+        let category = app.staticTexts["Weak Passwords"].firstMatch
+        expect(category, "Security recommendations")
+        category.tap()
+        let finding = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Alpha Bank,")).firstMatch
+        expect(finding, "Weak password finding")
+        finding.tap()
+        expect(app.buttons["Edit"].firstMatch, "Item detail")
+        app.navigationBars.buttons.firstMatch.tap()
+        expect(finding, "Back should return to the same recommendation")
+        XCTAssertTrue(app.navigationBars["Weak Passwords"].exists)
     }
 
     func testNewItemSettingsGeneratorAndSecurity() {
@@ -266,4 +566,288 @@ final class VaultJourneyTests: XCTestCase {
         XCTAssertFalse(app.tabBars.firstMatch.exists)
         shoot("locked")
     }
+
+    func testDemoOpensFromSettingsWhileSignedIn() {
+        launch("--ui-test-vault")
+        let settings = app.tabBars.buttons["Settings"]
+        expect(settings, "Settings tab")
+        settings.tap()
+        let demo = app.buttons["settings.demo"].firstMatch
+        for _ in 0..<6 where !demo.isHittable { app.swipeUp() }
+        demo.tap()
+        expect(app.buttons["demo.item.Atlas Workspace"].firstMatch, "Sample login")
+        app.buttons["demo.exit"].tap()
+        // Not the tab bar: it collapses while Settings is scrolled down.
+        expect(demo, "Back in Settings")
+        XCTAssertTrue(demo.isHittable)
+    }
+
+    /// App Review must reach the demo from the lock screen too, without a password.
+    func testDemoOpensFromTheLockScreen() {
+        launch("--ui-test-locked")
+        let demo = app.buttons["unlock.demo"].firstMatch
+        expect(demo, "Try Demo on the lock screen")
+        demo.tap()
+        expect(app.buttons["demo.item.Atlas Workspace"].firstMatch, "Sample login")
+        app.buttons["demo.exit"].tap()
+        expect(app.secureTextFields.firstMatch, "Back on the lock screen")
+    }
 }
+
+extension VaultJourneyTests {
+    func testDemoHundredThousandSearch() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["VAULTPASS_100K_QA"] == "1")
+        launch()
+        let demo = app.buttons["login.demo"].firstMatch
+        expect(demo, "Demo entry")
+        demo.tap()
+        let picker = app.buttons["demo.vaults"].firstMatch
+        expect(picker, "Demo vault picker")
+        picker.tap()
+        let enable = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label BEGINSWITH %@",
+            "demo.enable100k", "Enable 100,000")).firstMatch
+        expect(enable, "Large dataset option")
+        enable.tap()
+        let search = app.searchFields.firstMatch
+        expect(search, "Search during indexing")
+        search.tap()
+        let start = ContinuousClock.now
+        search.typeText("QA 100000")
+        let result = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "demo.item.QA 100000 ")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 60))
+        print("DEMO_100K_UI search-to-result", start.duration(to: .now))
+        XCTAssertTrue(result.isHittable)
+        result.tap()
+        expect(app.buttons["demo.edit"].firstMatch, "Open last synthetic item")
+    }
+
+    func testDemoMultiServerSharedAndLargeVault() {
+        launch()
+        let demo = app.buttons["login.demo"].firstMatch
+        expect(demo, "Demo entry")
+        demo.tap()
+        let picker = app.buttons["demo.vaults"].firstMatch
+        func choose(_ key: String) {
+            expect(picker, "Demo vault picker")
+            picker.tap()
+            let name = String(key.drop(while: { $0 != "." }).dropFirst())
+            let option = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label BEGINSWITH %@", "demo." + key, name)).firstMatch
+            expect(option, key)
+            option.tap()
+        }
+        let first = app.buttons["demo.item.Team 00001 Bank"].firstMatch
+        choose("scope.Atlas Team")
+        expect(first, "Editor collection")
+        first.tap()
+        expect(app.buttons["demo.edit"].firstMatch, "Team editor")
+        app.navigationBars.buttons.firstMatch.tap()
+        choose("account.Sam · Atlas")
+        expect(app.buttons["demo.item.Sam 00001 Bank"].firstMatch, "Sam personal vault")
+        choose("scope.Atlas Team")
+        expect(first, "Shared item")
+        first.tap()
+        expect(app.staticTexts["Read only"].firstMatch, "Reader permissions")
+        XCTAssertFalse(app.buttons["demo.edit"].exists)
+        shoot("demo-read-only")
+        app.navigationBars.buttons.firstMatch.tap()
+        choose("account.Alex · Home")
+        expect(app.buttons["demo.item.Home 00001 Bank"].firstMatch, "Independent server")
+        picker.tap()
+        XCTAssertFalse(app.buttons["Atlas Team"].exists)
+        shoot("demo-accounts")
+        app.buttons["Alex · Atlas"].firstMatch.tap()
+        choose("scope.Large Vault")
+        expect(app.buttons["demo.item.Load 00001 Bank"].firstMatch, "10k vault loaded")
+        shoot("demo-large")
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("Load 10000")
+        let last = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "demo.item.Load 10000 ")).firstMatch
+        expect(last, "Last of 10,000")
+        XCTAssertFalse(app.buttons["demo.item.Load 00001 Bank"].exists)
+        shoot("demo-last-result")
+        last.tap()
+        expect(app.staticTexts["Read only"].firstMatch, "Last item detail")
+    }
+}
+
+extension VaultJourneyTests {
+    func testLargeHomeOpensAllFavorites() {
+        launch("--ui-test-vault", "--ui-test-large")
+        let header = app.buttons["home.allFavorites"].firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 45))
+        shoot("home-favorites")
+        header.tap()
+        expect(app.navigationBars["Favorites"].firstMatch, "Full Favorites list")
+        expect(app.staticTexts["Cloud 100"].firstMatch, "Favorite login")
+        shoot("favorites-list")
+    }
+
+    func testBulkSelectionSurvivesTrashCancellation() {
+        launch("--ui-test-vault")
+        app.tabBars.buttons["Items"].tap()
+        expect(app.staticTexts["Alpha Bank"].firstMatch, "Items loaded")
+        app.buttons["Sort and Filter"].firstMatch.tap()
+        app.buttons["Select Items"].firstMatch.tap()
+        let selectAll = app.buttons["Select All"].firstMatch
+        expect(selectAll, "Select all")
+        selectAll.tap()
+        let deselect = app.buttons["Deselect All"].firstMatch
+        expect(deselect, "All items selected")
+        shoot("bulk-selection")
+        let trash = app.buttons["bulk.trash"].firstMatch
+        expect(trash, "Bulk trash action")
+        XCTAssertTrue(trash.isHittable)
+        trash.tap()
+        let cancel = app.buttons["Cancel"].firstMatch
+        expect(cancel, "Trash confirmation")
+        cancel.tap()
+        expect(deselect, "Selection after cancel")
+        deselect.tap()
+        expect(selectAll, "Clear selection")
+    }
+}
+
+#if targetEnvironment(simulator)
+/// Opt-in system UI integration. Run Scripts/safari-qa.py with a localhost certificate
+/// trusted on a disposable QA simulator. Enable the Safari extension and AutoFill there.
+extension VaultJourneyTests {
+    func testSafariLocalIntegration() async throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]?.hasPrefix("VaultPass-Integration-QA") == true else {
+            throw XCTSkip("Requires an isolated VaultPass-Integration-QA simulator")
+        }
+        let url = try XCTUnwrap(URL(string: "https://127.0.0.1:47886/"))
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              String(decoding: data, as: UTF8.self).contains("<title>VaultPass QA</title>") else {
+            throw XCTSkip("Start the local Safari QA fixture before running this integration test")
+        }
+        // A simulator reinstall can turn the provider off. Only restore this on the
+        // explicitly opted-in disposable test device, never on a developer's device.
+        if ProcessInfo.processInfo.environment["VAULTPASS_QA_PROVIDER"] == "1",
+           ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "VaultPass-Integration-QA" {
+            let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+            settings.launch()
+            func openSetting(_ label: String) {
+                let row = settings.staticTexts[label].firstMatch
+                for _ in 0..<4 {
+                    if row.waitForExistence(timeout: 1), row.isHittable { break }
+                    settings.swipeUp()
+                }
+                expect(row, label)
+                row.tap()
+            }
+            if !settings.navigationBars["AutoFill & Passwords"].waitForExistence(timeout: 2) {
+                if !settings.navigationBars["General"].exists { openSetting("General") }
+                openSetting("AutoFill & Passwords")
+            }
+            let named = settings.switches.matching(NSPredicate(format: "label CONTAINS %@", "VaultPass")).firstMatch
+            let provider = named.waitForExistence(timeout: 2) ? named :
+                settings.cells.containing(.staticText, identifier: "VaultPass").switches.firstMatch
+            expect(provider, "QA AutoFill provider")
+            if provider.value as? String == "0" {
+                provider.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+                let consent = settings.alerts.buttons["Enable"].firstMatch
+                if consent.waitForExistence(timeout: 2) { consent.tap() }
+            }
+            XCTAssertEqual(provider.value as? String, "1")
+        }
+        let browser = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        browser.launch()
+        if browser.buttons["Not Now"].firstMatch.exists { browser.buttons["Not Now"].firstMatch.tap() }
+        func tap(_ label: String) {
+            let control = browser.descendants(matching: .any)[label].firstMatch
+            expect(control, label)
+            control.tap()
+        }
+        func capture(_ name: String) {
+            let attachment = XCTAttachment(screenshot: browser.screenshot())
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        XCUIDevice.shared.system.open(url)
+        let user = browser.webViews.textFields.firstMatch
+        expect(user, "Local HTTPS form")
+        tap("MoreMenuButton")
+        tap("VaultPass")
+        let unlock = browser.buttons["Unlock with biometrics"].firstMatch
+        expect(unlock, "Native extension ready")
+        capture("safari-extension")
+        unlock.tap()
+        let message = browser.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "No saved vault")).firstMatch
+        expect(message, "Signed-out native response")
+        capture("safari-no-vault")
+        browser.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.13)).tap()
+        user.tap()
+        user.typeText("sample")
+        let password = browser.webViews.secureTextFields.firstMatch
+        password.tap()
+        password.typeText("ExampleOnly123!")
+        browser.webViews.buttons["Sign in"].firstMatch.tap()
+        let provider = browser.alerts.buttons["VaultPass"].firstMatch
+        expect(provider, "System save chooser")
+        capture("safari-save")
+        provider.tap()
+        expect(browser.secureTextFields["Master password"].firstMatch, "VaultPass unlock")
+        capture("safari-provider")
+        if browser.buttons["Cancel"].firstMatch.exists { browser.buttons["Cancel"].firstMatch.tap() }
+    }
+}
+#endif
+
+#if targetEnvironment(simulator)
+extension VaultJourneyTests {
+    /// Opt-in sampling windows for a separate process CPU observer, using only the seeded vault.
+    private func launchProfileVault() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "VaultPass-Integration-QA")
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["VAULTPASS_CPU_QA"] == "1")
+        launch("--ui-test-vault", "--ui-test-large")
+        XCTAssertTrue(app.buttons["home.allFavorites"].firstMatch.waitForExistence(timeout: 45))
+    }
+
+    private func mark(_ name: String) { print("VP_CPU_MARK", name, Date().timeIntervalSince1970) }
+    private func idle(_ name: String, seconds: UInt32 = 12) {
+        sleep(2)
+        mark(name)
+        sleep(seconds)
+        mark("end")
+    }
+
+    func testLargeVaultCPUWindows() throws {
+        try launchProfileVault()
+        idle("home")
+        app.tabBars.buttons["Settings"].tap()
+        expect(app.staticTexts["AutoFill"].firstMatch, "Settings")
+        idle("settings")
+        app.tabBars.buttons["Home"].tap()
+        expect(app.staticTexts["Codes"].firstMatch, "Home categories")
+        app.staticTexts["Codes"].firstMatch.tap()
+        expect(app.navigationBars["Codes"].firstMatch, "Codes")
+        idle("codes", seconds: 32)
+        mark("scroll")
+        app.swipeUp()
+        app.swipeUp()
+        mark("end")
+    }
+
+    func testSearchCPUWindows() throws {
+        try launchProfileVault()
+        let search = app.tabBars.buttons["Search"]
+        expect(search, "Expanded tab bar")
+        search.tap()
+        let field = app.searchFields.firstMatch
+        expect(field, "Search")
+        field.tap()
+        mark("typing")
+        field.typeText("Cloud 100")
+        expect(app.staticTexts["Cloud 100"].firstMatch, "Indexed match")
+        mark("end")
+        idle("results")
+        XCUIDevice.shared.press(.home)
+        idle("background", seconds: 15)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+    }
+}
+#endif

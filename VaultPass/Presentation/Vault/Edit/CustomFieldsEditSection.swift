@@ -11,6 +11,7 @@ struct CustomFieldsEditSection: View {
     /// The item's own fields a Linked field can mirror (`LinkedFieldChoices`); empty hides
     /// "Linked" in the Add Field menu (notes and SSH keys have none).
     var linkTargets: [LinkedFieldId] = []
+    var offersDirectory = false
     @State private var pendingDeletion: Int?
     @State private var bindingRevision = UUID()
     /// Why the last change was refused (the layout would be too large to read back).
@@ -171,6 +172,13 @@ struct CustomFieldsEditSection: View {
 
     private func addFieldMenu(section: Int?) -> some View {
         Menu {
+            if offersDirectory && section == nil {
+                Button("Active Directory (LDAP)", systemImage: "server.rack") {
+                    edit { $0.addActiveDirectory() }
+                }
+                .disabled(!CustomFieldSectionDraft(fields).canAddActiveDirectory)
+                Divider()
+            }
             ForEach(CustomFieldKind.allCases, id: \.self) { kind in
                 Button(kind.displayName, systemImage: kind.symbol) {
                     var field = DraftCustomField(name: CustomFieldNaming.nextName(for: kind.storageType, existing: fields.map(\.name)), type: kind.storageType)
@@ -420,6 +428,7 @@ private struct CustomFieldEditRow: View {
         }
         #if os(iOS)
         .labeledContentStyle(.vertical)
+        .listRowInsets(.vertical, 2)
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         #endif
         .onHover { isHovered = $0 }

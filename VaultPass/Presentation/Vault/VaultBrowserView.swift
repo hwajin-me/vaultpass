@@ -76,6 +76,20 @@ struct VaultBrowserView: View {
         return { if authenticatorImport == nil { authenticatorImport = makeAuthenticatorImport() } }
     }
 
+    private func openSetupLink() {
+        // The link stays in the inbox while it cannot be shown: a window presents one sheet at a
+        // time, and a read-only vault cannot save the code.
+        guard let makeAuthenticatorImport, OneTimeCodeLinkInbox.shared.hasLink, !viewModel.isReadOnly,
+              authenticatorImport != nil || !NSApp.windows.contains(where: { $0.attachedSheet != nil }),
+              let link = OneTimeCodeLinkInbox.shared.take() else { return }
+        let model = authenticatorImport ?? makeAuthenticatorImport()
+        // Before the link: its matches are looked up as it is added.
+        model.items = viewModel.metadataItems
+        model.canEdit = { [viewModel] in viewModel.permissions(for: $0).blockedReason(for: .edit) == nil }
+        model.add(setupLink: link)
+        authenticatorImport = model
+    }
+
     /// Codes and Security Check rows carry more than a name, so their column starts wider.
     private var usesWideListColumn: Bool {
         viewModel.sidebarSelection == .verificationCodes || viewModel.sidebarSelection == .securityCheck
@@ -221,6 +235,7 @@ struct VaultBrowserView: View {
                 makeCodesViewModel:             makeCodesViewModel,
                 verifiedItemID: viewModel.verifiedItemID,
                 onVerify: { item, then in withVerification(item, then) },
+                consumeEdit:                    viewModel.consumeEdit,
                 editTrigger:                    viewModel.editTrigger,
                 saveTrigger:                    viewModel.saveTrigger,
                 metadataItems:                  viewModel.metadataItems,
@@ -378,10 +393,10 @@ struct VaultBrowserView: View {
                 .frame(maxHeight: ControlMetrics.compactSheetWidth)
                 Button("Copy Details") { viewModel.copy(viewModel.syncIssueDetails, label: "Sync diagnostics") }
             }
-            if viewModel.pendingPasskeyRetry { Text("Some passkey changes need another sync.") }
+            if viewModel.pendingPasskeyRetry { Text("Some credential changes need another sync.") }
             ForEach(viewModel.pendingPasskeyIssues) { issue in
                 HStack {
-                    Text(issue.reason)
+                    Text(issue.displayMessage)
                     Spacer()
                     Button("Discard…", role: .destructive) { issueToDiscard = issue }
                 }
@@ -394,7 +409,7 @@ struct VaultBrowserView: View {
         }
         .padding()
         .frame(width: ControlMetrics.compactSheetWidth)
-        .confirmationDialog("Discard pending passkey change?", isPresented: Binding(
+        .confirmationDialog("Discard pending credential change?", isPresented: Binding(
             get: { issueToDiscard != nil },
             set: { if !$0 { issueToDiscard = nil } }
         )) {
@@ -585,6 +600,19 @@ struct VaultBrowserView: View {
             afterVerification = nil
             bulkTrashPending = []
         }
+        // A setup link from another app (System Settings > Set Up Codes In), also one that
+        // arrived while the vault was locked. Nothing is saved before the user confirms.
+        .onChange(of: OneTimeCodeLinkInbox.shared.revision, initial: true) {
+            if viewModel.isReadOnly, OneTimeCodeLinkInbox.shared.hasLink {
+                viewModel.actionError = "The verification code cannot be added while the vault is read-only. Reconnect within 5 minutes to continue."
+            }
+            openSetupLink()
+        }
+        .onChange(of: viewModel.isReadOnly) { openSetupLink() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)) { _ in
+            // After the sheet's own dismissal has finished.
+            Task { @MainActor in openSetupLink() }
+        }
         .onChange(of: viewModel.createItemType) { _, type in
             createViewModel = type.map { makeMetadataCreateViewModel($0) }
             if type == nil { listFocused = true }
@@ -642,7 +670,11 @@ struct VaultBrowserView: View {
             canArchive: viewModel.isArchiveAvailable,
             perform: { action in if let item = viewModel.itemSelection { performMenuAction(action, item: item) } },
             performBulk: { performBulk($0) },
-            save: { viewModel.triggerSave() }, canSave: viewModel.editSheetOpen,
+            save: {
+                if let createViewModel {
+                    if createViewModel.canSave && !viewModel.isReadOnly { createViewModel.save() }
+                } else { viewModel.triggerSave() }
+            }, canSave: viewModel.editSheetOpen || createViewModel != nil,
             find: {
                 // ⌘F searches the whole vault (or the open folder), like the search field.
                 viewModel.activateGlobalSearch()
@@ -662,7 +694,7 @@ struct VaultBrowserView: View {
             folders: viewModel.folders,
             movableItemIDs: movableItemIDs,
             moveToFolder: { ids, folderId in viewModel.moveItemsToFolder(itemIds: ids, folderId: folderId) },
-            isEditingText: isSearchFieldFocused || viewModel.editSheetOpen,
+            isEditingText: isSearchFieldFocused || viewModel.editSheetOpen || createViewModel != nil,
             importAuthenticator: importAuthenticatorAction))
         .environment(\.vaultCanShare, !viewModel.organizations.isEmpty)
         .environment(\.vaultCanArchive, viewModel.isArchiveAvailable)

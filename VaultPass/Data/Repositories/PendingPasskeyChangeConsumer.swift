@@ -33,13 +33,13 @@ actor PendingPasskeyChangeConsumer {
             return result
         }
         defer { close(drainLock) }
-        let records = try await queue.records()
+        let records = try await queue.records().filter { $0.kind != .passwordAdded || $0.accountID == accountID }
         var blockedCiphers = Set(records.filter { $0.failureReason != nil }.map(\.cipherId))
         var blockedCredentials = Set(records.filter { $0.failureReason != nil }.map(\.credentialID))
         result.issues = records.compactMap { record in
             record.failureReason.map { PendingPasskeyIssue(id: record.id, reason: $0) }
         }
-        result.issues += try await queue.failedIssues().filter { issue in !result.issues.contains(where: { $0.id == issue.id }) }
+        result.issues += try await queue.failedIssues(accountID: accountID).filter { issue in !result.issues.contains(where: { $0.id == issue.id }) }
         for record in records {
             // Legacy records cannot establish account ownership and must never replay.
             guard let accountID, record.accountID == accountID else {
@@ -53,8 +53,16 @@ actor PendingPasskeyChangeConsumer {
             do {
                 try PendingPasskeyChangeQueue.validateCiphertext(record.encryptedCipher)
                 let target = try JSONDecoder().decode(RawCipher.self, from: record.encryptedCipher)
+                if record.kind == .passwordAdded {
+                    try PendingPasskeyChange.validatePassword(target, isNew: record.isNewCipher == true, account: accountID)
+                    guard target.id == record.cipherId else { throw PendingPasskeyChangeError.invalidPayload }
+                    if try await queue.createdCipherID(for: record.cipherId) != nil {
+                        if try await queue.acknowledge(record) { result.drainedCount += 1 }
+                        continue
+                    }
+                }
                 if record.isNewCipher == true, try await queue.createdCipherID(for: record.cipherId) == nil {
-                    guard record.kind == .passkeyAdded else { throw PendingPasskeyChangeError.invalidPayload }
+                    guard record.kind == .passkeyAdded || record.kind == .passwordAdded else { throw PendingPasskeyChangeError.invalidPayload }
                     try await checkSession(validateSession)
                     guard try await queue.generation() == record.revocationGeneration else { throw PendingPasskeyChangeError.revoked }
                     if let status = try await queue.createAttemptState(record.id) {
@@ -63,20 +71,37 @@ actor PendingPasskeyChangeConsumer {
                         // unrelated private fields and malformed credentials stay opaque.
                         let snapshot = try await api.fetchSync()
                         ciphers = snapshot.ciphers
-                        for candidate in snapshot.ciphers where candidate.deletedDate == nil && candidate.organizationId == target.organizationId {
-                            let wrapping: CryptoKeys
-                            if let org = candidate.organizationId {
-                                guard let orgKey = orgKeys[org] else { throw VaultError.organizationKeyUnavailable(org) }
-                                wrapping = orgKey
-                            } else { wrapping = keys }
-                            if try await CipherMapper().containsPasskey(record.credentialID, in: candidate, wrappingKeys: wrapping) {
-                                try await queue.recordCreatedCipherID(candidate.id, for: record.cipherId)
-                                break
+                        if record.kind == .passwordAdded {
+                            // A deleted match also proves the POST succeeded. Never resurrect it.
+                            let matches = snapshot.ciphers.filter { PendingPasskeyChange.matchesPassword(target, $0) }
+                            guard matches.count <= 1 else { throw PendingPasskeyChangeError.invalidPayload }
+                            if let match = matches.first {
+                                try await queue.recordCreatedCipherID(match.id, for: record.cipherId)
+                            }
+                        } else {
+                            for candidate in snapshot.ciphers where candidate.deletedDate == nil && candidate.organizationId == target.organizationId {
+                                let wrapping: CryptoKeys
+                                if let org = candidate.organizationId {
+                                    guard let orgKey = orgKeys[org] else { throw VaultError.organizationKeyUnavailable(org) }
+                                    wrapping = orgKey
+                                } else { wrapping = keys }
+                                if try await CipherMapper().containsPasskey(record.credentialID, in: candidate, wrappingKeys: wrapping) {
+                                    try await queue.recordCreatedCipherID(candidate.id, for: record.cipherId)
+                                    break
+                                }
                             }
                         }
                         if try await queue.createdCipherID(for: record.cipherId) != nil {
                             _ = try await queue.acknowledge(record)
                             result.drainedCount += 1
+                            continue
+                        }
+                        // A missing match cannot distinguish a failed POST from a later
+                        // server edit. Keep the encrypted local login, never POST it twice.
+                        if record.kind == .passwordAdded {
+                            let reason = PendingPasskeyIssue.unconfirmedPassword
+                            try await queue.quarantine(record, reason: reason)
+                            result.issues.append(PendingPasskeyIssue(id: record.id, reason: reason))
                             continue
                         }
                     }
@@ -85,6 +110,16 @@ actor PendingPasskeyChangeConsumer {
                     try await queue.recordCreateAttempt(record.id)
                     let created: RawCipher
                     do { created = try await api.createCipher(cipher: target) }
+                    catch let error as URLError where record.kind == .passwordAdded &&
+                        [.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed].contains(error.code) {
+                        try await queue.resetPasswordAttempt(record)
+                        throw error
+                    }
+                    catch APIError.httpError(let status, _) where record.kind == .passwordAdded &&
+                        [401, 408, 429].contains(status) {
+                        try await queue.resetPasswordAttempt(record)
+                        throw SyncError.networkUnavailable
+                    }
                     catch APIError.httpError(let status, _) where (400..<500).contains(status) {
                         try await queue.recordCreateAttempt(record.id, status: status)
                         throw PendingPasskeyChangeError.rejected(status: status)
@@ -94,6 +129,7 @@ actor PendingPasskeyChangeConsumer {
                     if try await queue.acknowledge(record) { result.drainedCount += 1 }
                     continue
                 }
+                guard record.kind != .passwordAdded else { throw PendingPasskeyChangeError.invalidPayload }
                 let serverID = try await queue.createdCipherID(for: record.cipherId) ?? record.cipherId
                 if ciphers == nil { ciphers = try await api.fetchSync().ciphers }
                 let fresh = ciphers?.first { $0.id == serverID && $0.deletedDate == nil }

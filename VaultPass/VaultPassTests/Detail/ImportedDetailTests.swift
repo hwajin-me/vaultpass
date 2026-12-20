@@ -37,7 +37,8 @@ final class ImportedDetailTests: XCTestCase {
         XCTAssertEqual(AttachmentsSectionView.visibleAttachments(files, isEditing: false).map(\.fileName), ["vaultpass-icon.png", "holiday.png"])
         XCTAssertEqual(AttachmentsSectionView.visibleAttachments(files, isEditing: true), files)
         XCTAssertEqual(AttachmentsSectionView.visibleAttachments(files, isEditing: false, metadataIcon: .attachment(files[0].id)), Array(files.dropFirst()))
-        XCTAssertEqual(AttachmentsSectionView.visibleAttachments(files, isEditing: false, metadataIcon: .attachment("other")), files)
+        XCTAssertEqual(AttachmentsSectionView.visibleAttachments(files, isEditing: false, metadataIcon: .attachment("other")), Array(files.dropFirst()),
+                       "a reference to a missing attachment draws the uploaded icon, so that file is the hidden one")
     }
 
     func testFallbackUsesWiFiSpecificPassword() {

@@ -18,9 +18,26 @@ The script never uploads. Validate the signed package, version/build numbers, en
 
 ## Review notes template
 
-Provide privately in App Store Connect, using a dedicated account containing fictional data:
+Use the following notes in App Store Connect. Supply a dedicated test account privately for server and extension verification.
 
 ```
+Choose Try Demo on the sign-in or lock screen, or
+use Help > Try Demo (macOS) / Settings > Try Demo (iOS). No credentials or server are needed
+for the sample vault. Open Atlas Workspace to view a rotating verification
+code and edit a login. Open Active Directory LDAP to inspect custom fields.
+Search for Travel Visa, create a note with +, or open Security Check to see
+the intentionally reused sample password. Exit Demo discards all edits.
+
+Open the account menu above the demo list to simulate Vaultwarden logins.
+Alex · Atlas can edit Atlas Team and access Finance. Sam · Atlas can read
+Atlas Team. Switch between them to see the same shared entries. Alex · Home
+uses the same email on another simulated server with a separate personal vault.
+Select Alex · Atlas → Large Vault and search for "Load 10000" to inspect the
+last of 10,000 read-only test items. Reset Demo restores all sample accounts.
+
+Demo items are kept in memory. They are never sent to AutoFill, Safari or
+a server. To review live sync and extension workflows use this test account:
+
 Demo Bitwarden-compatible server URL: <public HTTPS server>
 Username: <demo account>
 Master password: <demo password>
@@ -32,7 +49,7 @@ iOS/iPadOS: Settings > General > AutoFill & Passwords > enable VaultPass.
 macOS: System Settings > General > AutoFill & Passwords > enable VaultPass.
 Safari on macOS: Safari > Settings > Extensions > enable VaultPass and
 allow access to the demonstration site; open the extension to pick a login.
-A compatible server account is required; no developer account is required.
+A server account is required only for connected features.
 App Store builds receive updates through the App Store.
 ```
 

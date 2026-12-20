@@ -109,3 +109,34 @@ final class LargeVaultPerformanceTests: XCTestCase {
         }
     }
 }
+
+extension LargeVaultPerformanceTests {
+    func testWarmSearchCacheFor5000Items() throws {
+        var index = VaultSearchIndex()
+        index.rebuild(items: Self.items, folders: [], collections: [], organizations: [])
+        let query = VaultSearchQuery("bank 4")
+        let result = try index.search(query, in: Self.items)
+        XCTAssertFalse(result.items.isEmpty)
+        var cache = VaultSearchCache()
+        cache.insert(result, for: query, in: .allItems, generation: cache.generation)
+        measure {
+            var rows = 0
+            for _ in 0..<1_000 { rows += cache.lookup(query, in: .allItems)?.items.count ?? 0 }
+            XCTAssertEqual(rows, 1_000 * result.items.count)
+        }
+    }
+
+    func testRowCacheBoundAndGradualShrink() {
+        let cache = ItemListRowCache()
+        let first = cache.prepare(collections: [], configurationRevision: 0, itemCount: Self.count)
+        _ = ItemListBuilder.sections(for: Self.items, cache: first)
+        let reduced = cache.prepare(collections: [], configurationRevision: 0, itemCount: 10)
+        XCTAssertEqual(cache.count, Self.count - 128)
+        XCTAssertNotNil(reduced.row(for: Self.items[0], orgName: nil))
+        cache.removeAll()
+        let limited = cache.prepare(collections: [], configurationRevision: 0, itemCount: 10)
+        _ = ItemListBuilder.sections(for: Self.items, cache: limited)
+        XCTAssertEqual(cache.count, 1_000)
+        XCTAssertNotNil(limited.row(for: Self.items.last!, orgName: nil))
+    }
+}

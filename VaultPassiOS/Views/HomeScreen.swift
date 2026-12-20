@@ -28,22 +28,18 @@ struct HomeScreen: View {
         var noun: String { if case .folder = self { "Folder" } else { "Collection" } }
     }
 
-    private var favorites: [VaultItem] {
-        vault.metadataItems.filter { $0.isFavorite && !$0.isDeleted && !$0.isArchived }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-
     var body: some View {
         List {
             VaultStatusSection(vault: vault)
             if vault.hasSyncIssues {
                 Section { Button("Sync Issues", systemImage: "exclamationmark.triangle") { showsSyncIssues = true } }
             }
-            // Filtered and sorted once per redraw.
-            if case let favorites = favorites, !favorites.isEmpty, vault.showsInSidebar(.favorites) { favoritesSection(favorites) }
+            if vault.showsInSidebar(.favorites), !vault.homeFavorites.isEmpty {
+                favoritesSection(vault.homeFavorites)
+            }
             let recents = Array(vault.recentItems.prefix(5))
             if !recents.isEmpty {
-                Section("Recently Used") { ForEach(recents) { ItemLink(vault: vault, item: $0) } }
+                Section("Recently Used") { ForEach(recents) { RecentlyUsedLink(vault: vault, item: $0) } }
             }
             categories
             folders
@@ -98,7 +94,21 @@ struct HomeScreen: View {
             .scrollClipDisabled()
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
-        } header: { Text("Favorites") }
+        } header: {
+            NavigationLink(value: VaultRoute.list(.favorites)) {
+                HStack {
+                    Text("Favorites")
+                    Spacer()
+                    Text(favorites.count, format: .number).monospacedDigit()
+                    Image(systemName: "chevron.forward").font(.caption.weight(.semibold))
+                }
+                .frame(minHeight: MobileMetrics.touchTarget)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("All Favorites")
+            .accessibilityValue(Text(favorites.count, format: .number))
+            .accessibilityIdentifier("home.allFavorites")
+        }
     }
 
     private var categories: some View {
@@ -142,7 +152,7 @@ struct HomeScreen: View {
         Section(organization.name) {
             CategoryRow(title: "All of \(organization.name)", symbol: "building.2", selection: .organization(organization.id),
                         count: count(.organization(organization.id)))
-            ForEach(vault.collections.filter { $0.organizationId == organization.id }) { collection in
+            ForEach(vault.homeCollections[organization.id] ?? []) { collection in
                 CategoryRow(title: collection.name, symbol: "tray.full", selection: .collection(collection.id), count: count(.collection(collection.id)))
                     .contextMenu {
                         Button("Rename…", systemImage: "pencil") { ask(.collection(collection), initial: collection.name) }
@@ -278,6 +288,7 @@ struct VaultStatusSection: View {
 private struct SyncIssuesSheet: View {
     @ObservedObject var vault: VaultBrowserViewModel
     @Environment(\.dismiss) private var dismiss
+    @State private var retrying: PendingPasskeyIssue?
     @State private var discarding: PendingPasskeyIssue?
 
     var body: some View {
@@ -299,10 +310,14 @@ private struct SyncIssuesSheet: View {
                 if !vault.decryptionFailures.isEmpty {
                     Button("Copy Details") { vault.copy(vault.syncIssueDetails, label: "Sync diagnostics") }
                 }
-                if vault.pendingPasskeyRetry { Text("Some passkey changes need another sync.") }
+                if vault.pendingPasskeyRetry { Text("Some credential changes need another sync.") }
                 ForEach(vault.pendingPasskeyIssues) { issue in
                     VStack(alignment: .leading, spacing: Spacing.headerGap) {
-                        Text(issue.reason)
+                        Text(issue.displayMessage)
+                        if issue.reason == PendingPasskeyIssue.unconfirmedPassword {
+                            Button("Save Again…") { retrying = issue }
+                                .buttonStyle(.borderless).disabled(!vault.canSync)
+                        }
                         Button("Discard…", role: .destructive) { discarding = issue }.buttonStyle(.borderless)
                     }
                 }
@@ -311,7 +326,14 @@ private struct SyncIssuesSheet: View {
             .navigationTitle("Sync Issues")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .alert("Discard pending passkey change?", isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),
+            .alert("Save this login again?", isPresented: Binding(get: { retrying != nil }, set: { if !$0 { retrying = nil } }),
+                   presenting: retrying) { issue in
+                Button("Save Again") { Task { await vault.retryPasswordSave(issue.id) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("If the server already saved this login, saving again will create a duplicate.")
+            }
+            .alert("Discard pending credential change?", isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),
                    presenting: discarding) { issue in
                 Button("Discard", role: .destructive) { Task { await vault.discardSyncIssue(issue.id) } }
                 Button("Cancel", role: .cancel) {}

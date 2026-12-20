@@ -15,9 +15,16 @@ final class SafariBridgeTests: XCTestCase {
         let data = try await session.handle(request(), peerTrusted: true, generation: 1, items: [card], now: now)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let rows = try XCTUnwrap(object["items"] as? [[String: Any]])
-        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("4111111111111111"))
-        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("789"))
-        return try XCTUnwrap(rows.first?["requestID"] as? String)
+        let requestID = try XCTUnwrap(rows.first?["requestID"] as? String)
+        // Random request UUIDs can contain the fixture CVV. Verify its format,
+        // then check all other response data for leaked card details.
+        XCTAssertNotNil(UUID(uuidString: requestID))
+        var summary = object
+        summary["items"] = rows.map { $0.filter { $0.key != "requestID" } }
+        let text = String(decoding: try JSONSerialization.data(withJSONObject: summary), as: UTF8.self)
+        XCTAssertFalse(text.contains("4111111111111111"))
+        XCTAssertFalse(text.contains("789"))
+        return requestID
     }
     func testFakePeerProtocolRoundTripAndReplay() async throws {
         let s = SafariFillSession(); let id = try await grant(s)

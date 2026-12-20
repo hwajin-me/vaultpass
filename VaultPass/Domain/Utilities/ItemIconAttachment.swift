@@ -35,7 +35,14 @@ nonisolated enum ItemIconAttachment {
 
     /// The icon drawn for an item: the metadata icon, else an `icon.*` attachment.
     static func icon(metadata: ItemMetadata.Icon?, attachments: [Attachment]) -> ItemMetadata.Icon? {
-        metadata ?? candidate(in: attachments).map { .attachment($0.id) }
+        // The server gives an attachment a new ID when it is uploaded again (import, sharing,
+        // another client), which leaves the saved ID pointing at nothing. The icon VaultPass
+        // uploaded is then still there under its own name.
+        if case .attachment(let id)? = metadata, !attachments.contains(where: { $0.id == id }),
+           let current = attachments.last(where: { $0.isItemIcon && !$0.isUploadIncomplete }) ?? candidate(in: attachments) {
+            return .attachment(current.id)
+        }
+        return metadata ?? candidate(in: attachments).map { .attachment($0.id) }
     }
 
     /// For the Attachments list badge.

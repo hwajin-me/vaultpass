@@ -22,6 +22,12 @@ nonisolated extension SafariPageAnalysis {
         for (key, value) in all {
             if key.hasPrefix(customFieldKeyPrefix) {
                 custom.append((String(key.dropFirst(customFieldKeyPrefix.count)), value))
+            } else if key == "kr-rrn" {
+                // Also cap direct planner inputs, before any fallback can split the number.
+                let digits = value.filter { !$0.isWhitespace && $0 != "-" }
+                if [7, 13].contains(digits.count), digits.allSatisfy(\.isASCIIDigit) {
+                    standard[key] = String(digits.prefix(7))
+                }
             } else {
                 standard[key] = value
             }
@@ -253,7 +259,9 @@ nonisolated extension SafariPageAnalysis {
                 .max(by: { $0.count < $1.count }) else { return nil }
             head = found
         } else {
-            var size = code == "+1" ? 3 : code == "+82" ? (digits.hasPrefix("02") ? 2 : 3)
+            // With +82 selected, subscriber digits omit the domestic trunk prefix.
+            let koreanHead = digits.hasPrefix("0") ? (digits.hasPrefix("02") ? 2 : 3) : (digits.hasPrefix("2") ? 1 : 2)
+            var size = code == "+1" ? 3 : code == "+82" ? koreanHead
                 : digits.count - rest.reduce(0) { $0 + ($1.maxLength ?? 4) }
             if let max = first.maxLength { size = min(size, max) }
             guard size >= 1 else { return nil }
@@ -506,7 +514,13 @@ nonisolated extension SafariPageAnalysis {
     /// Known box layouts of national numbers; nil when the boxes say they are sized otherwise.
     static func nationalParts(_ key: String, _ value: String, boxes: [SafariFieldSnapshot]) -> [String]? {
         let digits = value.filter { !$0.isWhitespace && $0 != "-" }
-        let layouts: [String: [Int: [Int]]] = ["kr-rrn": [2: [6, 7]], "jp-my-number": [3: [4, 4, 4]], "license-number": [4: [2, 2, 6, 2]], "ssn": [3: [3, 2, 4]]]
+        if key == "kr-rrn", boxes.count == 2 {
+            guard [7, 13].contains(digits.count), digits.allSatisfy(\.isASCIIDigit),
+                  (boxes[0].maxLength ?? 6) == 6, [1, 7].contains(boxes[1].maxLength ?? 1),
+                  boxes.allSatisfy({ $0.tag == "input" }) else { return nil }
+            return [String(digits.prefix(6)), String(digits.dropFirst(6).prefix(1))]
+        }
+        let layouts: [String: [Int: [Int]]] = ["jp-my-number": [3: [4, 4, 4]], "license-number": [4: [2, 2, 6, 2]], "ssn": [3: [3, 2, 4]]]
         guard let sizes = layouts[key]?[boxes.count], sizes.reduce(0, +) == digits.count,
               zip(boxes, sizes).allSatisfy({ ($0.maxLength ?? $1) >= $1 }) else { return nil }
         var rest = Substring(digits)

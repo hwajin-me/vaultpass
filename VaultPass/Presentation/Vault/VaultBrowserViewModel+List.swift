@@ -17,6 +17,18 @@ extension VaultBrowserViewModel {
         history?.record(id, in: .used)
     }
 
+    func removeRecentlyUsed(_ id: String) {
+        recentItemIDs.removeAll { $0 == id }
+        history?.remove(id, from: .used)
+    }
+
+    func clearActivityHistory() {
+        history?.clear([.search, .viewed, .used])
+        searchHistory = []
+        viewedIDs = []
+        recentItemIDs = []
+    }
+
     func forgetRecentItems() { recentItemIDs = [] }
 
     /// Recently used items that still exist and are not in Trash.
@@ -37,9 +49,14 @@ extension VaultBrowserViewModel {
         // The Codes pane has no sort or filter menu: always every code, A to Z.
         let input = ItemListInput(source: listSource, organizations: organizations, collections: collections,
                                   options: pane == .verificationCodes ? ItemListOptions() : listOptions)
+        if !isGlobalSearch, searchQuery.isEmpty, contentRevision == vaultContentRevision,
+           let cached = paneCache.reusable(for: input, revision: contentRevision) {
+            publish(cached)
+            return
+        }
         // Taken here, not in the task: a lock before the task runs must shut this build out.
         let cache = rowCache.prepare(collections: collections, configurationRevision: FieldIntegrations.revision,
-                                     itemCount: input.source.items.count)
+                                     itemCount: max(metadataByID.count, input.source.items.count))
         guard input.source.items.count >= Self.backgroundListThreshold else {
             let snapshot = ItemListSnapshot(input, cache: cache)
             publish(snapshot)
@@ -67,7 +84,7 @@ extension VaultBrowserViewModel {
 
     private func publish(_ snapshot: ItemListSnapshot) {
         list = snapshot
-        isListLoadingDelayed = false
+        if isListLoadingDelayed { isListLoadingDelayed = false }
         loadingIndicatorTask?.cancel()
         // A running search may be about to add the selected item (just created or restored); it
         // checks the selection itself when it ends.

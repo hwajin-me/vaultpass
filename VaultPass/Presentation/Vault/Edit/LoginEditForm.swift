@@ -8,6 +8,7 @@ import SwiftUI
 /// Notes card, Custom Fields card. URIs can be added, removed, and reordered.
 /// Password is masked by default.
 struct LoginEditForm: View {
+    @Environment(\.isReviewDemo) private var isReviewDemo
 
     @Binding var draft: DraftLoginContent
     /// The item name, filled from a scanned QR code's issuer only when empty.
@@ -25,7 +26,11 @@ struct LoginEditForm: View {
             Group {
 
                 Section("Credentials") {
-                    UsernameEditFieldRow(value: $draft.username, website: websiteHost)
+                    if isReviewDemo {
+                        OptionalEditFieldRow(label: "Username", value: $draft.username)
+                    } else {
+                        UsernameEditFieldRow(value: $draft.username, website: websiteHost)
+                    }
 
                     MaskedEditFieldRow(label: "Password", value: $draft.password, generatorBinding: $draft.password,
                                        copyable: true)
@@ -104,7 +109,7 @@ struct LoginEditForm: View {
                     OptionalEditFieldRow(label: "Notes", value: $draft.notes)
                 }
 
-                CustomFieldsEditSection(fields: $draft.customFields, linkTargets: LinkedFieldChoices.targets(for: .login))
+                CustomFieldsEditSection(fields: $draft.customFields, linkTargets: LinkedFieldChoices.targets(for: .login), offersDirectory: true)
             }
         }
 

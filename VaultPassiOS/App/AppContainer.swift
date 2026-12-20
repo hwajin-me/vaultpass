@@ -342,6 +342,7 @@ extension AppContainer: RootViewModelDependencies {
         model.verifyPassword = { try await verify.execute($0) }
         model.archiveUseCase = ArchiveVaultItemUseCaseImpl(repository: vault)
         model.syncAction = { [syncUseCase] in try await syncUseCase.execute(progress: { _ in }) }
+        model.retryPasswordSaveAction = { [syncUseCase] in try await syncUseCase.retryPasswordSave($0) }
         model.discardSyncIssueAction = { [syncUseCase] in try await syncUseCase.discardPendingPasskeyChange($0) }
         Task { [apiClient] in
             await apiClient.setSessionExpiredHandler { [weak model] in model?.onSessionRevoked?() }

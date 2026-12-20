@@ -985,7 +985,7 @@ extension CipherMapper {
     /// WebAuthn L3 §6.1.1; all unrelated encrypted fields remain server-owned.
     func reapplyingPendingPasskey(_ record: PendingPasskeyChange, target: RawCipher,
                                  fresh: RawCipher, keys: CryptoKeys, resolvedCipherID: String? = nil) throws -> RawCipher? {
-        guard target.id == record.cipherId, fresh.id == (resolvedCipherID ?? record.cipherId),
+        guard record.kind != .passwordAdded, target.id == record.cipherId, fresh.id == (resolvedCipherID ?? record.cipherId),
               target.organizationId == fresh.organizationId else { throw PendingPasskeyChangeError.invalidPayload }
         let original = CipherUpdateContext(state: PreservedCipher(target))
         let current = CipherUpdateContext(state: PreservedCipher(fresh))
@@ -995,6 +995,8 @@ extension CipherMapper {
             .first { $0.credentialId == record.credentialID }
         let updated: CipherUpdateContext
         switch record.kind {
+        case .passwordAdded:
+            throw PendingPasskeyChangeError.invalidPayload
         case .passkeyAdded:
             if existing != nil { return nil }
             updated = try addingPasskey(desired, to: current, wrappingKeys: keys)

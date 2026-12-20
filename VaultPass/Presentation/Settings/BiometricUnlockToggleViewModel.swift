@@ -56,6 +56,8 @@ final class BiometricUnlockToggleViewModel {
     /// Idempotent — safe to call from `.onAppear`, which can fire more than once for the
     /// same view identity (e.g. window hide/show).
     func startObservingVaultUnlockIfNeeded() {
+        // The unlock screen's prompt, or an invalidated key, may have changed it since `init`.
+        if !isProcessing { isEnabled = AppDefaults.store.bool(forKey: "biometricUnlockEnabled") }
         guard unlockObserver == nil else { return }
         subscribeToVaultUnlock()
     }

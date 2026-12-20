@@ -14,7 +14,7 @@ final class OfflineCredentialVault: CredentialVault {
     private let worker = OfflineCredentialDecryptor()
     private var session: (account: String, revocation: Data, expires: Date)?
     private var attempt = UUID()
-    private var passkeyBusy = false
+    private var credentialWriteBusy = false
     private(set) var hasPartialVault = false
     /// The local account ID of the unlocked vault, while unlocked; nil otherwise.
     var unlockedAccountID: String? { session?.account }
@@ -97,7 +97,7 @@ final class OfflineCredentialVault: CredentialVault {
             URIMatchConfiguration.apply(EquivalentDomainsMapper.map(response.domains))
             let queue = await cache.pendingPasskeyQueue()
             let pending = try await queue.records().filter { $0.accountID == id }
-            let result = try await worker.list(response, keys: keys, crypto: crypto, pending: pending, scope: scope)
+            let result = try await worker.list(response, keys: keys, nonce: nonce, crypto: crypto, pending: pending, scope: scope)
             guard nonce == attempt, !Task.isCancelled, try accountID() == id,
                   try await cache.revocationGeneration() == revocation else {
                 throw OfflineCredentialError.unavailable
@@ -143,9 +143,9 @@ final class OfflineCredentialVault: CredentialVault {
         // A skipped cipher may hold an excluded credential (WebAuthn §6.3.2 step 3), so an
         // incomplete listing cannot prove the exclusion list is clear: refuse to register.
         guard registration == nil || !hasPartialVault else { throw OfflineCredentialError.incompleteVault }
-        guard !passkeyBusy else { throw OfflineCredentialError.unavailable }
-        passkeyBusy = true
-        defer { passkeyBusy = false }
+        guard !credentialWriteBusy else { throw OfflineCredentialError.unavailable }
+        credentialWriteBusy = true
+        defer { credentialWriteBusy = false }
         let nonce = attempt
         try await validateSession()
         guard let session else { throw OfflineCredentialError.unavailable }
@@ -159,6 +159,22 @@ final class OfflineCredentialVault: CredentialVault {
         try await validateSession()
         guard nonce == attempt else { throw OfflineCredentialError.unavailable }
         return result
+    }
+
+    func savePassword(_ draft: DraftVaultItem) async throws {
+        guard !credentialWriteBusy, let session else { throw OfflineCredentialError.unavailable }
+        credentialWriteBusy = true
+        defer { credentialWriteBusy = false }
+        let nonce = attempt
+        try await validatePublication(nonce)
+        let cipher = try await worker.passwordCipher(draft, nonce: nonce)
+        let queue = await cache.pendingPasskeyQueue()
+        try await queue.enqueue(cipher: cipher, credentialID: Data(cipher.id.utf8), kind: .passwordAdded,
+                                expectedGeneration: session.revocation, isNewCipher: true,
+                                accountID: session.account) { [weak self] in
+            guard let self else { throw OfflineCredentialError.unavailable }
+            try await self.validatePublication(nonce)
+        }
     }
 
     private func validatePublication(_ nonce: UUID) async throws {
@@ -183,11 +199,13 @@ final class OfflineCredentialVault: CredentialVault {
 private actor OfflineCredentialDecryptor {
     private var entries: [String: (cipher: RawCipher, keys: CryptoKeys, wrapping: CryptoKeys, login: LoginContent)] = [:]
     private var vaultKeys: CryptoKeys?
+    private var keyNonce: UUID?
     /// False after a scoped listing: `entries` then holds only candidates, which is not
     /// enough for a passkey registration's exclusion check.
     private var listedAll = false
 
     func clear() {
+        keyNonce = nil
         listedAll = false
         if var keys = vaultKeys {
             vaultKeys = nil
@@ -233,10 +251,29 @@ private actor OfflineCredentialDecryptor {
         return value
     }
 
-    func list(_ response: SyncResponse, keys: CryptoKeys, crypto: any VaultPassCryptoService, pending: [PendingPasskeyChange],
+    func passwordCipher(_ draft: DraftVaultItem, nonce: UUID) throws -> RawCipher {
+        guard keyNonce == nonce, let vaultKeys, draft.updateContext == nil, draft.organizationId == nil,
+              !draft.isDeleted, !draft.name.isEmpty, case .login(let login) = draft.content,
+              login.passkeys.isEmpty, login.password?.isEmpty == false,
+              login.uris.count == 1, !login.uris[0].uri.isEmpty else {
+            throw OfflineCredentialError.unavailable
+        }
+        // Always allocate a new identity and copy only AutoFill fields.
+        var fresh = DraftVaultItem.blank(type: .login)
+        fresh.name = draft.name
+        guard case .login(var content) = fresh.content else { throw OfflineCredentialError.unavailable }
+        content.username = login.username
+        content.password = login.password
+        content.uris = login.uris
+        fresh.content = .login(content)
+        return try CipherMapper().toRawCipher(fresh, encryptedWith: vaultKeys)
+    }
+
+    func list(_ response: SyncResponse, keys: CryptoKeys, nonce: UUID, crypto: any VaultPassCryptoService, pending: [PendingPasskeyChange],
               scope: CredentialListScope = .all) async throws -> (items: [VaultItem], partial: Bool) {
         clear()
         vaultKeys = keys
+        keyNonce = nonce
         listedAll = scope.includesAll
         var orgKeys: [String: CryptoKeys] = [:]
         defer {
@@ -271,6 +308,12 @@ private actor OfflineCredentialDecryptor {
         var ciphers = response.ciphers
         for record in pending {
             let cipher = try JSONDecoder().decode(RawCipher.self, from: record.encryptedCipher)
+            if record.kind == .passwordAdded {
+                guard record.isNewCipher == true, cipher.id == record.cipherId,
+                      !ciphers.contains(where: { $0.id == cipher.id || PendingPasskeyChange.matchesPassword(cipher, $0) }) else { continue }
+                ciphers.append(cipher)
+                continue
+            }
             if let index = ciphers.firstIndex(where: { $0.id == cipher.id }) {
                 let wrapping: CryptoKeys
                 if let org = cipher.organizationId {
@@ -449,4 +492,54 @@ nonisolated enum OfflineCredentialError: Error, Equatable { case unavailable, in
 nonisolated enum OfflinePasskeyResult: Sendable {
     case registration(PasskeyRegistration)
     case assertion(PasskeyAssertion, Data)
+}
+
+/// Prepare a new login without selecting an existing item by domain or username.
+/// Only the origin belongs in the vault. Page paths and queries may contain tokens.
+enum AutoFillPasswordDraft {
+    #if os(iOS) && compiler(>=6.2.3)
+    @available(iOS 26.2, *)
+    static func make(request: ASSavePasswordRequest) throws -> DraftVaultItem {
+        try make(service: request.serviceIdentifier, credential: request.credential)
+    }
+    #endif
+
+    static func make(service: ASCredentialServiceIdentifier, credential: ASPasswordCredential) throws -> DraftVaultItem {
+        let value = service.identifier
+        let address: String
+        switch service.type {
+        case .domain:
+            guard value.rangeOfCharacter(from: CharacterSet(charactersIn: "/:@?#%")) == nil else {
+                throw OfflineCredentialError.unavailable
+            }
+            address = "https://" + value
+        case .URL:
+            address = value
+        default:
+            // An app identifier is not a DNS name.
+            throw OfflineCredentialError.unavailable
+        }
+        guard !credential.password.isEmpty, !value.contains("\\"),
+              value.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              let components = URLComponents(string: address),
+              components.scheme?.lowercased() == "https",
+              components.user == nil, components.password == nil,
+              let host = components.url?.host, !host.isEmpty,
+              components.port.map({ (1...65535).contains($0) }) ?? true else {
+            throw OfflineCredentialError.unavailable
+        }
+        var origin = URLComponents()
+        origin.scheme = "https"
+        origin.host = host.lowercased()
+        origin.port = components.port
+        guard let uri = origin.url?.absoluteString else { throw OfflineCredentialError.unavailable }
+        var draft = DraftVaultItem.blank(type: .login)
+        draft.name = host.lowercased()
+        guard case .login(var login) = draft.content else { throw OfflineCredentialError.unavailable }
+        login.username = credential.user
+        login.password = credential.password
+        login.uris = [DraftLoginURI(uri: uri, matchType: .host)]
+        draft.content = .login(login)
+        return draft
+    }
 }

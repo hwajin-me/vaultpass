@@ -389,3 +389,39 @@ extension SafariWebExtensionTests {
         XCTAssertTrue(JSONSerialization.isValidJSONObject(SafariWebResponse.jsonSafe(["status": "ok", "payload": NSNull()])))
     }
 }
+
+extension SafariWebExtensionTests {
+    @MainActor func testSiteListingReusesRankingWithoutGrantingOtherSites() async {
+        let vault = WebVaultFake()
+        let service = SafariWebVaultSession(vault: vault, now: { Date() })
+        for (action, host, expected) in [("unlock", "example.com", true), ("list", "unrelated.test", false)] {
+            let reply = await service.respond(["action": action, "url": "https://" + host, "tab": 1])
+            let rows = reply["items"] as? [[String: Any]]
+            XCTAssertEqual(rows?.first?["matched"] as? Bool, expected)
+        }
+    }
+
+    func testMobilePlanForContactAndPaymentFields() {
+        let viewport = SafariRect(x: 0, y: 0, width: 390, height: 844)
+        func plan(_ tokens: [String], _ values: [String: String]) -> [String] {
+            let fields = tokens.enumerated().map { i, token in
+                var field = SafariFieldSnapshot(element: i, tag: "input", type: "text")
+                field.autocomplete = token
+                field.form = 0
+                field.rect = SafariRect(x: 10, y: Double(10 + i * 40), width: 160, height: 30)
+                field.visibility = SafariVisibility(rendered: true, hiddenByStyle: false, opacity: 1,
+                    visibleRect: field.rect, clipped: false, sampledPoints: 9, ownPoints: 9)
+                return field
+            }
+            let snapshot = SafariPageSnapshot(document: "0123456789abcdef0123456789abcdef", sequence: 1,
+                scriptOrigin: "https://shop.test", isTop: true, ancestorOrigins: [], viewport: viewport,
+                formCount: 1, fields: fields, frames: [])
+            guard case .fill(let assignments) = SafariPageAnalysis.plan(values: values, snapshot: snapshot) else { return [] }
+            return assignments.sorted { $0.element < $1.element }.map(\.value)
+        }
+        XCTAssertEqual(plan(["address-line2"], ["address-line1": "Road 1", "address-line2": "Unit 9"]), ["Unit 9"])
+        XCTAssertEqual(plan(["given-name", "family-name", "email"], ["given-name": "Ann", "family-name": "Lee",
+            "email": "ann@example.test"]), ["Ann", "Lee", "ann@example.test"])
+        XCTAssertEqual(plan(["CC-EXP-MONTH", "cc-exp-year"], ["cc-exp-month": "4", "cc-exp-year": "32"]), ["04", "2032"])
+    }
+}

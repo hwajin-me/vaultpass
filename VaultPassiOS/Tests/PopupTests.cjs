@@ -8,7 +8,7 @@ const resources = path.join(__dirname, '../SafariExtension/Resources');
 const html = fs.readFileSync(path.join(resources, 'popup.html'), 'utf8');
 const script = fs.readFileSync(path.join(resources, 'popup.js'), 'utf8');
 
-async function popup(fixtures, listing, overrides = {}) {
+async function popup(fixtures, listing, overrides = {}, chrome) {
     const node = () => ({
         value: '', dataset: {}, children: [], setAttribute() {}, focus() { this.focused = true; },
         append(child) { this.children.push(child); },
@@ -25,7 +25,7 @@ async function popup(fixtures, listing, overrides = {}) {
         runtime: {sendNativeMessage: async (_, msg) => msg.action === 'lock' ? {status: 'locked'} : listing ? await listing : {items}}
     };
     Object.assign(browser, overrides);
-    vm.runInNewContext(script, {document, browser, URL, setTimeout, clearTimeout, console});
+    vm.runInNewContext(script, {document, browser, chrome, URL, performance, setTimeout, clearTimeout, console});
     await new Promise(resolve => setImmediate(resolve));
     return ui;
 }
@@ -172,6 +172,13 @@ test('unlock after locking does not wait for a superseded fill', async () => {
     assert.equal(ui.items.children[0].children[0].textContent, 'unlock');
 });
 
+async function waitForScan(ui) {
+    for (let i = 0; !ui.scan.hidden && i < 500; i++) {
+        await new Promise(resolve => setTimeout(resolve, 2));
+    }
+    assert.equal(ui.scan.hidden, true);
+}
+
 test('refining a large search reuses normalized names until lock', async () => {
     let reads = 0;
     const items = Array.from({length: 10000}, (_, i) => ({
@@ -184,13 +191,23 @@ test('refining a large search reuses normalized names until lock', async () => {
     reads = 0;
     ui.search.value = 'example 9876';
     ui.search.input();
+    await waitForScan(ui);
     assert.equal(ui.items.children.length, 1);
-    assert.equal(reads, 1);
+    // Broad queries only normalize a page plus one. The first sparse query
+    // must read the unseen suffix, but subsequent searches reuse the cache.
+    assert.equal(reads, items.length - 51);
+    reads = 0;
+    ui.search.value = 'example 9875';
+    ui.search.input();
+    await waitForScan(ui);
+    assert.equal(ui.items.children[0].children[0].textContent, 'Example 9875');
+    assert.equal(reads, 0);
     await ui.lock.click();
     items[9876].name = 'Renamed';
     await ui.unlock.click();
     ui.search.value = 'renamed';
     ui.search.input();
+    await waitForScan(ui);
     assert.equal(ui.items.children[0].children[0].textContent, 'Renamed');
 });
 
@@ -204,4 +221,34 @@ test('a busy reply keeps the current page and action buttons mounted', async () 
     assert.equal(ui.status.textContent, 'busy');
     assert.equal(ui.items.children.length, 75);
     assert.equal(ui.items.children[50], row);
+});
+
+test('callback transport waits for Safari and reads lastError only during the callback', async () => {
+    const calls = [];
+    const runtime = {sendNativeMessage(host, message, done) {
+        calls.push([host, message.action]);
+        setImmediate(() => {
+            if (message.action === 'unlock') runtime.lastError = {message: 'private diagnostic'};
+            done({status: 'locked'});
+            delete runtime.lastError;
+        });
+    }};
+    const ui = await popup([], null, {}, {runtime});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ui.status.textContent, '');
+    await ui.unlock.click();
+    assert.equal(ui.status.textContent, 'nativeConnection');
+    assert.deepEqual(calls, [['us.myong.vaultpass', 'list'], ['us.myong.vaultpass', 'unlock']]);
+});
+
+test('missing API and malformed replies are distinct from transport failures', async () => {
+    const missing = await popup([], null, {runtime: {}});
+    assert.equal(missing.status.textContent, 'nativeUnavailable');
+    let calls = 0;
+    const ui = await popup([], null, {runtime: {sendNativeMessage: async () => {
+        calls++;
+        return {status: 'unlocked', items: {}};
+    }}});
+    assert.equal(ui.status.textContent, 'nativeInvalidReply');
+    assert.equal(calls, 1);
 });

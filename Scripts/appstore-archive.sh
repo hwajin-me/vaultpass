@@ -3,6 +3,8 @@
 #   UPLOAD=1   upload to App Store Connect as a TestFlight Internal Only build: only the
 #              team's own testers can install it, and it needs no beta review (it can never
 #              be submitted to the App Store; build again without the flag for that).
+#   SUBMITTABLE=1 with UPLOAD=1   upload a regular build instead: the same internal testers get
+#              it through TestFlight, and it can later be submitted for App Store review.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Xcode's IPA export runs /usr/bin/rsync, which starts its peer as plain `rsync` from PATH.
@@ -22,6 +24,7 @@ mkdir -p "$output"
 archive="$output/VaultPass.xcarchive"
 destination_kind=export; internal_only=false
 if [[ "${UPLOAD:-0}" == 1 ]]; then destination_kind=upload; internal_only=true; fi
+if [[ "${SUBMITTABLE:-0}" == 1 ]]; then internal_only=false; fi
 options=$(mktemp -t vaultpass-export)
 trap 'rm -f "$options"' EXIT
 # Signing identifiers stay in the ignored local export options only.
@@ -57,7 +60,8 @@ if [[ "$platform" == macos ]]; then
 fi
 xcodebuild -exportArchive -archivePath "$archive" -exportPath "$output" -exportOptionsPlist "$options" -allowProvisioningUpdates "DEVELOPMENT_TEAM=$TEAM_ID"
 if [[ "$destination_kind" == upload ]]; then
-  printf 'Uploaded to App Store Connect as a TestFlight Internal Only build.\nIt appears in TestFlight after processing; answer export compliance there if asked.\n'
+  if [[ "$internal_only" == true ]]; then kind='a TestFlight Internal Only'; else kind='a submittable'; fi
+  printf 'Uploaded to App Store Connect as %s build.\nIt appears in TestFlight after processing; answer export compliance there if asked.\n' "$kind"
 else
   printf 'Exported to %s\nNext: run again with UPLOAD=1, or upload with Transporter. Nothing has been uploaded.\n' "$output"
 fi

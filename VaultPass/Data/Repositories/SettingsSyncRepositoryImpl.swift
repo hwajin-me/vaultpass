@@ -60,6 +60,8 @@ final class SettingsSyncRepositoryImpl: SettingsSyncRepository {
     static let sortDescendingKey = "vaultSortDescending"
     static let listFilterKey = "vaultListFilter"
     private static let localKey = "vaultpass.localNonSecretSettings.v1"
+    // This device's approved login destination never travels in the cloud envelope.
+    private static let approvedKey = "vaultpass.localApprovedServer.v1"
     private static let enabledKey = "vaultpass.settingsSyncEnabled"
     private let store: any SettingsKeyValueStore
     private let defaults: UserDefaults
@@ -77,6 +79,19 @@ final class SettingsSyncRepositoryImpl: SettingsSyncRepository {
     private(set) var securityNotice: String?
     private var unknownValues: [String: NSObject] = [:]
     private var futureSchema = false
+    private(set) var approvedServer = AppSettings()
+
+    func rememberApprovedServer(_ source: AppSettings) {
+        let values = [source.serverURL, source.apiURL, source.identityURL, source.iconsURL, source.accountEmail]
+        guard defaults.stringArray(forKey: Self.approvedKey) != values else { return }
+        approvedServer.serverURL = source.serverURL
+        approvedServer.apiURL = source.apiURL
+        approvedServer.identityURL = source.identityURL
+        approvedServer.iconsURL = source.iconsURL
+        approvedServer.accountEmail = source.accountEmail
+        defaults.set(values, forKey: Self.approvedKey)
+    }
+
     private var lastRemoteSettings: Data?
     private var publishTask: Task<Void, Never>?
     var biometricSupported: () -> Bool = { LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) }
@@ -97,6 +112,17 @@ final class SettingsSyncRepositoryImpl: SettingsSyncRepository {
                 let known = try JSONSerialization.jsonObject(with: JSONEncoder().encode(saved.settings)) as? [String: Any] ?? [:]
                 for (key, value) in raw["settings"] as? [String: NSObject] ?? [:] where known[key] == nil { unknownValues[key] = value }
             } catch { fail(.invalidRemoteSettings) }
+        }
+        // Restore before synchronize() can deliver a remote proposal, including on cold launch.
+        if let values = defaults.stringArray(forKey: Self.approvedKey), values.count == 5 {
+            approvedServer.serverURL = values[0]
+            approvedServer.apiURL = values[1]
+            approvedServer.identityURL = values[2]
+            approvedServer.iconsURL = values[3]
+            approvedServer.accountEmail = values[4]
+            if (try? approvedServer.validate()) == nil { approvedServer = AppSettings() }
+        } else {
+            rememberApprovedServer(envelope.settings)
         }
         store.onExternalChange = { [weak self] in self?.receiveExternalChange() }
         capturePreferences()
@@ -174,8 +200,10 @@ final class SettingsSyncRepositoryImpl: SettingsSyncRepository {
     }
 
     private func synchronize() {
-        if !store.synchronize() { fail(.unavailable) }
+        let available = store.synchronize()
         receiveExternalChange()
+        // Successfully decoding a cached payload does not confirm connectivity.
+        if !available && error == nil { fail(.unavailable) }
         if store.data(forKey: Self.cloudKey) == nil { schedulePublish() }
     }
 

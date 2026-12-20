@@ -37,6 +37,7 @@ struct LoginDetailView: View {
         login.username?.isEmpty == false || login.password?.isEmpty == false
     }
 
+    @Environment(\.isReviewDemo) private var isReviewDemo
     @State private var offersPasskeySetup = false
 
     private func computePasskeyOffer() -> Bool {
@@ -128,7 +129,7 @@ struct LoginDetailView: View {
             }
         .id(item.id)
         .task(id: PasskeyOfferKey(item: item, revision: itemsRevision)) {
-            offersPasskeySetup = computePasskeyOffer()
+            offersPasskeySetup = !isReviewDemo && computePasskeyOffer()
         }
         .alert("Rename Passkey", isPresented: Binding(get: { renamingID != nil }, set: { if !$0 { renamingID = nil } })) {
             TextField("Display name", text: $aliasText)

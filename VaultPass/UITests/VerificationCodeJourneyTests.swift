@@ -22,6 +22,11 @@ final class VerificationCodeJourneyTests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments = ["--ui-test-vault"]
         app.launch()
+        app.activate()
+        if !app.windows.firstMatch.waitForExistence(timeout: 3) {
+            app.typeKey("o", modifierFlags: [.command, .shift])
+        }
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 8), "Main window must open")
         XCTAssertTrue(element("itemList.row.alpha").waitForExistence(timeout: 20), "Seeded vault must appear")
     }
 
@@ -31,6 +36,13 @@ final class VerificationCodeJourneyTests: XCTestCase {
 
     private func element(_ id: String) -> XCUIElement {
         app.descendants(matching: .any)[id].firstMatch
+    }
+
+    private func capture(_ name: String) {
+        let image = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
     }
 
     private func openItem(_ id: String) {
@@ -46,6 +58,89 @@ final class VerificationCodeJourneyTests: XCTestCase {
         row.click()
     }
 
+    func testSidebarSwitchesBetweenSecurityCodesTrashAndAllItems() {
+        func select(_ title: String, expecting id: String, screenshot: String) {
+            let row = app.outlines["Sidebar"].staticTexts[title].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5), title)
+            row.click()
+            XCTAssertTrue(element(id).waitForExistence(timeout: 10), id)
+            capture(screenshot)
+        }
+        select("Security Check", expecting: "securityCheck.summary", screenshot: "mac-security")
+        select("Codes", expecting: "verificationCodes.row.alpha", screenshot: "mac-codes")
+        select("Trash", expecting: "itemList.row.zeta", screenshot: "mac-trash")
+        XCTAssertFalse(element("itemList.row.alpha").exists)
+        // Trash can scroll the first sidebar row out of the visible outline.
+        let sidebar = app.outlines["Sidebar"]
+        if !sidebar.staticTexts["All Items"].firstMatch.isHittable {
+            sidebar.scroll(byDeltaX: 0, deltaY: 600)
+        }
+        select("All Items", expecting: "itemList.row.alpha", screenshot: "mac-all")
+        XCTAssertFalse(element("itemList.row.zeta").exists)
+    }
+
+    func testCancelNewFolderPreservesItemAndList() {
+        openItem("alpha")
+        let detail = element("verificationCodes.code.alpha")
+        XCTAssertTrue(detail.waitForExistence(timeout: 8))
+        app.typeKey("n", modifierFlags: [.command, .shift])
+        let field = element("sidebar.newFolderName")
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        capture("mac-folder")
+        field.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(detail.exists)
+        XCTAssertTrue(element("itemList.row.beta").exists)
+    }
+
+    func testContextEditWithoutSelectionAndCancel() {
+        element("itemList.row.beta").rightClick()
+        let edit = app.menuItems["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 6))
+        edit.click()
+        let cancel = element("edit.button.discard")
+        XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+        capture("mac-edit")
+        cancel.click()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 6))
+        openItem("alpha")
+        XCTAssertFalse(cancel.exists)
+        XCTAssertTrue(element("verificationCodes.code.alpha").waitForExistence(timeout: 6))
+    }
+
+    func testCreateSheetEnablesFileSave() {
+        app.typeKey("n", modifierFlags: .command)
+        let cancel = element("edit.button.discard")
+        XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+        let name = app.textFields["Name"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 6))
+        name.click()
+        name.typeText("QA sample")
+        capture("mac-create")
+        let save = element("edit.button.save")
+        let enabled = expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: save)
+        wait(for: [enabled], timeout: 5)
+        let file = app.menuBars.menuBarItems["File"].firstMatch
+        file.click()
+        let command = file.menuItems["Save"].firstMatch
+        XCTAssertTrue(command.waitForExistence(timeout: 5))
+        XCTAssertTrue(command.isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        cancel.click()
+    }
+
+    func testSearchVaultAndClear() {
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.click()
+        field.typeText("Beta")
+        XCTAssertTrue(element("itemList.row.alpha").waitForNonExistence(timeout: 6))
+        XCTAssertTrue(element("itemList.row.beta").waitForExistence(timeout: 6))
+        capture("mac-search")
+        field.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(element("itemList.row.alpha").waitForExistence(timeout: 6))
+    }
+
     // MARK: - US1: one item
 
     func testDetailPane_showsVerificationCode_forItemWithSeed() {
@@ -57,6 +152,7 @@ final class VerificationCodeJourneyTests: XCTestCase {
         // and the spoken format by unit tests.
         XCTAssertEqual(code.label, "Verification code for Alpha Bank")
         XCTAssertTrue(element("verificationCodes.copy.alpha").exists)
+        capture("mac-detail")
     }
 
     func testDetailPane_showsNoCode_forItemWithoutSeed() {

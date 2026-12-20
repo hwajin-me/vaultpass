@@ -5,6 +5,9 @@ struct SearchScreen: View {
     @ObservedObject var vault: VaultBrowserViewModel
     @Environment(VaultCoordinator.self) private var coordinator
     @State private var query = ""
+    @State private var excludeQueryFromHistory = false
+    @State private var confirmsClearHistory = false
+    @State private var showPlaceholders = false
     @State private var suggestions: [SearchOperators.Suggestion] = []
 
     private var isEmptyQuery: Bool { query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -15,8 +18,11 @@ struct SearchScreen: View {
     }
 
     var body: some View {
+        let empty = isEmptyQuery
+        let loaded = isLoaded
+        let pending = !empty && !loaded
         List {
-            if isEmptyQuery {
+            if empty {
                 if !vault.searchHistory.isEmpty {
                     Section("Recent Searches") {
                         ForEach(vault.searchHistory, id: \.self) { term in
@@ -42,40 +48,27 @@ struct SearchScreen: View {
                         ForEach(viewed) { item in
                             ItemLink(vault: vault, item: item)
                                 .swipeActions {
-                                    Button("Remove", role: .destructive) { vault.removeViewed(item.id) }
+                                    Button("Remove", role: .destructive) {
+                                        // Search presents one shortcut even if it belongs to both lists.
+                                        if vault.recentItemIDs.contains(item.id) { vault.removeRecentlyUsed(item.id) }
+                                        vault.removeViewed(item.id)
+                                    }
+                                    .accessibilityLabel("Remove from Recent Activity")
                                 }
                         }
                     }
                 }
                 let recents = vault.recentItems.filter { !vault.viewedIDs.contains($0.id) }
-                if !recents.isEmpty { Section("Recently Used") { ForEach(recents) { ItemLink(vault: vault, item: $0) } } }
+                if !recents.isEmpty { Section("Recently Used") { ForEach(recents) { RecentlyUsedLink(vault: vault, item: $0) } } }
                 Section {
-                    ForEach(SearchOperators.helpLines, id: \.self) { Text($0).font(.footnote).foregroundStyle(.secondary) }
-                } header: { Text("Search Tips") }
-            } else if isLoaded {
-                if vault.list.sections.isEmpty && !vault.list.isPartial {
-                    Section {
-                        if vault.searchFailed {
-                            Label("Search Failed", systemImage: "exclamationmark.triangle")
-                                .font(.headline)
-                            Button("Try Again", systemImage: "arrow.clockwise") { vault.refreshItems() }
-                        } else if vault.list.items.isEmpty {
-                            Label("No Results", systemImage: "magnifyingglass")
-                                .font(.headline)
-                            Text("Try a different name, username, or website.")
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Label("No Matching Items", systemImage: "line.3.horizontal.decrease")
-                                .font(.headline)
-                            Text("The filter “\(vault.listOptions.filter.title)” hides all results.")
-                                .foregroundStyle(.secondary)
-                            ClearFilterButton()
-                        }
+                    DisclosureGroup("Search Tips") {
+                        Text(SearchOperators.help).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
+            } else if loaded {
                 ForEach(vault.list.sections) { section in
                     Section(section.letter) { ForEach(section.rows) { row in
-                        NavigationLink(value: VaultRoute.item(row.id)) { ItemRow(row: row, loader: coordinator.container.faviconLoader) }
+                        NavigationLink(value: VaultRoute.item(row.id)) { ItemRow(row: row, loader: coordinator.container.faviconLoader).equatable() }
                             .contextMenu { ItemActionsMenu(vault: vault, item: row.item) }
                     } }
                 }
@@ -87,63 +80,127 @@ struct SearchScreen: View {
                             .accessibilityLabel("Loading remaining results…")
                     }
                 }
-                Toggle("Also search passwords and hidden fields", isOn: $vault.includeConcealedInSearch)
-                    .font(.footnote)
-            }
-        }
-        .listStyle(.insetGrouped)
-        .overlay {
-            if !isEmptyQuery && !isLoaded && vault.isListLoadingDelayed {
-                ProgressView("Searching…")
-            }
-        }
-        .navigationTitle("Search")
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search vault")
-        .onSubmit(of: .search) { vault.rememberSearch() }
-        .toolbar {
-            if isEmptyQuery && (!vault.searchHistory.isEmpty || !vault.recentlyViewed.isEmpty) {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button("Clear Searches and Recently Viewed", role: .destructive) { vault.clearSearchHistory() }
-                    } label: { Label("History", systemImage: "ellipsis.circle") }
+            } else if showPlaceholders {
+                ForEach(0..<8, id: \.self) { index in
+                    VaultSkeletonIdentity(index: index)
+                        .frame(minHeight: MobileMetrics.touchTarget)
+                        .accessibilityHidden(true)
+                        .allowsHitTesting(false)
                 }
             }
         }
+        // Keep one List. Fast hits skip skeleton layout, continuous typing starts one timer.
+        .task(id: pending) {
+            showPlaceholders = false
+            guard pending else { return }
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            guard !Task.isCancelled else { return }
+            showPlaceholders = true
+        }
+        .listStyle(.insetGrouped)
+        .scrollDismissesKeyboard(.interactively)
+        .overlay {
+            if !empty && loaded && vault.list.sections.isEmpty && !vault.list.isPartial {
+                if vault.searchFailed {
+                    ContentUnavailableView {
+                        Label("Search Failed", systemImage: "exclamationmark.triangle")
+                    } actions: {
+                        Button("Try Again", systemImage: "arrow.clockwise") { vault.refreshItems() }
+                    }
+                } else if vault.list.items.isEmpty {
+                    ContentUnavailableView {
+                        Label("No Results", systemImage: "magnifyingglass")
+                    } description: {
+                        Text("Try another name, username, or website.")
+                    } actions: {
+                        Button("Clear Search") { query = "" }
+                            .accessibilityIdentifier("search.clearQuery")
+                    }
+                } else {
+                    ContentUnavailableView {
+                        Label("No Matching Items", systemImage: "line.3.horizontal.decrease")
+                    } description: {
+                        Text("The filter “\(vault.listOptions.filter.title)” hides all results.")
+                    } actions: { ClearFilterButton() }
+                }
+            }
+        }
+        .navigationTitle("Search")
+        .navigationBarTitleDisplayMode(.inline)
+        // The adaptive tab bar can collapse automatic search into a second tap.
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search vault")
+        .searchPresentationToolbarBehavior(.avoidHidingContent)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .onSubmit(of: .search) {
+            vault.applySettledQuery(query, excludeFromHistory: excludeQueryFromHistory)
+            vault.rememberSearch()
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                VaultSearchFilterMenu(query: $query, concealed: $vault.includeConcealedInSearch)
+            }
+            if empty && (!vault.searchHistory.isEmpty || !vault.viewedIDs.isEmpty || !vault.recentItemIDs.isEmpty) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        confirmsClearHistory = true
+                    } label: {
+                        Label("Clear Recent Activity", systemImage: "clock.arrow.circlepath")
+                    }
+                    .accessibilityIdentifier("search.clearActivity")
+                }
+            }
+        }
+        .alert("Clear recent activity?", isPresented: $confirmsClearHistory) {
+            if !vault.recentItemIDs.isEmpty && (!vault.searchHistory.isEmpty || !vault.viewedIDs.isEmpty) {
+                Button("Clear Searches and Recently Viewed", role: .destructive) { vault.clearSearchHistory() }
+            }
+            Button("Clear All Activity", role: .destructive) { vault.clearActivityHistory() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Clear All Activity removes search, viewing, and usage history. Your vault items and their change history are kept.")
+        }
         .searchSuggestions {
-            if !isEmptyQuery {
+            if !empty {
                 ForEach(suggestions) { suggestion in
                     Label(suggestion.title, systemImage: suggestion.symbol).searchCompletion(suggestion.completion)
                 }
             }
         }
-        .textInputAutocapitalization(.never)
-        .autocorrectionDisabled()
         .onAppear {
             if vault.itemSelection != nil { vault.itemSelection = nil }
             // Global search keeps a folder as its scope (the Mac's ⌘F in a folder); this tab
             // always searches the whole vault.
             if vault.sidebarSelection != .allItems, !vault.isGlobalSearch { vault.sidebarSelection = .allItems }
             vault.activateGlobalSearch()
-            if vault.searchQuery != query { vault.searchQuery = query }
+            vault.applySettledQuery(query, excludeFromHistory: excludeQueryFromHistory)
         }
         .onChange(of: query) { _, query in
-            suggestions = []
-            vault.searchQuery = query
+            if !suggestions.isEmpty { suggestions = [] }
+            // Record concealed input immediately so switching modes cannot expose it in history.
+            if query.isEmpty || vault.includeConcealedInSearch {
+                excludeQueryFromHistory = !query.isEmpty
+                vault.applySettledQuery(query, excludeFromHistory: excludeQueryFromHistory)
+            }
+        }
+        .onChange(of: vault.includeConcealedInSearch) { _, enabled in
+            if enabled && !query.isEmpty && vault.isGlobalSearch {
+                excludeQueryFromHistory = true
+                vault.applySettledQuery(query, excludeFromHistory: true)
+            }
         }
         .task(id: query) {
             let text = query
-            guard !isEmptyQuery else { return }
-            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
-            let word = text.last?.isWhitespace == true ? "" :
-                (text.split(whereSeparator: \.isWhitespace).last?.lowercased() ?? "")
-            guard word.contains(":") || (word.count >= 2 && SearchOperators.keys.contains(where: { $0.hasPrefix(word) }))
-            else { return }
-            // Plain names never need to walk folder/tag trees. Only the active operator
-            // needs metadata; suggestions are not recomputed on every list publication.
-            let folders = ("folder:".hasPrefix(word) || word.hasPrefix("folder:")) ? vault.folders.map(\.name) : []
-            let tags = ("tag:".hasPrefix(word) || word.hasPrefix("tag:")) ? vault.tagTree.flatMap(\.allPaths) : []
+            if !text.isEmpty && text != vault.searchQuery {
+                do { try await Task.sleep(for: .milliseconds(85)) } catch { return }
+                guard !Task.isCancelled, query == text, vault.isGlobalSearch else { return }
+                vault.applySettledQuery(text, excludeFromHistory: excludeQueryFromHistory)
+            }
+            guard text.contains(":") else { return }
+            do { try await Task.sleep(for: .milliseconds(35)) } catch { return }
             guard !Task.isCancelled, query == text else { return }
-            suggestions = SearchOperators.suggestions(for: text, folderNames: folders, tagNames: tags)
+            suggestions = SearchOperators.suggestions(for: text, folderNames: vault.folders.map(\.name),
+                                                      tagNames: vault.tagTree.flatMap(\.allPaths))
         }
     }
 }

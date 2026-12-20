@@ -243,3 +243,36 @@ final class CodeRowLayoutTests: XCTestCase {
         }
     }
 }
+
+final class MobileHomeMetadataTests: XCTestCase {
+    func testFavoritesUseNaturalOrderAndExcludeTrashAndArchive() {
+        func item(_ id: String, _ name: String) -> VaultItem {
+            VaultItem(id: id, name: name, isFavorite: true, isDeleted: false, creationDate: .now,
+                      revisionDate: .now, content: .secureNote(.init(notes: nil, customFields: [])))
+        }
+        let snapshot = VaultMetadataSnapshot(items: [
+            item("b", "Note 2"), item("c", "Note 10"), item("a", "Note 2"),
+            item("d", "Trash").with(isDeleted: true), item("e", "Archive").with(archivedDate: .now),
+            item("f", "Other").with(isFavorite: false)
+        ])
+        XCTAssertEqual(snapshot.homeFavorites.map(\.id), ["a", "b", "c"])
+        XCTAssertTrue(VaultMetadataSnapshot(items: []).homeFavorites.isEmpty)
+    }
+}
+
+extension CodeRowLayoutTests {
+    func testVisibleCodeRowsCoalesceAndCancelOnExit() async throws {
+        let visibility = CodeRowVisibility()
+        for i in 0..<100 {
+            visibility.update(String(i), visible: true)
+            if i < 98 { visibility.update(String(i), visible: false) }
+        }
+        XCTAssertTrue(visibility.settled.isEmpty)
+        try await Task.sleep(for: .milliseconds(220))
+        XCTAssertEqual(visibility.settled, ["98", "99"])
+        visibility.update("late", visible: true)
+        visibility.reset()
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertTrue(visibility.settled.isEmpty)
+    }
+}

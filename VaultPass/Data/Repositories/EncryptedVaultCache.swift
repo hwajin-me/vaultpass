@@ -293,15 +293,29 @@ actor EncryptedVaultCache {
         return try Data(contentsOf: url)
     }
 
-    func revokeCredentials() async throws {
+    func revokeCredentials(removingAccount: String? = nil, removeAll: Bool = false) async throws {
         let directory = try location.directory
         let queue = pendingPasskeyQueue()
         let fd = try await queue.acquireLock(.store)
         defer { close(fd) }
         let pending = directory.appendingPathComponent("PendingPasskeys")
         try Data(UUID().uuidString.utf8).write(to: directory.appendingPathComponent("credential-generation"), options: .atomic)
-        for file in try FileManager.default.contentsOfDirectory(at: pending, includingPropertiesForKeys: nil)
-            where ["counter", "attempt", "receipt"].contains(file.pathExtension) {
+        // Revocation ends an extension session, not a completed AutoFill save.
+        // Under store.lock keep its retry evidence until sign-out or acknowledgement.
+        let files = try FileManager.default.contentsOfDirectory(at: pending, includingPropertiesForKeys: nil)
+        var retained = Set<String>()
+        for file in files where file.pathExtension == "password" {
+            if removeAll { try FileManager.default.removeItem(at: file); continue }
+            let job = try JSONDecoder().decode(PendingPasskeyChange.self, from: Data(contentsOf: file))
+            if let removingAccount, job.accountID == removingAccount {
+                try FileManager.default.removeItem(at: file)
+            } else {
+                retained.insert(job.id.uuidString + ".attempt")
+                retained.insert(PendingPasskeyChange.receiptName(job.cipherId))
+            }
+        }
+        for file in files where ["counter", "attempt", "receipt"].contains(file.pathExtension)
+            && !retained.contains(file.lastPathComponent) {
             try FileManager.default.removeItem(at: file)
         }
     }
@@ -309,7 +323,7 @@ actor EncryptedVaultCache {
     /// Removes every account's snapshot (the last sign-out, or a server change).
     func wipe() async throws {
         var revocationError: Error?
-        do { try await revokeCredentials() } catch { revocationError = error }
+        do { try await revokeCredentials(removeAll: true) } catch { revocationError = error }
         generation &+= 1
         let directory = try location.directory
         if FileManager.default.fileExists(atPath: directory.path) {
@@ -336,7 +350,7 @@ actor EncryptedVaultCache {
     /// are invalidated as for `wipe()`; a sync of another account then simply writes again.
     func wipe(accountID: String) async throws {
         var revocationError: Error?
-        do { try await revokeCredentials() } catch { revocationError = error }
+        do { try await revokeCredentials(removingAccount: accountID) } catch { revocationError = error }
         generation &+= 1
         let directory = try location.directory
         // First move earlier versions' files, so this account's legacy copy is removed with it.

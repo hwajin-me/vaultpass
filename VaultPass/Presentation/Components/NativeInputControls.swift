@@ -18,8 +18,8 @@ struct LabeledTextInput: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.headerGap) {
             #if os(iOS)
-            VStack(alignment: .leading, spacing: Spacing.small) {
-                Text(title).font(Typography.fieldLabelProminent).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: Spacing.fieldLabelGap) {
+                Text(title).font(Typography.fieldLabel).foregroundStyle(.secondary)
                 input.focused($inputFocused)
             }
             .editorFocusArea($inputFocused)

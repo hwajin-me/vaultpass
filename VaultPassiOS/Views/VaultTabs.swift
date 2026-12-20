@@ -25,6 +25,15 @@ struct VaultTabs: View {
             .environment(\.vaultCanArchive, vault.isArchiveAvailable)
             .environment(\.openVaultPassSettings, OpenVaultPassSettings { coordinator.tab = .settings })
             .task { await vault.refreshAccessMode() }
+            #if DEBUG && targetEnvironment(simulator)
+            // Profile the seeded list without XCTest polling the accessibility tree.
+            .task {
+                guard UITestFixtures.isEnabled, UITestFixtures.isLarge,
+                      CommandLine.arguments.contains("--ui-test-profile-codes"),
+                      coordinator.path(.home).wrappedValue.isEmpty, coordinator.tab == .home else { return }
+                coordinator.push(.list(.verificationCodes))
+            }
+            #endif
             .onChange(of: ItemListOptions(sort: sortField, descending: sortDescending, filter: listFilter), initial: true) { _, options in
                 vault.listOptions = options
             }
@@ -154,6 +163,9 @@ private struct VaultStack<Content: View>: View {
                 switch route {
                 case .list(let selection): ItemListScreen(vault: vault, selection: selection, tab: tab)
                 case .item(let id): ItemDetailScreen(vault: vault, itemID: id)
+                case .recommendation(let report):
+                    SecurityCategoryView(model: report.model, kind: report.kind, filterIDs: report.filterIDs,
+                                         openItem: { coordinator.push(.item($0)) })
                 case .securityCheck: SecurityCheckScreen(vault: vault)
                 case .sends: SendsScreen(vault: vault, list: vault.sendList)
                 case .generator: GeneratorScreen()

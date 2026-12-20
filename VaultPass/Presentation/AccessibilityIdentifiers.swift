@@ -37,6 +37,7 @@ nonisolated enum AccessibilityID {
     // MARK: - Unlock (US2)
 
     enum Unlock {
+        static let demoButton = "unlock.demo"
         static let emailLabel        = "unlock.email"
         static let passwordField     = "unlock.password"
         static let unlockButton      = "unlock.unlock"

@@ -61,6 +61,9 @@ struct TemplateEditSection: View {
                     }
                 }
             }
+            #if os(iOS)
+            .labeledContentStyle(.vertical)
+            #endif
         case .country:
             // Stores an ISO code when one is chosen; text another client stored stays as written.
             CountryField(label: label, value: binding(field))

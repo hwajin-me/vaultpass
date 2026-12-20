@@ -74,7 +74,12 @@ nonisolated struct ItemListRow: Identifiable, Equatable {
         // ordinary text that merely looks like a host name must never leave the device.
         websites += CustomFieldSections.urlValues(in: item.metadataFields)
         let brand: String?
-        if case .card(let card) = item.content { brand = card.brand } else { brand = nil }
+        if case .card(let card) = item.content {
+            let stored = card.brand?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            brand = stored.isEmpty ? CardBranding.brand(number: card.number) : stored
+            // The issuer's own public site, never anything the user typed.
+            if let issuer = CardBranding.issuerHost(cardName: item.name) { websites.append("https://" + issuer) }
+        } else { brand = nil }
         automaticIcon = ItemAutomaticIcon.choose(type: item.displayType, websites: websites,
                                                 name: item.name, brand: brand, symbol: symbol)
         if case .website(let domain) = automaticIcon { host = domain } else { host = nil }
@@ -144,6 +149,28 @@ nonisolated struct ItemListSection: Identifiable, Equatable {
 nonisolated final class ItemListRowCache: Sendable {
     private nonisolated struct State {
         var rows: [String: ItemListRow] = [:]
+        // FIFO slots keep eviction constant-time without touching recency on each scroll.
+        var slots: [String] = []
+        var nextSlot = 0
+        var limit = 1_000
+
+        mutating func clearRows() {
+            rows.removeAll()
+            slots.removeAll()
+            nextSlot = 0
+            epoch &+= 1
+        }
+
+        mutating func insert(_ row: ItemListRow) {
+            if rows.updateValue(row, forKey: row.id) != nil { return }
+            if slots.count < limit {
+                slots.append(row.id)
+            } else {
+                rows.removeValue(forKey: slots[nextSlot])
+                slots[nextSlot] = row.id
+                nextSlot = (nextSlot + 1) % slots.count
+            }
+        }
         var collections: [OrgCollection] = []
         var configurationRevision: Int?
         /// Bumped whenever existing rows become invalid.
@@ -171,22 +198,23 @@ nonisolated final class ItemListRowCache: Sendable {
             var row = row
             row.matchSummary = nil
             let stored = row
-            cache.state.withLock { if $0.epoch == epoch { $0.rows[stored.id] = stored } }
+            cache.state.withLock { if $0.epoch == epoch { $0.insert(stored) } }
         }
     }
 
     /// Call before each rebuild, on the actor that decided to rebuild. Clears rows built with
-    /// other collection permissions or field settings, and rows of items long gone (more than
-    /// twice the live count).
+    /// other permissions or field settings. Shrink in batches after a large deletion.
     @discardableResult
     func prepare(collections: [OrgCollection], configurationRevision: Int, itemCount: Int) -> Session {
         let epoch = state.withLock { state in
             if collections != state.collections || configurationRevision != state.configurationRevision {
-                state.rows.removeAll(keepingCapacity: true)
-                state.epoch += 1
-            } else if state.rows.count > 2 * max(itemCount, 500) {
-                state.rows.removeAll(keepingCapacity: true)
+                state.clearRows()
             }
+            state.limit = 2 * min(5_000, max(500, itemCount))
+            for _ in 0..<min(128, max(0, state.slots.count - state.limit)) {
+                state.rows.removeValue(forKey: state.slots.removeLast())
+            }
+            if state.nextSlot >= state.slots.count { state.nextSlot = 0 }
             state.collections = collections
             state.configurationRevision = configurationRevision
             return state.epoch
@@ -195,10 +223,7 @@ nonisolated final class ItemListRowCache: Sendable {
     }
 
     func removeAll() {
-        state.withLock {
-            $0.rows.removeAll()
-            $0.epoch += 1
-        }
+        state.withLock { $0.clearRows() }
     }
 
     var count: Int { state.withLock { $0.rows.count } }
@@ -279,7 +304,7 @@ nonisolated enum ItemListFilter: String, CaseIterable, Identifiable {
     }
 }
 
-nonisolated struct ItemListOptions: Equatable {
+nonisolated struct ItemListOptions: Hashable {
     var sort: ItemListSort = .name
     var descending = false
     var filter: ItemListFilter = .all
@@ -382,6 +407,8 @@ nonisolated struct ItemListInput: Sendable {
 /// off the main actor for large vaults, and published as one value, so no view ever sees the
 /// items of one list with the rows of another.
 nonisolated struct ItemListSnapshot: Sendable {
+    /// New for every build, so a view notices another list without comparing its items.
+    let id = UUID()
     private(set) var source = ItemListInput.Source()
     var isPartial = false
     private(set) var sections: [ItemListSection] = []
@@ -597,7 +624,7 @@ nonisolated enum SearchOperators {
         var id: String { completion }
     }
 
-    private static let fixed: [(token: String, title: String, symbol: String)] = [
+    static let fixed: [(token: String, title: String, symbol: String)] = [
         ("type:login", "Logins", "key"), ("type:card", "Cards", "creditcard"),
         ("type:identity", "Identities", "person.crop.rectangle"), ("type:note", "Secure Notes", "note.text"),
         ("type:ssh", "SSH Keys", "terminal"),
@@ -606,33 +633,77 @@ nonisolated enum SearchOperators {
         ("is:favorite", "Favorites", "star"), ("is:shared", "Shared items", "person.2"),
     ]
 
-    /// Completions for the word being typed. Nothing is suggested for plain words, so typing a
-    /// name never shows a menu; `folder:` offers folder names without spaces, `tag:` offers
-    /// tags (quoted when they contain spaces).
-    static func suggestions(for query: String, folderNames: [String], tagNames: [String] = [],
-                            limit: Int = 8) -> [Suggestion] {
-        let prefixEnd = query.lastIndex(where: \.isWhitespace).map { query.index(after: $0) } ?? query.startIndex
-        let head = String(query[..<prefixEnd])
-        let word = query[prefixEnd...].lowercased()
-        guard !word.isEmpty else { return [] }
-        let folderTokens = folderNames.filter { !$0.contains(where: \.isWhitespace) && !$0.isEmpty }
-            .map { (token: "folder:\($0)", title: "In \($0)", symbol: "folder") }
-        let tagTokens = tagNames.filter { !$0.isEmpty }.map { tag in
-            (token: tag.contains(where: \.isWhitespace) ? "tag:\"\(tag)\"" : "tag:\(tag)", title: "Tagged \(tag)", symbol: "tag")
+    /// Preserve quoted terms (including operator-looking text) when editing filters.
+    static func filterParts(in query: String) -> [String] {
+        var parts: [String] = []
+        var part = ""
+        var closing: Character?
+        let quotes: [Character: Character] = ["\"": "\"", "“": "”", "「": "」", "『": "』"]
+        for c in query {
+            if let end = closing {
+                if c == end || c == "\"" { closing = nil }
+            } else if c.isWhitespace {
+                if !part.isEmpty { parts.append(part); part = "" }
+                continue
+            } else { closing = quotes[c] }
+            part.append(c)
         }
-        let candidates = fixed + folderTokens + tagTokens
-        // A bare word only completes once it is clearly an operator ("ty", "has", "is:").
-        let isOperatorWord = word.contains(":") || keys.contains { $0.hasPrefix(word) && word.count >= 2 }
-        guard isOperatorWord else { return [] }
-        return candidates
-            .filter { candidate in
-                // Quotes are ignored while matching, so "tag:h" finds tag:"Home Stuff".
-                let token = candidate.token.lowercased().replacingOccurrences(of: "\"", with: "")
-                return token.hasPrefix(word.replacingOccurrences(of: "\"", with: "")) && candidate.token.lowercased() != word
-            }
-            .prefix(limit)
-            .map { Suggestion(completion: head + $0.token + " ", title: $0.title, symbol: $0.symbol) }
+        if !part.isEmpty { parts.append(part) }
+        return parts
     }
+
+    static func toggling(_ token: String, in query: String) -> String {
+        var parts = filterParts(in: query)
+        let remove = parts.contains { $0.lowercased() == token }
+        parts.removeAll { word in
+            let key = word.lowercased()
+            return key == token || (token.hasPrefix("type:") && key.hasPrefix("type:") &&
+                                    fixed.contains { $0.token == key })
+        }
+        if !remove { parts.insert(token, at: 0) }
+        return parts.joined(separator: " ")
+    }
+
+    /// Resolve metadata only for the operator being edited. Keep quoted names together.
+    static func suggestions(for query: String, folderNames: @autoclosure () -> [String],
+                            tagNames: @autoclosure () -> [String] = [], limit: Int = 8) -> [Suggestion] {
+        guard limit > 0 else { return [] }
+        var start = query.startIndex
+        var quoted = false
+        for i in query.indices {
+            let c = query[i]
+            if c == "\"" { quoted.toggle() }
+            else if c.isWhitespace && !quoted { start = query.index(after: i) }
+        }
+        let raw = query[start...].lowercased()
+        guard !raw.hasPrefix("\""), raw.contains(":") ||
+                (raw.count >= 2 && keys.contains { $0.hasPrefix(raw) }) else { return [] }
+        let word = raw.replacingOccurrences(of: "\"", with: "")
+        let head = String(query[..<start])
+        var results: [Suggestion] = []
+        var seen = Set<String>()
+        func offer(_ token: String, _ title: String, _ symbol: String) {
+            let lower = token.lowercased()
+            guard lower != raw, lower.replacingOccurrences(of: "\"", with: "").hasPrefix(word),
+                  seen.insert(lower).inserted else { return }
+            results.append(Suggestion(completion: head + token + " ", title: title, symbol: symbol))
+        }
+        for candidate in fixed {
+            offer(candidate.token, candidate.title, candidate.symbol)
+            if results.count == limit { return results }
+        }
+        for key in ["folder:", "tag:"] where key.hasPrefix(word) || word.hasPrefix(key) {
+            let folder = key == "folder:"
+            for name in folder ? folderNames() : tagNames() {
+                guard !name.isEmpty, !name.contains("\"") else { continue }
+                let value = name.contains(where: \.isWhitespace) ? "\"\(name)\"" : name
+                offer(key + value, (folder ? "In " : "Tagged ") + name, folder ? "folder" : "tag")
+                if results.count == limit { return results }
+            }
+        }
+        return results
+    }
+
 }
 
 // MARK: - Item metadata index
@@ -644,12 +715,21 @@ nonisolated struct VaultMetadataSnapshot: Sendable {
     let items: [VaultItem]
     let byID: [String: VaultItem]
     let index: ItemMetadataIndex
+    #if os(iOS)
+    let homeFavorites: [VaultItem]
+    #endif
     let tagTree: [ItemTagNode]
 
     init(items: [VaultItem]) {
         self.items = items
         byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         index = ItemMetadataIndex(items: items)
+        #if os(iOS)
+        homeFavorites = items.filter { $0.isFavorite && $0.isInActiveVault }.sorted {
+            let order = $0.name.localizedStandardCompare($1.name)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+        #endif
         tagTree = ItemTags.tree(of: items)
     }
 }
@@ -733,8 +813,14 @@ nonisolated enum SignInProviders {
 /// Small, session-only pane cache. Its epoch prevents a cancelled build repopulating it after lock.
 nonisolated struct ItemListPaneCache {
     private(set) var generation = 0
-    private var recency: [SidebarSelection] = []
-    private var entries: [SidebarSelection: (ItemListOptions, ItemListSnapshot, Int)] = [:]
+    private struct Key: Hashable {
+        let pane: SidebarSelection
+        let options: ItemListOptions
+    }
+    private var recency: [Key] = []
+    private var rowCount = 0
+    private var refreshing = false
+    private var entries: [Key: (snapshot: ItemListSnapshot, revision: Int)] = [:]
     private var collections: [OrgCollection] = []
     private var organizations: [Organization] = []
     private var configurationRevision = -1
@@ -749,21 +835,57 @@ nonisolated struct ItemListPaneCache {
     }
 
     mutating func snapshot(for pane: SidebarSelection, options: ItemListOptions, revision: Int = 0) -> ItemListSnapshot? {
-        guard let entry = entries[pane], entry.0 == options, entry.2 == revision else { return nil }
-        recency.removeAll { $0 == pane }
-        recency.append(pane)
-        return entry.1
+        let key = Key(pane: pane, options: options)
+        guard !refreshing, let entry = entries[key], entry.revision == revision else { return nil }
+        recency.removeAll { $0 == key }
+        recency.append(key)
+        return entry.snapshot
+    }
+
+    /// A new revision can arrive before the UI receives its metadata notification.
+    /// Only reuse a complete name-sorted snapshot backed by the exact same immutable array.
+    mutating func reusable(for input: ItemListInput, revision: Int) -> ItemListSnapshot? {
+        guard let pane = input.source.pane, !input.source.isRanked, input.options.sort == .name,
+              let cached = snapshot(for: pane, options: input.options, revision: revision),
+              cached.items.count == input.source.items.count else { return nil }
+        let same = cached.items.withUnsafeBufferPointer { old in
+            input.source.items.withUnsafeBufferPointer { old.baseAddress == $0.baseAddress }
+        }
+        return same ? cached : nil
     }
 
     mutating func store(_ snapshot: ItemListSnapshot, options: ItemListOptions, generation: Int, revision: Int = 0) {
-        guard generation == self.generation, let pane = snapshot.pane else { return }
-        if entries.count >= 8, entries[pane] == nil, let oldest = recency.first {
-            entries.removeValue(forKey: oldest)
-            recency.removeFirst()
+        let count = snapshot.items.count
+        guard !refreshing, count <= 12_000, generation == self.generation, let pane = snapshot.pane,
+              !snapshot.isPartial, !snapshot.source.isRanked else { return }
+        let key = Key(pane: pane, options: options)
+        remove(key)
+        while entries.count >= 8 || rowCount + count > 12_000 {
+            guard let oldest = recency.first else { return }
+            remove(oldest)
         }
-        recency.removeAll { $0 == pane }
-        recency.append(pane)
-        entries[pane] = (options, snapshot, revision)
+        recency.append(key)
+        entries[key] = (snapshot, revision)
+        rowCount += count
+    }
+
+    private mutating func remove(_ key: Key) {
+        guard let removed = entries.removeValue(forKey: key) else { return }
+        recency.removeAll { $0 == key }
+        rowCount -= removed.snapshot.items.count
+    }
+
+    /// Hide snapshots during a refresh. Unchanged active items can reuse their panes.
+    /// Trash and Archive are outside the active metadata comparison.
+    mutating func beginRefresh() {
+        generation &+= 1
+        refreshing = true
+        for key in recency where key.pane == .trash || key.pane == .archive { remove(key) }
+    }
+
+    mutating func endRefresh(revision: Int) {
+        for key in recency where entries[key]?.revision != revision { remove(key) }
+        refreshing = false
     }
 
     mutating func reset() {
@@ -777,6 +899,8 @@ nonisolated struct ItemListPaneCache {
         generation &+= 1
         entries.removeAll()
         recency.removeAll()
+        rowCount = 0
+        refreshing = false
     }
 }
 
@@ -793,10 +917,11 @@ nonisolated extension ItemListInput {
     func firstBatch(limit: Int = 80) -> ItemListInput? {
         guard source.items.count > limit, source.isRanked || (options.sort == .name && !options.descending) else { return nil }
         var batch = self
-        let kept = source.items.filter { options.filter.includes($0) }
         if source.isRanked {
-            batch.source.items = Array(kept.prefix(limit))
+            let filter = options.filter
+            batch.source.items = Array(source.items.lazy.filter(filter.includes).prefix(limit))
         } else {
+            let kept = options.filter == .all ? source.items : source.items.filter(options.filter.includes)
             let groups = Dictionary(grouping: kept) { ItemListBuilder.letter(for: $0.name) }
             let letters = groups.keys.sorted { lhs, rhs in
                 if lhs == "#" { return false }

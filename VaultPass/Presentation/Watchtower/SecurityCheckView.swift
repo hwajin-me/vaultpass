@@ -137,9 +137,9 @@ struct SecurityCheckView: View {
             Section("Recommendations") {
                 ForEach(SecurityIssueKind.allCases, id: \.self) { kind in
                     let rows = visibleRows(model.sections.first(where: { $0.kind == kind })?.rows ?? [])
-                    NavigationLink {
-                        SecurityCategoryView(model: model, kind: kind, filterIDs: filterIDs, openItem: openItem)
-                    } label: {
+                    NavigationLink(value: VaultRoute.recommendation(
+                        SecurityRecommendation(model: model, kind: kind, filterIDs: filterIDs)
+                    )) {
                         HStack(spacing: Spacing.itemRowGap) {
                             Image(systemName: kind.symbol)
                                 .foregroundStyle(kind.isInformational ? Color.blue : Color.orange)
@@ -427,7 +427,7 @@ private struct DeferredRow<Content: View>: View {
 
 #if os(iOS)
 /// Observe the model inside the destination so ignoring and locking update an open category.
-private struct SecurityCategoryView: View {
+struct SecurityCategoryView: View {
     @ObservedObject var model: SecurityCheckViewModel
     let kind: SecurityIssueKind
     let filterIDs: Set<String>?

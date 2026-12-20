@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import Observation
 import os.log
 
 // MARK: - TOTPCodeState
@@ -8,6 +9,23 @@ import os.log
 enum TOTPCodeState: Equatable {
     case code(TOTPCode)
     case unavailable
+
+    /// The same thing on screen. Seconds do not count: the rings tick by themselves.
+    func looksLike(_ other: TOTPCodeState) -> Bool {
+        switch (self, other) {
+        case (.code(let a), .code(let b)): a.digits == b.digits && a.period == b.period
+        case (.unavailable, .unavailable): true
+        default: false
+        }
+    }
+}
+
+/// The state of one item. A list row observes only its own slot, so a new code or a row scrolling
+/// in updates that row and not the whole list. `state` is nil until the first code is there.
+@MainActor
+@Observable
+final class TOTPCodeSlot {
+    fileprivate(set) var state: TOTPCodeState?
 }
 
 // MARK: - TOTPCodesViewModel
@@ -29,7 +47,27 @@ final class TOTPCodesViewModel: ObservableObject {
     // MARK: - Published state
 
     /// Keyed by item id. Only items that have a seed appear here.
-    @Published private(set) var states: [String: TOTPCodeState] = [:]
+    @Published private(set) var states: [String: TOTPCodeState] = [:] {
+        didSet {
+            for (id, slot) in slots {
+                let state = states[id]
+                if let state, let shown = slot.state, state.looksLike(shown) { continue }
+                if state == nil, slot.state == nil { continue }
+                slot.state = state
+            }
+        }
+    }
+
+    private var slots: [String: TOTPCodeSlot] = [:]
+
+    /// The observable state of one item; the same object for the same ID.
+    func slot(for id: String) -> TOTPCodeSlot {
+        if let slot = slots[id] { return slot }
+        let slot = TOTPCodeSlot()
+        slot.state = states[id]
+        slots[id] = slot
+        return slot
+    }
 
     // MARK: - Dependencies
 
@@ -216,11 +254,7 @@ final class TOTPCodesViewModel: ObservableObject {
         needsImmediateRefresh = false
         cached = nextCache
         let changed = next.keys != states.keys || next.contains { id, value in
-            switch (states[id], value) {
-            case (.code(let old)?, .code(let new)): return old.digits != new.digits || old.period != new.period
-            case (.unavailable?, .unavailable): return false
-            default: return true
-            }
+            states[id].map { !$0.looksLike(value) } ?? true
         }
         if changed { states = next }
         passCount += 1

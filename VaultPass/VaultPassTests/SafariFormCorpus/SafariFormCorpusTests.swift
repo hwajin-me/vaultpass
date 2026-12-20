@@ -171,6 +171,33 @@ final class SafariFormCorpusTests: XCTestCase {
         return out
     }
 
+    func testKoreanPartialIDAndSplitCardInWebKit() async throws {
+        for (html, values, expected) in [
+            ("""
+            <form><label>주민등록번호<input name="jumin1" maxlength="6"></label>
+            <label>주민등록번호<input name="jumin2" type="password" maxlength="1"></label></form>
+            """, ["kr-rrn": "000000-0000000"], ["000000", "0"]),
+            ("""
+            <form><input autocomplete="cc-number" maxlength="4"><input autocomplete="cc-number" maxlength="4">
+            <input autocomplete="cc-number" maxlength="4"><input autocomplete="cc-number" maxlength="4">
+            <select autocomplete="cc-exp-month"><option value="">Month</option><option value="2">March</option></select>
+            <select autocomplete="cc-exp-year"><option value="">Year</option><option value="2031">2031</option></select></form>
+            """, ["cc-number": "4111111111111111", "cc-exp-month": "03", "cc-exp-year": "31"],
+             ["4111", "1111", "1111", "1111", "2", "2031"])
+        ] {
+            _ = try await load(html, language: "ko")
+            let page = try await snapshot()
+            guard case .fill(let assignments) = SafariPageAnalysis.plan(values: values, snapshot: page) else {
+                return XCTFail("Expected fill for the synthetic form")
+            }
+            let command = SafariFillCommand(document: page.document, sequence: page.sequence, assignments: assignments)
+            let reply = try await send(SafariPageMessage.fill, command.payload)
+            XCTAssertEqual(reply?["status"]?.string, "ok")
+            let contents = try await webView.evaluateJavaScript("Array.from(document.querySelectorAll('input,select'), e => e.value)", contentWorld: .page)
+            XCTAssertEqual(contents as? [String], expected)
+        }
+    }
+
     func testValuesFollowEachBoxsFormat() async throws {
         let us = try await fill("address", "US", ["given-name": "Ann", "name": "Ann Lee", "address-line1": "1 Main St", "address-level1": "California",
                                        "address-level2": "San Francisco", "postal-code": "94105-1234"], read: ["state", "zip", "name"])
@@ -194,7 +221,7 @@ final class SafariFormCorpusTests: XCTestCase {
         XCTAssertEqual(japan, ["zip1": "150", "zip2": "0001", "pref": "13"])
 
         let resident = try await fill("document", "Korean resident number", ["kr-rrn": "900101-1234567"], read: ["jumin1", "jumin2"])
-        XCTAssertEqual(resident, ["jumin1": "900101", "jumin2": "1234567"])
+        XCTAssertEqual(resident, ["jumin1": "900101", "jumin2": "1"])
 
         let ssn = try await fill("document", "SSN in three parts", ["ssn": "123-45-6789"], read: ["ssn1", "ssn2", "ssn3", "accountNumber"])
         XCTAssertEqual(ssn, ["ssn1": "123", "ssn2": "45", "ssn3": "6789", "accountNumber": ""])

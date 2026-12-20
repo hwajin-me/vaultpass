@@ -20,6 +20,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     private let vault = OfflineCredentialVault()
     private lazy var model = CredentialPickerModel(vault: vault)
     private var mode = Mode.password
+    private var passwordDraft: DraftVaultItem?
     private var combinedRequest = false
     private var requestToken = UUID()
     private var completing = false
@@ -46,6 +47,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
                        combined: Bool = false) {
         requestToken = UUID()
         completing = false
+        passwordDraft = nil
         self.mode = mode
         completed = false
         combinedRequest = combined
@@ -92,6 +94,51 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         begin(.password, services: [credentialIdentity.serviceIdentifier.identifier], record: credentialIdentity.recordIdentifier)
         cancel(.userInteractionRequired)
     }
+
+    #if os(iOS) && compiler(>=6.2.3)
+    @available(iOS 26.2, *)
+    override func performWithoutUserInteractionIfPossible(savePasswordRequest: ASSavePasswordRequest) {
+        begin(.password, services: [])
+        cancel(.userInteractionRequired)
+    }
+
+    @available(iOS 26.2, *)
+    override func prepareInterface(for request: ASSavePasswordRequest) {
+        begin(.password, services: [])
+        guard let draft = try? AutoFillPasswordDraft.make(request: request) else {
+            cancel(.failed)
+            return
+        }
+        passwordDraft = draft
+        model.services = [draft.name]
+        showPicker()
+    }
+
+    @available(iOS 26.2, *)
+    private func saveNewLogin() {
+        guard !completed, !completing, model.unlocked, let draft = passwordDraft else { return }
+        let token = requestToken
+        completing = true
+        model.busy = true
+        Task { @MainActor in
+            guard token == requestToken, !completed else { return }
+            do {
+                try await vault.savePassword(draft)
+                guard token == requestToken, !completed else { return }
+                passwordDraft = nil
+                completed = true
+                model.clear()
+                extensionContext.completeSavePasswordRequest(completionHandler: nil)
+            } catch {
+                guard token == requestToken, !completed else { return }
+                completing = false
+                model.busy = false
+                model.error = "Could not save this login. Unlock again if needed, then try again."
+                if error is OfflineCredentialError { model.clear() }
+            }
+        }
+    }
+    #endif
 
     // MARK: One-time codes (macOS 15+)
 
@@ -211,6 +258,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     private func cancel(_ code: ASExtensionError.Code) {
         guard !completed else { return }
         completed = true
+        passwordDraft = nil
         model.clear()
         extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: code.rawValue))
     }
@@ -295,7 +343,16 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         }
         let registering = mode == .passkeyRegistration
         let token = requestToken
-        let controller = PickerHost(rootView: CredentialPickerView(model: model, create: registering ? { [weak self] in
+        var confirmation: PasswordConfirmation?
+        #if os(iOS) && compiler(>=6.2.3)
+        if #available(iOS 26.2, *), let draft = passwordDraft, case .login(let login) = draft.content {
+            confirmation = PasswordConfirmation(site: login.uris.first?.uri ?? draft.name, user: login.username ?? "") { [weak self] in
+                guard let self, self.requestToken == token else { return }
+                self.saveNewLogin()
+            }
+        }
+        #endif
+        let controller = PickerHost(rootView: CredentialPickerView(model: model, confirmation: confirmation, create: registering ? { [weak self] in
             Task { @MainActor in
                 guard let self, self.requestToken == token else { return }
                 await self.finishPasskey(record: nil)
@@ -448,6 +505,7 @@ final class CredentialPickerModel {
     /// strings cannot promise physical zeroization; no plaintext is persisted.
     func clear() {
         generation += 1
+        busy = false
         timeout?.cancel(); timeout = nil
         rankingTask?.cancel(); rankingTask = nil; rankingID &+= 1
         ranked = []; items = []; expiresAt = nil; password = ""; search = ""; partialVault = false
@@ -493,8 +551,15 @@ final class CredentialPickerModel {
     }
 }
 
+private struct PasswordConfirmation {
+    let site: String
+    let user: String
+    let save: () -> Void
+}
+
 private struct CredentialPickerView: View {
     @Bindable var model: CredentialPickerModel
+    let confirmation: PasswordConfirmation?
     @FocusState private var passwordFocused: Bool
     private var biometricsAvailable: Bool {
         LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
@@ -522,7 +587,23 @@ private struct CredentialPickerView: View {
     var body: some View {
         NavigationStack {
             VStack {
-                if model.unlocked {
+                if model.unlocked, let confirmation {
+                    Form {
+                        if let error = model.error { PickerNotice(message: error) }
+                        Section("New Login") {
+                            LabeledContent("Website", value: confirmation.site)
+                            if !confirmation.user.isEmpty {
+                                LabeledContent("Username", value: confirmation.user).privacySensitive()
+                            }
+                        }
+                        Section {
+                            Button("Save New Login", action: confirmation.save)
+                                .disabled(model.busy)
+                        } footer: {
+                            Text("Creates a separate login. Open VaultPass to sync it with your server.")
+                        }
+                    }
+                } else if model.unlocked {
                     if let create { Button("Create New Login", action: create) }
                     if model.partialVault {
                         Label("Some logins could not be loaded. Open VaultPass and sync to update them.", systemImage: "exclamationmark.triangle")
@@ -582,7 +663,8 @@ private struct CredentialPickerView: View {
             }
             .navigationTitle("VaultPass AutoFill")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel).keyboardShortcut(.cancelAction) }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                    .disabled(confirmation != nil && model.unlocked && model.busy) }
             }
         }
         #if os(macOS)

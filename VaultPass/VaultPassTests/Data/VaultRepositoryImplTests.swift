@@ -518,3 +518,86 @@ final class VaultRepositoryImplTests: XCTestCase {
         XCTAssertEqual(mockAPI.folderWriteCallCount, 0)
     }
 }
+
+extension VaultRepositoryImplTests {
+    func testSearchCacheIsScopedAndClearedOnReplacementAndLock() async throws {
+        let first = makeLogin(id: "a", name: "Alpha")
+        await sut.populate(items: [first], folders: [], organizations: [], collections: [], syncedAt: .now)
+        let query = VaultSearchQuery("alpha")
+        let original = try await sut.search(query, in: .allItems, includeConcealed: false)
+        let repeatSearch = try await sut.search(query, in: .allItems, includeConcealed: false)
+        XCTAssertEqual(original, repeatSearch)
+        XCTAssertEqual(original.items, [first])
+        let favorites = try await sut.search(query, in: .favorites, includeConcealed: false)
+        XCTAssertTrue(favorites.items.isEmpty)
+        let count = await sut.searchCache.count
+        XCTAssertEqual(count, 2)
+        _ = try await sut.search(VaultSearchQuery("private"), in: .allItems, includeConcealed: true)
+        let afterHidden = await sut.searchCache.count
+        XCTAssertEqual(afterHidden, 2)
+        await sut.populate(items: [makeLogin(id: "a", name: "Beta")], folders: [], organizations: [], collections: [], syncedAt: .now)
+        let updated = try await sut.searchItems(query: "alpha", in: .allItems)
+        XCTAssertTrue(updated.isEmpty)
+        await sut.clearVault()
+        let remaining = await sut.searchCache.count
+        XCTAssertEqual(remaining, 0)
+    }
+
+    func testRankCacheEvictionLateWritesAndRowLimit() {
+        var cache = VaultSearchCache()
+        for i in 0..<8 {
+            cache.insert(.empty, for: VaultSearchQuery("term \(i)"), in: .allItems, generation: cache.generation)
+        }
+        XCTAssertNotNil(cache.lookup(VaultSearchQuery("term 0"), in: .allItems))
+        cache.insert(.empty, for: VaultSearchQuery("other"), in: .allItems, generation: cache.generation)
+        XCTAssertNil(cache.lookup(VaultSearchQuery("term 1"), in: .allItems))
+        XCTAssertNotNil(cache.lookup(VaultSearchQuery("term 0"), in: .allItems))
+        let epoch = cache.generation
+        cache.removeAll()
+        cache.insert(.empty, for: VaultSearchQuery("old"), in: .allItems, generation: epoch)
+        XCTAssertEqual(cache.count, 0)
+        let large = VaultSearchResults(items: Array(repeating: makeLogin(name: "Large"), count: 6_001))
+        for name in ["one", "two"] {
+            cache.insert(large, for: VaultSearchQuery(name), in: .allItems, generation: cache.generation)
+        }
+        XCTAssertEqual(cache.count, 1)
+    }
+}
+
+extension VaultRepositoryImplTests {
+    func testSmallSyncKeepsUnaffectedResultsAndDetectsNewMatches() async throws {
+        let a = makeLogin(id: "a", name: "Alpha")
+        let b = makeLogin(id: "b", name: "Beta")
+        await sut.populate(items: [a, b], folders: [], organizations: [], collections: [], syncedAt: .now)
+        for query in ["alpha", "beta", "gamma"] {
+            _ = try await sut.searchItems(query: query, in: .allItems)
+        }
+        await sut.populate(items: [a, b], folders: [], organizations: [], collections: [], syncedAt: .now)
+        let unchanged = await sut.searchCache.count
+        XCTAssertEqual(unchanged, 3)
+        let renamed = makeLogin(id: "b", name: "Gamma")
+        await sut.populate(items: [a, renamed], folders: [], organizations: [], collections: [], syncedAt: .now)
+        let survivors = await sut.searchCache.count
+        XCTAssertEqual(survivors, 2, "Only the old Beta hit should have been dropped")
+        let found = try await sut.searchItems(query: "gamma", in: .allItems)
+        XCTAssertEqual(found, [renamed])
+        let unaffected = try await sut.searchItems(query: "alpha", in: .allItems)
+        XCTAssertEqual(unaffected, [a])
+        let old = try await sut.searchItems(query: "beta", in: .allItems)
+        XCTAssertTrue(old.isEmpty)
+        await sut.populate(items: [renamed], folders: [], organizations: [], collections: [], syncedAt: .now)
+        let deleted = try await sut.searchItems(query: "alpha", in: .allItems)
+        XCTAssertTrue(deleted.isEmpty)
+    }
+}
+
+extension VaultRepositoryImplTests {
+    func testOversizedQueriesAndEmptyQueriesAreNotRetained() {
+        var cache = VaultSearchCache()
+        let long = String(repeating: "a", count: 300)
+        for text in ["", long, "user:" + long] {
+            cache.insert(.empty, for: VaultSearchQuery(text), in: .allItems, generation: cache.generation)
+        }
+        XCTAssertEqual(cache.count, 0)
+    }
+}

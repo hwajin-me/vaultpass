@@ -49,7 +49,7 @@ struct FieldRowView: View {
             }
             trailing
         }
-        .padding(.vertical, Spacing.formRowVertical)
+        .frame(minHeight: MobileMetrics.touchTarget)
         .contextMenu { menu }
         .sheet(isPresented: $showsLargeType) { LargeTypeView(title: label, value: value ?? "") }
         .onAppear { isRevealed = defaultRevealed }

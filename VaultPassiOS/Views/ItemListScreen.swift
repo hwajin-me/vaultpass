@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 /// The Items tab: everything, narrowed with the category menu in the title.
 struct ItemsScreen: View {
@@ -51,10 +52,14 @@ struct ItemListScreen: View {
             .sheet(isPresented: $mergePresented) {
                 MergeItemsSheet(model: vault, items: vault.list.visibleSelection(selected))
             }
-            .navigationTitle(title)
+            .navigationTitle(editMode.isEditing ? "\(selected.count) Selected" : title)
             .toolbar { toolbar }
+            .toolbar(editMode.isEditing ? .hidden : .automatic, for: .tabBar)
             .environment(\.editMode, $editMode)
             .onAppear(perform: activate)
+            .onChange(of: coordinator.trashConfirmation) {
+                if coordinator.tab == tab && editMode.isEditing { stopSelecting() }
+            }
             .onChange(of: selection) { stopSelecting(); activate() }
             .onReceive(vault.$list) { snapshot in
                 if !snapshot.isPartial && !selected.isEmpty { selected = selected.filter { snapshot.rowsByID[$0] != nil } }
@@ -89,7 +94,7 @@ struct ItemListScreen: View {
                 ForEach(vault.list.sections) { section in
                     Section {
                         ForEach(section.rows) { row in
-                            NavigationLink(value: VaultRoute.item(row.id)) { ItemRow(row: row, loader: coordinator.container.faviconLoader) }
+                            NavigationLink(value: VaultRoute.item(row.id)) { ItemRow(row: row, loader: coordinator.container.faviconLoader).equatable() }
                                 .listRowInsets(EdgeInsets(top: Spacing.cardTop, leading: Spacing.pageMargin,
                                                           bottom: Spacing.cardBottom, trailing: Spacing.pageMargin))
                                 .modifier(ItemRowActions(vault: vault, row: row))
@@ -133,7 +138,14 @@ struct ItemListScreen: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         if editMode.isEditing {
-            ToolbarItem(placement: .topBarTrailing) { Button("Done") { stopSelecting() } }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                let all = !selected.isEmpty && selected.count == vault.list.rowsByID.count
+                Button(all ? "Deselect All" : "Select All") {
+                    selected = all ? [] : Set(vault.list.rowsByID.keys)
+                }
+                .disabled(vault.list.isPartial || vault.list.pane != selection || vault.isGlobalSearch)
+                Button("Done") { stopSelecting() }
+            }
             ToolbarItemGroup(placement: .bottomBar) { bulkActions }
         } else {
             if isTrash {
@@ -187,7 +199,8 @@ struct ItemListScreen: View {
                 }
                 .disabled(movable.isEmpty)
                 Spacer()
-                Button("Move to Trash", systemImage: "trash", role: .destructive) { coordinator.trashPending = ids; stopSelecting() }
+                Button("Move to Trash", systemImage: "trash", role: .destructive) { coordinator.trashPending = ids }
+                    .accessibilityIdentifier("bulk.trash")
             }
         }
         .disabled(ids.isEmpty || vault.isReadOnly || vault.list.pane != selection || vault.isGlobalSearch || vault.list.isPartial)
@@ -224,7 +237,11 @@ struct ClearFilterButton: View {
 // MARK: - Rows
 
 /// Icon, name and subtitle at touch size.
-struct ItemRow: View {
+struct ItemRow: View, Equatable {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.loader === rhs.loader && lhs.row == rhs.row
+    }
+
     let row: ItemListRow
     let loader: FaviconLoader
 
@@ -244,6 +261,7 @@ struct ItemRow: View {
             }
         }
         .frame(minHeight: MobileMetrics.touchTarget)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 }
@@ -259,6 +277,22 @@ struct ItemLink: View {
             ItemRow(row: ItemListRow(item: item, orgName: nil), loader: coordinator.container.faviconLoader)
         }
         .contextMenu { ItemActionsMenu(vault: vault, item: item) }
+    }
+}
+
+/// Removing a shortcut never deletes the underlying vault item.
+struct RecentlyUsedLink: View {
+    let vault: VaultBrowserViewModel
+    let item: VaultItem
+
+    var body: some View {
+        ItemLink(vault: vault, item: item)
+            .swipeActions {
+                Button("Remove", systemImage: "clock.badge.xmark", role: .destructive) {
+                    vault.removeRecentlyUsed(item.id)
+                }
+                .accessibilityLabel("Remove from Recently Used")
+            }
     }
 }
 
@@ -326,23 +360,58 @@ private struct ItemRowActions: ViewModifier {
 
 // MARK: - Codes
 
-/// One-time codes with their countdown. Only rows on screen compute a code.
+/// During a flick, collect row appearances without invalidating the entire list
+/// for every individual ID. No item content or code is retained here.
+@MainActor
+final class CodeRowVisibility: ObservableObject {
+    @Published private(set) var settled: [String] = []
+    private var pending: Set<String> = []
+    private var flush: Task<Void, Never>?
+    private var deadline = ContinuousClock.now
+
+    func update(_ id: String, visible: Bool) {
+        if visible {
+            guard pending.insert(id).inserted else { return }
+        } else {
+            guard pending.remove(id) != nil else { return }
+        }
+        deadline = .now + .milliseconds(100)
+        guard flush == nil else { return }
+        flush = Task { [weak self] in
+            while let next = self?.deadline, next > .now {
+                do { try await Task.sleep(until: next, clock: .continuous) } catch { return }
+            }
+            guard let self, !Task.isCancelled else { return }
+            let ids = self.pending.sorted()
+            if ids != self.settled { self.settled = ids }
+            self.flush = nil
+        }
+    }
+
+    func reset() {
+        flush?.cancel()
+        flush = nil
+        pending.removeAll()
+        if !settled.isEmpty { settled = [] }
+    }
+}
+
+// Own both publishers without subscribing the List to every visible-set or code change.
+@MainActor
+private final class CodesSession: ObservableObject {
+    let codes: TOTPCodesViewModel
+    let visibility = CodeRowVisibility()
+    init(_ codes: TOTPCodesViewModel) { self.codes = codes }
+}
+
 private struct CodesList: View {
     @ObservedObject var vault: VaultBrowserViewModel
-    @StateObject private var codes: TOTPCodesViewModel
-    @State private var visible: Set<String> = []
+    @StateObject private var session: CodesSession
     @Environment(VaultCoordinator.self) private var coordinator
-    @Environment(\.scenePhase) private var phase
 
     init(vault: VaultBrowserViewModel, codes: @escaping () -> TOTPCodesViewModel) {
         self.vault = vault
-        _codes = StateObject(wrappedValue: codes())
-    }
-
-    /// Re-prompt items and hidden-password collections never get a code in the list.
-    private var tracked: [VaultItem] {
-        visible.sorted().compactMap { vault.list.rowsByID[$0] }
-            .filter { $0.permissions.viewSecrets && $0.item.reprompt == 0 }.map(\.item)
+        _session = StateObject(wrappedValue: CodesSession(codes()))
     }
 
     var body: some View {
@@ -355,11 +424,11 @@ private struct CodesList: View {
                     ForEach(vault.list.sections) { section in
                         ForEach(section.rows) { row in
                             VStack(alignment: .leading, spacing: Spacing.headerGap) {
-                                NavigationLink(value: VaultRoute.item(row.id)) { ItemRow(row: row, loader: coordinator.container.faviconLoader) }
-                                code(row)
+                                NavigationLink(value: VaultRoute.item(row.id)) { ItemRow(row: row, loader: coordinator.container.faviconLoader).equatable() }
+                                CodeValue(row: row, vault: vault, codes: session.codes)
                             }
-                            .onAppear { visible.insert(row.id) }
-                            .onDisappear { visible.remove(row.id) }
+                            .onAppear { session.visibility.update(row.id, visible: true) }
+                            .onDisappear { session.visibility.update(row.id, visible: false) }
                         }
                     }
                 }
@@ -367,16 +436,43 @@ private struct CodesList: View {
                 .refreshable { await vault.syncNow() }
             }
         }
-        .task(id: tracked) {
-            // Scrolling changes the visible set many times a second; settle first.
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-            codes.setVisible(phase == .active, items: tracked)
+        .background {
+            CodeTracking(vault: vault, visibility: session.visibility, codes: session.codes)
         }
-        .onChange(of: phase) { _, phase in if phase == .active { codes.start(items: tracked) } else { codes.stop() } }
-        .onDisappear { codes.stop() }
+    }
+}
+
+private struct CodeTracking: View {
+    @ObservedObject var vault: VaultBrowserViewModel
+    @ObservedObject var visibility: CodeRowVisibility
+    let codes: TOTPCodesViewModel
+    @Environment(\.scenePhase) private var phase
+
+    /// Re-prompt items and hidden-password collections never get a code in the list.
+    private var tracked: [VaultItem] {
+        visibility.settled.compactMap { vault.list.rowsByID[$0] }
+            .filter { $0.permissions.viewSecrets && $0.item.reprompt == 0 }.map(\.item)
     }
 
-    @ViewBuilder private func code(_ row: ItemListRow) -> some View {
+    var body: some View {
+        let items = tracked
+        Color.clear
+            .allowsHitTesting(false)
+            .task(id: items) {
+                guard !Task.isCancelled else { return }
+                codes.setVisible(phase == .active, items: items)
+            }
+            .onChange(of: phase) { _, phase in codes.setVisible(phase == .active, items: items) }
+            .onDisappear { visibility.reset(); codes.stop() }
+    }
+}
+
+private struct CodeValue: View {
+    let row: ItemListRow
+    let vault: VaultBrowserViewModel
+    @ObservedObject var codes: TOTPCodesViewModel
+
+    var body: some View {
         if !row.permissions.viewSecrets {
             Label(ItemPermissions.hiddenSecretsReason, systemImage: "eye.slash").font(.footnote).foregroundStyle(.secondary)
         } else if row.item.reprompt != 0 {

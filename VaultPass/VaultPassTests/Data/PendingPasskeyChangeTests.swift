@@ -1,4 +1,5 @@
 import XCTest
+import AuthenticationServices
 import Darwin
 @testable import VaultPass
 
@@ -322,6 +323,147 @@ final class PendingPasskeyChangeTests: XCTestCase {
         let remaining = try await queue.records()
         XCTAssertEqual(remaining.count, 1)
         XCTAssertEqual(remaining.first?.failureReason, "rejected")
+    }
+
+    func testPasswordSurvivesLockAndForeignSyncUntilOwnerSignsOut() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = EncryptedVaultCache(location: Location(directory: directory))
+        let queue = await cache.pendingPasskeyQueue()
+        let keys = CryptoKeys(encryptionKey: Data(repeating: 1, count: 32), macKey: Data(repeating: 2, count: 32))
+        let draft = try AutoFillPasswordDraft.make(
+            service: ASCredentialServiceIdentifier(identifier: "example.com", type: .domain),
+            credential: ASPasswordCredential(user: "fixture", password: "test-password"))
+        let cipher = try CipherMapper().toRawCipher(draft, encryptedWith: keys)
+        try await queue.enqueue(cipher: cipher, credentialID: Data(cipher.id.utf8), kind: .passwordAdded,
+                                expectedGeneration: Data(), isNewCipher: true, accountID: "owner")
+        let jobs = try await queue.records()
+        let job = try XCTUnwrap(jobs.first)
+        let api = MockVaultPassAPIClient()
+        let consumer = PendingPasskeyChangeConsumer(queue: queue)
+        api.createCipherShouldThrow = URLError(.notConnectedToInternet)
+        let offline = try await consumer.drain(api: api, keys: keys, orgKeys: [:], accountID: "owner", validateSession: {})
+        XCTAssertTrue(offline.retryPending)
+        let attempt = try await queue.createAttemptState(job.id)
+        XCTAssertNil(attempt)
+        try await queue.recordCreateAttempt(job.id)
+        try await cache.revokeCredentials()
+        let stale = try await queue.acknowledge(job)
+        XCTAssertFalse(stale)
+        let foreign = try await consumer.drain(api: api, keys: keys, orgKeys: [:], accountID: "other", validateSession: {})
+        XCTAssertEqual(foreign.drainedCount, 0)
+        let retained = try await queue.createAttemptState(job.id)
+        XCTAssertEqual(retained, 0)
+        let unresolved = try await consumer.drain(api: api, keys: keys, orgKeys: [:], accountID: "owner", validateSession: {})
+        XCTAssertEqual(unresolved.issues.first?.reason, PendingPasskeyIssue.unconfirmedPassword)
+        try await cache.wipe(accountID: "other")
+        let hidden = try await queue.failedIssues(accountID: "other")
+        XCTAssertTrue(hidden.isEmpty)
+        try await queue.retryPassword(job.id, accountID: "owner")
+        let ready = try await queue.records()
+        XCTAssertEqual(ready.first?.id, job.id)
+        XCTAssertNil(ready.first?.failureReason)
+        let cleared = try await queue.createAttemptState(job.id)
+        XCTAssertNil(cleared)
+        try await cache.wipe(accountID: "owner")
+        let remaining = try await queue.records()
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
+    func testPasswordSaveRequiresSessionAndReconcilesLostCreateWithoutUpdating() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = EncryptedVaultCache(location: Location(directory: directory))
+        let queue = await cache.pendingPasskeyQueue()
+        let keys = CryptoKeys(encryptionKey: Data(repeating: 1, count: 32), macKey: Data(repeating: 2, count: 32))
+        let keychain = MockKeychainService()
+        let biometric = MockBiometricKeychainService()
+        keychain.seed(key: KeychainKey.activeUserId, value: "account")
+        try biometric.writeBiometric(data: keys.toData(), key: KeychainKey.biometricVaultKey("account"))
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "profile": ["id": "account", "email": "user@example.com", "key": "unused"],
+            "ciphers": [] as [String]
+        ])
+        try await cache.write(.init(accountID: "account", revisionDate: Date(), payload: payload))
+        let vault = OfflineCredentialVault(keychain: keychain, biometric: biometric, cache: cache)
+        let draft = try AutoFillPasswordDraft.make(
+            service: ASCredentialServiceIdentifier(identifier: "example.com", type: .domain),
+            credential: ASPasswordCredential(user: "test-user", password: "test-password"))
+        do {
+            try await vault.savePassword(draft)
+            XCTFail("Locked save succeeded")
+        } catch OfflineCredentialError.unavailable {}
+        _ = try await vault.unlockWithBiometrics(scope: .all)
+        try await vault.savePassword(draft)
+        let records = try await queue.records()
+        XCTAssertEqual(records.count, 1)
+        let record = try XCTUnwrap(records.first)
+        XCTAssertEqual(record.kind, .passwordAdded)
+        XCTAssertTrue(record.filename.hasSuffix(".password"))
+        XCTAssertEqual(record.isNewCipher, true)
+        XCTAssertEqual(record.accountID, "account")
+        XCTAssertNotEqual(record.cipherId, draft.id)
+        let encoded = String(decoding: record.encryptedCipher, as: UTF8.self)
+        for value in ["test-user", "test-password", "example.com"] {
+            XCTAssertFalse(encoded.contains(value))
+        }
+        let target = try JSONDecoder().decode(RawCipher.self, from: record.encryptedCipher)
+        let independent = try CipherMapper().toRawCipher(draft, encryptedWith: keys)
+        XCTAssertFalse(PendingPasskeyChange.matchesPassword(target, independent))
+        do {
+            try await queue.enqueue(cipher: target, credentialID: record.credentialID, kind: .passwordAdded,
+                                    expectedGeneration: Data(), isNewCipher: false, accountID: "account")
+            XCTFail("Password update entered the create-only queue")
+        } catch PendingPasskeyChangeError.invalidPayload {}
+        let password = try XCTUnwrap(target.login?.password)
+        XCTAssertEqual(try EncString(string: password).decrypt(keys: keys), Data("test-password".utf8))
+        let api = MockVaultPassAPIClient()
+        let consumer = PendingPasskeyChangeConsumer(queue: queue)
+        api.createCipherShouldThrow = URLError(.timedOut)
+        let first = try await consumer.drain(api: api, keys: keys, orgKeys: [:], accountID: "account", validateSession: {})
+        XCTAssertTrue(first.retryPending)
+        var server = try XCTUnwrap(JSONSerialization.jsonObject(with: record.encryptedCipher) as? [String: Any])
+        server["id"] = "server"
+        let created = try JSONDecoder().decode(RawCipher.self, from: JSONSerialization.data(withJSONObject: server))
+        let base = try await api.fetchSync()
+        api.syncResponse = SyncResponse(profile: base.profile, ciphers: [created], folders: [])
+        api.createCipherShouldThrow = nil
+        let retry = try await consumer.drain(api: api, keys: keys, orgKeys: [:], accountID: "account", validateSession: {})
+        XCTAssertEqual(retry.drainedCount, 1)
+
+        // A crash between receipt persistence and acknowledgement must never lead to a PUT.
+        try await vault.savePassword(draft)
+        let next = try await queue.records()
+        let second = try XCTUnwrap(next.first)
+        XCTAssertNotEqual(second.cipherId, record.cipherId)
+        try await queue.recordCreatedCipherID("server", for: second.cipherId)
+        let recovered = try await consumer.drain(api: api, keys: keys, orgKeys: [:], accountID: "account", validateSession: {})
+        XCTAssertEqual(recovered.drainedCount, 1)
+        XCTAssertEqual(api.createCipherCallCount, 1)
+        XCTAssertEqual(api.updateCipherCallCount, 0)
+
+        // An unrelated or re-encrypted server login cannot prove a POST failed.
+        try await vault.savePassword(draft)
+        let pending = try await queue.records()
+        let uncertain = try XCTUnwrap(pending.first)
+        try await queue.recordCreateAttempt(uncertain.id)
+        let unresolved = try await consumer.drain(api: api, keys: keys, orgKeys: [:], accountID: "account", validateSession: {})
+        XCTAssertEqual(unresolved.issues.first?.id, uncertain.id)
+        XCTAssertEqual(api.createCipherCallCount, 1)
+        do {
+            try await queue.discard(uncertain.id, accountID: "other")
+            XCTFail("A different account discarded the pending login")
+        } catch PendingPasskeyChangeError.revoked {}
+        try await queue.discard(uncertain.id, accountID: "account")
+        let afterDiscard = try await queue.records()
+        XCTAssertTrue(afterDiscard.isEmpty)
+        try await cache.revokeCredentials()
+        do {
+            try await vault.savePassword(draft)
+            XCTFail("Revoked save succeeded")
+        } catch OfflineCredentialError.sessionExpired {}
+        let remaining = try await queue.records()
+        XCTAssertTrue(remaining.isEmpty)
     }
 
     func testLostCreateResponseReconcilesBeforeRetryAndRetains4xx() async throws {

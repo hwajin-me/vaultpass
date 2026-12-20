@@ -1110,7 +1110,9 @@ final class SafariPopoverModel {
     @discardableResult
     private func send(_ values: [String: String], to snapshot: SafariPageSnapshot, target: Target, session: UInt64,
                       rereads: Bool = false) async throws -> SentFill {
-        switch SafariPageAnalysis.plan(values: values, snapshot: snapshot) {
+        let plan = await SafariPageAnalysis.makePlan(values: values, snapshot: snapshot)
+        try ensureLive(session)
+        switch plan {
         case .nothing where rereads: throw StaleSnapshot(status: "nothing to fill")
         case .nothing: throw FillProblem(text: "Nothing was filled: no visible matching fields here, or the page changed.")
         case .ambiguous:

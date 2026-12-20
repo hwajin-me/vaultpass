@@ -159,3 +159,25 @@ final class FaviconLoaderTests: XCTestCase {
         XCTAssertFalse(result)
     }
 }
+
+extension FaviconLoaderTests {
+    func testFastScrollCancelsMissAndReturningRowUsesMemory() async {
+        let loader = makeLoader()
+        await loader.setServer(ServerEnvironment(base: URL(string: "https://vault.example.org")!))
+        let flick = Task { await loader.favicon(for: "example.org", deferMiss: true) }
+        flick.cancel()
+        _ = await flick.value
+        XCTAssertTrue(requested.withLock { $0.isEmpty })
+        let initial = await loader.favicon(for: "example.org", deferMiss: true)
+        let cached = await loader.favicon(for: "example.org", deferMiss: true)
+        XCTAssertNotNil(initial)
+        XCTAssertTrue(initial === cached)
+        XCTAssertEqual(requested.withLock { $0.count }, 1)
+    }
+}
+
+extension FaviconLoaderTests {
+    func testIconSessionStoresNoHTTPResponsesOnDisk() {
+        XCTAssertNil(FaviconLoader.defaultSession.configuration.urlCache)
+    }
+}

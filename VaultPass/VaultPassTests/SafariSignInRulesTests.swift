@@ -166,6 +166,7 @@ final class SafariSignInRulesTests: XCTestCase {
             ("使用谷歌登录", .google), ("Continuer avec Facebook", .facebook), ("Sign in with X", .x), ("Twitterでログイン", .x),
             ("Continuar con LinkedIn", .linkedin), ("Sign in with Slack", .slack), ("Entrar com Discord", .discord),
             ("Yahoo! JAPAN IDでログイン", .yahooJapan), ("Log in with PayPal", .paypal), ("Accedi con Amazon", .amazon), ("Log in with Okta", .okta),
+            ("네이버로 로그인", .naver), ("Sign in with NAVER", .naver), ("카카오로 로그인", .kakao),
             ("토스로 로그인", .toss), ("PASS 인증하기", .pass), ("Sign in with SSO", .sso), ("Use single sign-on", .sso), ("シングルサインオン", .sso),
         ]
         for (label, provider) in labels {
@@ -246,6 +247,7 @@ final class SafariSignInRulesTests: XCTestCase {
     }
 
     func testPasskeyOffers() {
+        XCTAssertEqual(offer { $0.field("text", autocomplete: "USERNAME WebAuthn") }.passkey, .autofill)
         XCTAssertEqual(offer { $0.field("text", autocomplete: "username webauthn") }.passkey, .autofill)
         for label in ["Sign in with a passkey", "패스키로 로그인", "パスキーでログイン", "使用通行密钥登录"] {
             XCTAssertEqual(offer { $0.control(label) }.passkey, .button, label)

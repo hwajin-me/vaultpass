@@ -44,7 +44,7 @@ enum Typography {
     /// Small label rendered above a field value.
     static var fieldLabel: Font {
         #if os(iOS)
-        .footnote
+        .footnote.weight(.medium)
         #else
         InterfaceAppearance.font(.subheadline, points: 11)
         #endif
@@ -119,8 +119,6 @@ enum Spacing {
     static var pageTop: CGFloat { InterfaceAppearance.points(20) }
     /// Bottom padding below the item title before the first section card.
     static var pageHeaderBottom: CGFloat { InterfaceAppearance.points(8) }
-    /// Height of the fade at the top of the item list, where rows scroll under the toolbar.
-    static var listTopFade: CGFloat { InterfaceAppearance.points(20) }
     /// Vertical padding above a section card (between cards or from the top).
     static var cardTop: CGFloat { InterfaceAppearance.points(8) }
     /// Vertical padding below a section card. Equal to `cardTop`, so two cards read as one page
@@ -134,7 +132,7 @@ enum Spacing {
     /// `rowVertical` there would count twice.
     static var formRowVertical: CGFloat {
         #if os(iOS)
-        8
+        0 // Grouped forms already inset the content on both sides of each row.
         #else
         InterfaceAppearance.points(1)
         #endif
@@ -142,7 +140,7 @@ enum Spacing {
     /// Space between a field label and its value, shared by detail and edit rows.
     static var fieldLabelGap: CGFloat {
         #if os(iOS)
-        6
+        3
         #else
         compact
         #endif
@@ -245,9 +243,6 @@ nonisolated enum SecretDisplay {
 
 /// Dimensions shared by native form accessories; controls otherwise size to system metrics.
 enum ControlMetrics {
-    /// Width kept clear of the item list's top fade so the overlay scroller stays fully visible.
-    /// Not scaled: the system draws the scroller at a fixed size.
-    static let overlayScrollerWidth: CGFloat = 16
     /// Main window minimum: sidebar, list and a readable detail pane side by side.
     static var mainWindowMinWidth: CGFloat { InterfaceAppearance.points(900) }
     static var mainWindowMinHeight: CGFloat { InterfaceAppearance.points(560) }
@@ -306,6 +301,8 @@ enum ControlMetrics {
     /// Full-window progress (first sync).
     static var progressWindowMinWidth: CGFloat { InterfaceAppearance.points(480) }
     static var progressWindowMinHeight: CGFloat { InterfaceAppearance.points(320) }
+    /// Minimum height of a letter ("A") between groups of the item list.
+    static var listLetterMinHeight: CGFloat { InterfaceAppearance.points(20) }
     /// Item list rows hold a 26 pt icon plus two text lines.
     static var listRowMinHeight: CGFloat { InterfaceAppearance.listPoints(44) }
     /// Middle column. Codes rows carry name, code and countdown on one line, so they need more.
@@ -925,7 +922,7 @@ extension Spacing {
     /// The real app icon at the top of the lock-screen stack.
     static var lockIconSize: CGFloat { InterfaceAppearance.points(96) }
     /// Width of the pill field, the Touch ID button and the sign-in group.
-    static var lockFieldWidth: CGFloat { InterfaceAppearance.points(280) }
+    static var lockFieldWidth: CGFloat { authContentWidth }
     /// Height of the pill field (control size large).
     static var lockFieldHeight: CGFloat { InterfaceAppearance.points(36) }
     /// Inner leading padding of the pill field and of the grouped sign-in rows.
@@ -935,9 +932,9 @@ extension Spacing {
     /// Space between the submit arrow and the field's trailing edge.
     static var lockSubmitInset: CGFloat { InterfaceAppearance.points(5) }
     /// Corner radius of the grouped sign-in fields.
-    static var lockGroupCornerRadius: CGFloat { InterfaceAppearance.points(10) }
+    static var lockGroupCornerRadius: CGFloat { lockFieldHeight / 2 }
     /// Height of one grouped sign-in row.
-    static var lockGroupRowHeight: CGFloat { InterfaceAppearance.points(34) }
+    static var lockGroupRowHeight: CGFloat { lockFieldHeight }
     /// Avatar in the account line under the lock title.
     static var lockAvatarSize: CGFloat { InterfaceAppearance.points(20) }
     /// How far the field moves sideways when a password is rejected.

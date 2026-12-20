@@ -13,18 +13,19 @@ struct SafariDisplaySettingsSection: View {
     private let extensionID = "us.myong.vaultpass.safari"
 
     private func refreshExtensionState() {
-        SFSafariExtensionManager.getStateOfSafariExtension(withIdentifier: extensionID) { state, error in
-            Task { @MainActor in
-                extensionStatus = error != nil ? "Status unavailable" : (state?.isEnabled == true ? "Enabled" : "Disabled")
-            }
+        // SafariServices sometimes replies on its XPC queue despite the SDK's UI actor
+        // annotation. Define the callback independently so it does not inherit that isolation.
+        let receive: @Sendable (SFSafariExtensionState?, Error?) -> Void = { state, error in
+            let status = error != nil ? "Status unavailable" : (state?.isEnabled == true ? "Enabled" : "Disabled")
+            Task { @MainActor in extensionStatus = status }
         }
+        SFSafariExtensionManager.getStateOfSafariExtension(withIdentifier: extensionID, completionHandler: receive)
     }
 
     private func openExtensionSettings() {
-        SFSafariApplication.showPreferencesForExtension(withIdentifier: extensionID) { error in
-            Task { @MainActor in
-                settingsError = error == nil ? nil : "Safari settings could not be opened. Open Safari → Settings → Extensions."
-            }
+        SFSafariApplication.showPreferencesForExtension(withIdentifier: extensionID) { @Sendable error in
+            let message = error == nil ? nil : "Safari settings could not be opened. Open Safari → Settings → Extensions."
+            Task { @MainActor in settingsError = message }
         }
     }
 

@@ -58,7 +58,11 @@ import os
         let failure: (any Error)? = await withCheckedContinuation { done in
             SFSafariApplication.dispatchMessage(withName: PendingOpenFill.messageName,
                                                 toExtensionWithIdentifier: PendingOpenFill.extensionIdentifier,
-                                                userInfo: ["itemID": item.id, "url": url.absoluteString]) { done.resume(returning: $0) }
+                                                userInfo: ["itemID": item.id, "url": url.absoluteString]) { @Sendable error in
+                // SafariServices replies on its XPC queue. Without @Sendable the closure would
+                // be main-actor isolated and trap there (the crash of build 13).
+                done.resume(returning: error)
+            }
         }
         guard let failure else {
             // The extension opens the tab; Safari comes to the front so the user sees it fill.

@@ -233,16 +233,34 @@ final class UnlockViewModel: ObservableObject {
         biometricContextVersion += 1
     }
 
+    /// Arms Touch ID again after the app became active, the Mac woke or its screen was unlocked.
+    ///
+    /// The unlock screen often appears while nobody can use the sensor (locked on sleep, with the
+    /// lid closed, or in the background). Touch ID was then unavailable or its evaluation dead, and
+    /// nothing tried again, so a correctly set up Touch ID seemed to be off.
+    func resumeBiometrics() {
+        guard !invalidated, !unlockInProgress, flowState == .unlock, embeddedBiometric != nil else { return }
+        if biometricTask == nil {
+            rearmBiometrics()
+        } else {
+            // Ends the waiting evaluation as a cancellation, which arms a fresh context. One that
+            // has just succeeded still unlocks: the attempt is not superseded.
+            biometricContext.invalidate()
+        }
+    }
+
     /// Called when the user accepts the enrollment prompt.
     func confirmEnrollBiometric() {
         guard !invalidated, sessionTask == nil else { return }
         sessionTask = Task {
             do {
                 try await auth.enableBiometricUnlock()
+                AppDefaults.store.set(true, forKey: "biometricEnrollmentPromptShown")
             } catch {
+                // Not marked as shown: the user said yes, so the next password unlock asks again
+                // instead of leaving Touch ID off without a word.
                 logger.error("Enable biometric unlock failed: \(error.localizedDescription, privacy: .public)")
             }
-            AppDefaults.store.set(true, forKey: "biometricEnrollmentPromptShown")
             showEnrollmentPrompt = false
             await performSync()
         }
@@ -323,6 +341,12 @@ final class UnlockViewModel: ObservableObject {
             case .biometryLockout:
                 // Locked out — show the error, stop re-arming.
                 errorMessage = laError.localizedDescription
+            #if os(macOS)
+            case .notInteractive:
+                // Nobody can answer now; `resumeBiometrics` arms it when the app is back. Trying
+                // again at once would only repeat this failure in a loop.
+                break
+            #endif
             default:
                 // Cancellation or a transient failure — re-arm silently with a new context.
                 rearmAfterCancel(embedded: embedded)

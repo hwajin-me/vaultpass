@@ -168,13 +168,20 @@ struct TOTPCodeRowView: View {
         }
     }
 
+    @ViewBuilder
     private func digits(_ code: TOTPCode, warns: Bool) -> some View {
+        // Selectable in the detail card only: selectable text costs a text view per row, which
+        // made the Codes list stutter, and there a click selects the row anyway.
+        if label == nil { digitsText(code, warns: warns) }
+        else { digitsText(code, warns: warns).textSelection(.enabled) }
+    }
+
+    private func digitsText(_ code: TOTPCode, warns: Bool) -> some View {
         Text(code.grouped)
             // Larger in the detail card (where `label` is set); tabular digits in both places.
             .font(label == nil ? Typography.fieldValue.monospacedDigit() : Typography.codeHero)
             .fontWeight(warns ? .semibold : nil)
             .foregroundStyle(warns ? Color.orange : Color.primary)
-            .textSelection(.enabled)
             // Never wrap: an 8-digit code split over two lines reads as two numbers.
             .lineLimit(1)
             .fixedSize()
@@ -283,12 +290,12 @@ struct VaultListSkeleton: View {
         List(0..<10, id: \.self) { index in
             #if os(iOS)
             VStack(alignment: .leading, spacing: Spacing.headerGap) {
-                identity(index).frame(minHeight: MobileMetrics.touchTarget)
+                VaultSkeletonIdentity(index: index).frame(minHeight: MobileMetrics.touchTarget)
                 if showsCodes { CodeRowSkeleton() }
             }
             #else
             HStack(spacing: Spacing.itemRowGap) {
-                identity(index)
+                VaultSkeletonIdentity(index: index)
                 if showsCodes { CodeRowSkeleton().fixedSize() }
             }
             .frame(minHeight: ControlMetrics.listRowMinHeight)
@@ -304,8 +311,12 @@ struct VaultListSkeleton: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Loading Items…")
     }
+}
 
-    private func identity(_ index: Int) -> some View {
+struct VaultSkeletonIdentity: View {
+    let index: Int
+
+    var body: some View {
         #if os(iOS)
         let size = MobileMetrics.listIcon
         let gap = MobileMetrics.rowGap

@@ -67,6 +67,66 @@ final class SafariPageAnalysisTests: XCTestCase {
         XCTAssertNil(SafariPageAnalysis.classify(autocomplete: "", hint: "confirm password", type: "password"))
     }
 
+    func testPartialKoreanIdentifierRequiresExactPair() {
+        let fields = [F.field(0, name: "jumin1", label: "주민등록번호", maxLength: 6),
+                      F.field(1, type: "password", name: "jumin2", label: "주민등록번호", maxLength: 1)]
+        for synthetic in ["000000-0000000", "000000-0"] {
+            let plan = SafariPageAnalysis.plan(values: ["kr-rrn": synthetic], snapshot: F.page(fields))
+            XCTAssertEqual(F.assignments(plan), [0: "000000", 1: "0"])
+        }
+        for label in ["주민번호 뒷자리", "주민등록번호", "인증번호"] {
+            let single = F.page([F.field(0, label: label, maxLength: 7)])
+            XCTAssertTrue(F.assignments(SafariPageAnalysis.plan(values: ["kr-rrn": "000000-0123456"], snapshot: single)).isEmpty)
+        }
+        let explicit = F.page([F.field(0, label: "주민번호 앞 6자리 + 뒤 1자리", maxLength: 7)])
+        XCTAssertEqual(F.assignments(SafariPageAnalysis.plan(values: ["kr-rrn": "000000-0123456"], snapshot: explicit)), [0: "0000000"])
+        var wrong = fields
+        wrong[1].maxLength = 2
+        XCTAssertTrue(F.assignments(SafariPageAnalysis.plan(values: ["kr-rrn": "000000-0000000"], snapshot: F.page(wrong))).isEmpty)
+        wrong = fields
+        wrong[1].form = 1
+        XCTAssertTrue(F.assignments(SafariPageAnalysis.plan(values: ["kr-rrn": "000000-0000000"], snapshot: F.page(wrong, formCount: 2))).isEmpty)
+    }
+
+    func testPhoneWithAndWithoutKoreanCallingCode() {
+        let boxes = [3, 4, 4].enumerated().map { F.field($0.offset, type: "tel", autocomplete: "tel", maxLength: $0.element) }
+        for (digits, expected) in [("01012345678", ["010", "1234", "5678"]), ("1012345678", ["10", "1234", "5678"]),
+                                   ("0212345678", ["02", "1234", "5678"]), ("212345678", ["2", "1234", "5678"])] {
+            XCTAssertEqual(SafariPageAnalysis.phoneParts(boxes, digits: digits, values: ["tel-country-code": "+82"]), expected)
+        }
+    }
+
+    func testSplitCardWithFullExpiryAndMixedCaseTokens() {
+        var boxes = (0..<4).map { F.field($0, autocomplete: "cc-number", maxLength: 4) }
+        boxes.append(F.field(4, autocomplete: "SECTION-buy CC-EXP-MONTH"))
+        boxes.append(F.field(5, autocomplete: "cc-exp-year", maxLength: 4))
+        let values = ["cc-number": "4111111111111111", "cc-exp-month": "3", "cc-exp-year": "31"]
+        XCTAssertEqual(F.assignments(SafariPageAnalysis.plan(values: values, snapshot: F.page(boxes))),
+                       [0: "4111", 1: "1111", 2: "1111", 3: "1111", 4: "03", 5: "2031"])
+    }
+
+    func testNaverIDAndNonLoginIdentifiers() {
+        var user = F.field(0, name: "id")
+        user.ariaLabel = "아이디"
+        XCTAssertTrue(SafariSignInRules.isUser(user))
+        XCTAssertFalse(SafariSignInRules.isUser(F.field(0, name: "id", label: "주문 번호")))
+        XCTAssertFalse(SafariSignInRules.isUser(F.field(0, name: "search", label: "아이디")))
+    }
+
+    func testRepeatedHeadingProfile() {
+        let fields = (0..<40).map { i in
+            var field = F.field(i, autocomplete: ["given-name", "family-name", "email", "address-line1"][i % 4])
+            field.heading = "Shipping address and contact information"
+            field.legend = "Delivery information"
+            return field
+        }
+        let page = F.page(fields)
+        _ = SafariPageAnalysis.matches(page)
+        let start = ContinuousClock.now
+        for _ in 0..<20 { XCTAssertEqual(SafariPageAnalysis.matches(page).count, fields.count) }
+        print("SAFARI_40X20", start.duration(to: .now))
+    }
+
     func testLoginFillsUsernameAndPassword() {
         let page = F.page([F.field(0, autocomplete: "username", name: "user"),
                            F.field(1, type: "password", autocomplete: "current-password", name: "password")])
@@ -232,6 +292,13 @@ final class SafariStreetAddressTests: XCTestCase {
         XCTAssertEqual(out["address-line1"], "1 Main St")
         XCTAssertNil(out["address-line2"])
         XCTAssertNil(out["address-line3"])
+    }
+
+    func testDetailOnlyAddressNeverReceivesStreet() {
+        let address = ["address-line1": "서울시 예시로 1", "address-line2": "101호"]
+        XCTAssertEqual(street(address, boxes: ["address-line2"])["address-line2"], "101호")
+        XCTAssertNil(street(["address-line1": "Street"], boxes: ["address-line2"])["address-line2"])
+        XCTAssertEqual(street(["address-line2": "Unit"], boxes: ["address-line2"])["address-line2"], "Unit")
     }
 
     func testKoreanRoadAddressThenDetail() {

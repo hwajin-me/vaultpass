@@ -588,6 +588,9 @@ nonisolated enum SafariSignInRules {
         let auto = field.autocomplete.lowercased()
         if auto.contains(#/\b(username|email)\b/#) || field.type == "email" { return true }
         let hint = [field.name, field.idAttribute, field.ariaLabel].joined(separator: " ").lowercased()
+        if !hint.contains("search"), [field.label, field.ariaLabel, field.placeholder].contains(where: {
+            ["아이디", "로그인 아이디", "이메일 또는 아이디", "아이디 또는 이메일"].contains($0.trimmingCharacters(in: .whitespacesAndNewlines))
+        }) { return true }
         return !hint.contains("search") && hint.contains(#/(user|login|email|identifier|account|mail|phone|loginfmt|session\[)/#)
     }
 
@@ -960,7 +963,7 @@ nonisolated struct SafariPageOffer: Equatable, Sendable {
 
     private static func passkey(_ snapshot: SafariPageSnapshot) -> SafariPasskeyOffer? {
         let takesPasskeys = snapshot.fields.contains { field in
-            field.autocomplete.split(whereSeparator: \.isWhitespace).contains("webauthn") && SafariSignInRules.usable(field, in: snapshot)
+            field.autocomplete.lowercased().split(whereSeparator: \.isWhitespace).contains("webauthn") && SafariSignInRules.usable(field, in: snapshot)
         }
         if takesPasskeys { return .autofill }
         let hasButton = snapshot.controls.contains { control in

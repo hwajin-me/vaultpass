@@ -245,6 +245,11 @@ nonisolated enum SafariFillProjection {
         default: nil
         }
         let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if kind == "kr-rrn" {
+            let digits = trimmed.filter { !$0.isWhitespace && $0 != "-" }
+            guard [7, 13].contains(digits.count), digits.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            return String(digits.prefix(7))
+        }
         return trimmed.isEmpty ? nil : trimmed
     }
 
@@ -278,13 +283,13 @@ nonisolated enum SafariFillProjection {
     static func order(_ items: [VaultItem], origin: String, suggested: String?, recent: String?,
                       order: LoginOrder = SharedPreferences.loginOrder(), lastUsed: [String: Date] = LoginUsage.lastUsed(),
                       priorityFieldNames: [String] = FieldIntegrations.current.readNames(.priority),
-                      now: Date = Date()) -> [LoginMatchRanking.Ranked] {
+                      now: Date = Date(), listingMatches: [String: LoginURIMatch] = [:]) -> [LoginMatchRanking.Ranked] {
         // The item last used on this very origin (kept in memory by the session) beats the
         // shared last-used dates, which do not say where an item was used.
         var used = lastUsed
         if let recent { used[recent] = now }
         let ranked = LoginMatchRanking.rank(items, services: [origin], order: order, lastUsed: used,
-                                            priorityFieldNames: priorityFieldNames)
+                                            priorityFieldNames: priorityFieldNames, listingMatches: listingMatches)
         guard let suggested, let index = ranked.firstIndex(where: { $0.id == suggested }) else { return ranked }
         var result = ranked
         result.insert(result.remove(at: index), at: 0)
@@ -1037,6 +1042,15 @@ actor SafariFillSession {
     /// What a listing needs that depends only on the vault state and the target page, kept
     /// for the index it was made with; grants and order (recent, suggested) stay per request.
     private var listings: [ListingKey: Listing] = [:]
+    // One ordering only. Never retain grants, selected context or generated response data.
+    private struct Ordering {
+        let key: ListingKey
+        let order: LoginOrder
+        let usage: [String: Date]
+        let ranked: [LoginMatchRanking.Ranked]
+    }
+    private var lastOrdering: Ordering?
+    private(set) var orderingHits = 0
     /// Listings worked out so far; tests check that an unchanged vault reuses them.
     private(set) var listingsBuilt = 0
     private var hints: [Int: (hint: SignInHint, created: Date)] = [:]
@@ -1098,6 +1112,7 @@ actor SafariFillSession {
     }
     nonisolated struct Listing {
         let eligible: [VaultItem]
+        let matches: [String: LoginURIMatch]
         let links: [String: SafariFillProjection.SignIn]
         /// Row fields that depend on the item and the origin only, made when first shown.
         var rows: [String: [String: Any]] = [:]
@@ -1111,12 +1126,31 @@ actor SafariFillSession {
                              topOrigin: request.topOrigin, confirmHTTP: request.confirmHTTP, confirmFrame: request.confirmFrame)
         if let known = listings[key] { return (key, known) }
         // Another index or generation makes every kept listing stale.
-        if listings.keys.contains(where: { $0.index != key.index || $0.generation != generation }) || listings.count >= 64 {
+        if listings.keys.contains(where: { $0.index != key.index || $0.generation != generation }) {
             listings.removeAll()
+            lastOrdering = nil
+        } else if listings.count >= 64, let victim = listings.keys.first {
+            listings.removeValue(forKey: victim)
         }
-        let eligible = lookup.candidates(for: request, in: items).filter { SafariFillProjection.eligible($0, request: request) }
+        // Resolve each URI once for listing and ordering. Delivery still independently
+        // revalidates eligibility on the current item and origin.
+        var matches: [String: LoginURIMatch] = [:]
+        let eligible = lookup.candidates(for: request, in: items).filter { item in
+            guard request.kind == "login" || request.kind == "otp" else {
+                return SafariFillProjection.eligible(item, request: request)
+            }
+            guard item.reprompt == 0, !item.isDeleted, case .login(let login) = item.content,
+                  request.kind == "login" || SafariFillProjection.hasCode(login),
+                  let match = LoginMatchRanking.bestMatch(for: item, services: [request.origin]) else { return false }
+            matches[item.id] = match
+            return true
+        }
+        var total = listings.values.reduce(eligible.count) { $0 + $1.eligible.count }
+        while total > 30_000, let victim = listings.keys.first {
+            total -= listings.removeValue(forKey: victim)?.eligible.count ?? 0
+        }
         let links = request.kind == "login" ? signIns(for: eligible, index: lookup, items: items) : [:]
-        let made = Listing(eligible: eligible, links: links)
+        let made = Listing(eligible: eligible, matches: matches, links: links)
         listings[key] = made
         listingsBuilt += 1
         return (key, made)
@@ -1126,7 +1160,7 @@ actor SafariFillSession {
     func forget() {
         forgotten &+= 1
         grants.removeAll(); hints.removeAll(); lastUsed.removeAll(); tabLogins.removeAll()
-        memoryGeneration = nil; index = nil; indexRevision = nil; listings.removeAll()
+        memoryGeneration = nil; index = nil; indexRevision = nil; listings.removeAll(); lastOrdering = nil
     }
 
     func handlePending(_ data: Data, peerTrusted: Bool, generation: UInt64,
@@ -1261,7 +1295,7 @@ actor SafariFillSession {
             hints.removeAll(); lastUsed.removeAll(); tabLogins.removeAll(); memoryGeneration = generation
         }
         grants = grants.filter { $0.value.renewable > now && $0.value.generation == generation }
-        if generation != listings.keys.first?.generation { listings.removeAll() }
+        if generation != listings.keys.first?.generation { listings.removeAll(); lastOrdering = nil }
         hints = hints.filter { $0.value.hint.expires > now && $0.value.hint.generation == generation }
         tabLogins = tabLogins.filter { $0.value.expires > now }
         let recentKey = r.kind + " " + r.origin
@@ -1276,7 +1310,18 @@ actor SafariFillSession {
             // The tab decides first: the code page may be on another host of the same site.
             let justUsed = r.kind == "otp" ? tabLogins[tab]?.item : nil
             let recent = justUsed ?? lastUsed[recentKey] ?? (r.kind == "otp" ? lastUsed["login " + r.origin] : nil)
-            let matched = SafariFillProjection.order(eligible, origin: r.origin, suggested: suggested ?? justUsed, recent: recent)
+            let order = SharedPreferences.loginOrder()
+            let usage = LoginUsage.lastUsed()
+            let reusable = suggested == nil && recent == nil && eligible.count <= 30_000
+            let matched: [LoginMatchRanking.Ranked]
+            if reusable, let cached = lastOrdering, cached.key == key, cached.order == order, cached.usage == usage {
+                matched = cached.ranked
+                orderingHits &+= 1
+            } else {
+                matched = SafariFillProjection.order(eligible, origin: r.origin, suggested: suggested ?? justUsed,
+                                                     recent: recent, order: order, lastUsed: usage, listingMatches: kept.matches)
+                lastOrdering = reusable ? Ordering(key: key, order: order, usage: usage, ranked: matched) : nil
+            }
             // Only grants for rows that are listed are made: "only this context" also limits fills.
             let context = contexts?.order(for: r.context)
             let ordered = context.map { $0.apply(matched) } ?? matched

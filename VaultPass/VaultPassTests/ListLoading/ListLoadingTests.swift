@@ -58,3 +58,44 @@ final class ListLoadingTests: XCTestCase {
         XCTAssertNil(input.firstBatch(limit: 40), "Reversed ordering must build the complete order first")
     }
 }
+
+extension ListLoadingTests {
+    func testPaneReusesExactSourceAcrossOptionChangesAndRejectsStaleData() {
+        var cache = ItemListPaneCache()
+        var input = ItemListInput()
+        input.source.pane = .allItems
+        input.source.items = [VaultItem(id: "a", name: "First", isFavorite: false, isDeleted: false,
+            creationDate: .now, revisionDate: .now, content: .secureNote(SecureNoteContent(notes: nil, customFields: [])))]
+        cache.store(ItemListSnapshot(input), options: input.options, generation: cache.generation, revision: 1)
+        var reverse = input
+        reverse.options.descending = true
+        cache.store(ItemListSnapshot(reverse), options: reverse.options, generation: cache.generation, revision: 1)
+        XCTAssertNotNil(cache.reusable(for: input, revision: 1))
+        XCTAssertNotNil(cache.reusable(for: reverse, revision: 1))
+        XCTAssertNil(cache.reusable(for: input, revision: 2))
+        input.source.items[0] = input.source.items[0].with(isFavorite: true)
+        XCTAssertNil(cache.reusable(for: input, revision: 1))
+        cache.reset()
+        XCTAssertNil(cache.reusable(for: reverse, revision: 1))
+    }
+}
+
+extension ListLoadingTests {
+    func testUnchangedRefreshRestoresOnlyValidatedActivePanes() {
+        var cache = ItemListPaneCache()
+        var input = ItemListInput()
+        for pane in [SidebarSelection.allItems, .trash, .archive] {
+            input.source.pane = pane
+            cache.store(ItemListSnapshot(input), options: input.options, generation: cache.generation, revision: 7)
+        }
+        cache.beginRefresh()
+        XCTAssertNil(cache.snapshot(for: .allItems, options: input.options, revision: 7))
+        cache.endRefresh(revision: 7)
+        XCTAssertNotNil(cache.snapshot(for: .allItems, options: input.options, revision: 7))
+        XCTAssertNil(cache.snapshot(for: .trash, options: input.options, revision: 7))
+        XCTAssertNil(cache.snapshot(for: .archive, options: input.options, revision: 7))
+        cache.beginRefresh()
+        cache.endRefresh(revision: 8)
+        XCTAssertNil(cache.snapshot(for: .allItems, options: input.options, revision: 7))
+    }
+}

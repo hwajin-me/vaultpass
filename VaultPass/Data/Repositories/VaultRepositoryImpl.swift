@@ -140,13 +140,14 @@ actor VaultRepositoryImpl: VaultRepository {
         staleMutationIds.removeAll()
         ownSuccessors.removeAll()
         recordSyncedChanges(from: self.items, to: items, collections: collections)
+        let sameContext = folderStore == folders && organizationStore == organizations && collectionStore == collections
         self.items             = items
         self.folderStore       = folders
         self.organizationStore = organizations
         self.collectionStore   = collections
         self.lastSyncedAt      = syncedAt
         bulkChanged = false
-        buildIndexes()
+        buildIndexes(allowDelta: sameContext)
         logger.info("Vault populated: \(items.count) item(s), \(folders.count) folder(s), \(organizations.count) org(s), \(collections.count) collection(s)")
     }
 
@@ -189,6 +190,7 @@ actor VaultRepositoryImpl: VaultRepository {
         policyStore       = []
         URIMatchConfiguration.reset()
         lastSyncedAt      = nil
+        searchCache.removeAll()
         selectionIndex.removeAll()
         searchIndex.removeAll()
         // Decrypted history goes with the decrypted vault.
@@ -231,7 +233,9 @@ actor VaultRepositoryImpl: VaultRepository {
             bulkChanged = true
             return
         }
-        for change in selectionIndex.apply(changedIDs: ids, in: items) {
+        let changes = selectionIndex.apply(changedIDs: ids, in: items)
+        searchCache.changed(changes, index: searchIndex)
+        for change in changes {
             if let item = change.item {
                 guard searchIndex.update(item) else { return buildIndexes() }
             } else {
@@ -478,10 +482,14 @@ actor VaultRepositoryImpl: VaultRepository {
 
     /// Non-secret search text of every item; concealed values are never stored in it.
     var searchIndex = VaultSearchIndex()
+    var searchCache = VaultSearchCache()
 
-    private func buildIndexes() {
-        selectionIndex.rebuild(items: items, folders: folderStore, collections: collectionStore,
-                               organizations: organizationStore)
+    private func buildIndexes(allowDelta: Bool = false) {
+        let track = allowDelta && searchCache.count > 0 && searchIndex.integrationsRevision == FieldIntegrations.revision
+        let delta = selectionIndex.rebuild(items: items, folders: folderStore, collections: collectionStore,
+                                           organizations: organizationStore, trackChanges: track)
+        if let delta { searchCache.changed(delta, index: searchIndex) }
+        else { searchCache.removeAll() }
         // Re-indexes only items that changed; see `VaultSearchIndex.rebuild`.
         searchIndex.rebuild(items: items, folders: folderStore, collections: collectionStore,
                             organizations: organizationStore)

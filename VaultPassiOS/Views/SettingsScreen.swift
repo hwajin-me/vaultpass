@@ -13,6 +13,7 @@ struct SettingsScreen: View {
     @Environment(AccountSwitcherModel.self) private var accounts
     @State private var editingAccount: AccountSummary?
     @State private var signingOut: AccountSummary?
+    @State private var demo = false
 
     var body: some View {
         Form {
@@ -84,10 +85,15 @@ struct SettingsScreen: View {
                     Button("Sign Out…", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { signingOut = active }
                 }
             }
+            Section {
+                Button("Try Demo", systemImage: "play.circle") { demo = true }
+                    .accessibilityIdentifier("settings.demo")
+            } footer: { Text("Opens a sample vault. Your own items are not shown or changed.") }
             Section("About") { AboutRows() }
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
+        .fullScreenCover(isPresented: $demo) { ReviewDemoView() }
         .sheet(item: $editingAccount) { account in
             AccountNamesEditor(account: account, model: accounts)
         }

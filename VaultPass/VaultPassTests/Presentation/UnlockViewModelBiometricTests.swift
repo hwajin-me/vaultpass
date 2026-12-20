@@ -37,6 +37,31 @@ final class UnlockViewModelBiometricTests: XCTestCase {
         try await super.tearDown()
     }
 
+    /// The screen appeared while Touch ID could not be used; it must work once the Mac is back.
+    func testReturningToTheAppArmsTouchIDThatWasUnavailableBefore() async {
+        let provider = SuspendedBiometric()
+        sut = UnlockViewModel(auth: mockAuth, sync: mockSync, account: stubAccount, embeddedBiometric: provider)
+        mockAuth.stubbedBiometricUnlockAvailable = false
+        sut.triggerEmbeddedBiometricIfAvailable()
+        mockAuth.stubbedBiometricUnlockAvailable = true
+        let version = sut.biometricContextVersion
+        sut.resumeBiometrics()
+        XCTAssertEqual(sut.biometricContextVersion, version + 1, "the view arms every new version")
+        sut.triggerEmbeddedBiometricIfAvailable()
+        for _ in 0..<100 where !provider.started { await Task.yield() }
+        XCTAssertTrue(provider.started)
+        provider.finish()
+    }
+
+    func testReturningToTheAppDoesNotDisturbAPasswordUnlock() {
+        sut = UnlockViewModel(auth: mockAuth, sync: mockSync, account: stubAccount, embeddedBiometric: SuspendedBiometric())
+        sut.password = "password"
+        sut.unlock()
+        let version = sut.biometricContextVersion
+        sut.resumeBiometrics()
+        XCTAssertEqual(sut.biometricContextVersion, version)
+    }
+
     func testPasswordUnlockWhileBiometricRemainsSuspended() async {
         let biometric = SuspendedBiometric()
         mockAuth.stubbedBiometricUnlockAvailable = true

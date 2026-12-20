@@ -114,6 +114,29 @@ final class SafariPageScriptTests: XCTestCase {
         XCTAssertFalse(page.pageText.contains("secret-token"))
     }
 
+    /// Exercise the same unnamed form that the iOS Safari smoke test submits.
+    func testLocalQAFormFillAndReadForSave() async throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let html = try String(contentsOf: root.appendingPathComponent("Scripts/safari-login.html"), encoding: .utf8)
+        try await load(html)
+        let before = try await snapshot()
+        guard case .fill(let assignments) = SafariPageAnalysis.plan(
+            values: ["username": "ann", "current-password": "pw"], snapshot: before
+        ) else { return XCTFail("Expected the shared QA login form to be recognized") }
+        let fill = SafariFillCommand(document: before.document, sequence: before.sequence, assignments: assignments)
+        let replies = try await send(SafariPageMessage.fill, fill.payload)
+        XCTAssertEqual(replies.first?["status"]?.string, "ok")
+        let after = try await snapshot()
+        let read = try XCTUnwrap(SafariPageAnalysis.loginRead(after))
+        let command = SafariReadLoginCommand(document: after.document, sequence: after.sequence, elements: read.elements)
+        let result = try await send(SafariPageMessage.readLogin, command.payload)
+        XCTAssertEqual(result.first?["values"]?.array?.compactMap(\.string), ["ann", "pw"])
+        let submitted = try await webView.evaluateJavaScript(
+            "Array.from(new FormData(document.forms[0]).keys()).length", contentWorld: .page)
+        XCTAssertEqual(submitted as? Int, 0, "The local fixture never submits form values")
+    }
+
     func testPlanIsAppliedToExactlyTheNamedElements() async throws {
         try await load(Self.loginForm)
         let page = try await snapshot()

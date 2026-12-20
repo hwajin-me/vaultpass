@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- VaultPass can be chosen in System Settings > AutoFill & Passwords > Set Up Codes In: opening a
+  setup link (`otpauth:`) asks which login gets the code, or creates one. Nothing is saved, and no
+  existing code is replaced, before you confirm.
+- Fix: the app could open two main windows; there is now always one.
+- Fix: crash when Safari answered about the VaultPass extension.
+- Fix: scrolling the Codes list was slow in large vaults; each row now updates on its own.
+- Fix: Touch ID stayed off on the lock screen when it appeared while the Mac was asleep, its lid
+  closed or VaultPass in the background; it is armed again as soon as it can be used.
+- Fix: a custom icon whose download failed once, or whose attachment got a new ID, was not shown.
+- Cards without a custom icon show the issuer's icon when their name contains a known issuer, else the card network. The
+  icon comes from your server's icon service, which is asked only for the issuer's public site.
+- The lock and sign-in screens use fields and buttons of one size and shape; Try Demo is also on
+  the lock screen, in the Help menu and in Settings on iPhone and iPad. Smaller gaps above an item's title and between list groups.
+
 - Serve the privacy policy and stable update feed on vaultpass.myong.us with GitHub fallback.
 
 - Add a Privacy Policy link to About on macOS and iOS.

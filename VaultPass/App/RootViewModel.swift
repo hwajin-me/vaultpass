@@ -172,6 +172,14 @@ final class RootViewModel: ObservableObject {
                 self.transitionToVault(caller: "UITestFixtures")
                 if UITestFixtures.staysOnSync { self.screen = .syncing(message: "Syncing vault…"); return }
 
+                #if targetEnvironment(simulator) && os(iOS)
+                // Populate only in-memory shortcuts without changing the system clipboard.
+                if CommandLine.arguments.contains("--ui-test-recents"), !UITestFixtures.isLarge {
+                    self.vaultBrowserVM.recordUse("beta")
+                    self.vaultBrowserVM.recordUse("alpha")
+                }
+                #endif
+
                 // Optional: open straight on the Codes list with an item selected (screenshots).
                 if UITestFixtures.opensOnCodes {
                     try? await Task.sleep(for: .milliseconds(600))

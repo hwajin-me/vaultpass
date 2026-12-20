@@ -161,6 +161,8 @@ nonisolated struct WebVaultRequest {
             if poisoned, !(await lock(deadline: deadline)) { return SafariWebResponse.failure("internal") }
             if r.action == "unlock" {
                 guard await lock(deadline: deadline) else { return SafariWebResponse.failure("internal") }
+                // Build static dictionaries while the system presents biometric authentication.
+                Task(priority: .utility) { await SafariPageAnalysis.prepare() }
                 items = try await bounded(deadline: deadline) { try await self.vault.unlockWithBiometrics(scope: .all) }
                 touch()
             }
@@ -175,11 +177,13 @@ nonisolated struct WebVaultRequest {
             try await bounded(deadline: deadline) { try await self.vault.validate() }
             touch()
             if r.action == "list" || r.action == "unlock" {
-                let ranked = LoginMatchRanking.rank(items, services: [r.url], priorityFieldNames: SharedPreferences.fieldIntegrations().readNames(.priority))
+                let logins = items.filter { if case .login = $0.content { return true }; return false }
+                let ranked = LoginMatchRanking.rank(logins, services: [r.url], priorityFieldNames: SharedPreferences.fieldIntegrations().readNames(.priority))
                 let rows = ranked.compactMap { ranked -> [String: Any]? in
                     let item = ranked.item
                     guard case .login(let login) = item.content else { return nil }
-                    let matched = login.uris.contains { $0.matches(service: r.url) }
+                    // Reuse only this listing's ranking. Fill still checks the current URL independently.
+                    let matched = ranked.reason.match != nil
                     return ["id": item.id, "name": item.name, "username": login.username ?? "", "matched": matched,
                             "refused": item.reprompt != 0 ? "reprompt" : item.hasUnreadableFields ? "unreadable" : ""]
                 }
@@ -211,7 +215,10 @@ nonisolated struct WebVaultRequest {
             } else {
                 values["username"] = login.username; values["current-password"] = login.password
             }
-            guard case .fill(let assignments) = SafariPageAnalysis.plan(values: values, snapshot: snapshot) else {
+            let plan = await SafariPageAnalysis.makePlan(values: values, snapshot: snapshot)
+            guard requestGeneration == generation, !poisoned else { throw CallError.locked }
+            guard !Task.isCancelled, ContinuousClock.now < deadline, p.deadline > now() else { return ["status": "expired"] }
+            guard case .fill(let assignments) = plan else {
                 return ["status": "empty"]
             }
             let command = SafariFillCommand(document: snapshot.document, sequence: snapshot.sequence, assignments: assignments)

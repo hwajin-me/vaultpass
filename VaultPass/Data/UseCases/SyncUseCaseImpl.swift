@@ -12,6 +12,8 @@ final class SyncUseCaseImpl: SyncUseCase {
         self.sync = sync
     }
 
+    func retryPasswordSave(_ id: UUID) async throws { try await sync.retryPasswordSave(id) }
+
     func discardPendingPasskeyChange(_ id: UUID) async throws {
         try await sync.discardPendingPasskeyChange(id)
     }

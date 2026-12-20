@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import LocalAuthentication
 import SwiftUI
 
@@ -18,6 +19,7 @@ struct UnlockView: View {
 
     @FocusState private var passwordFocused: Bool
     @State private var confirmingSignOut: AccountSummary?
+    @State private var showsDemo = false
 
     var body: some View {
         VStack(spacing: Spacing.authCardGap) {
@@ -47,11 +49,11 @@ struct UnlockView: View {
                     .font(Typography.screenBody)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                accountLine
             }
 
-            // MARK: Password and inline feedback
-            VStack(spacing: Spacing.authHeaderGap) {
+            // MARK: Account, password and actions: one column of equally wide, equally high capsules
+            VStack(spacing: Spacing.rowHorizontal) {
+                accountLine
                 LockFieldGroup(isError: viewModel.errorMessage != nil) {
                     LockFieldRow {
                         SecureField("Master Password", text: $viewModel.password)
@@ -63,44 +65,57 @@ struct UnlockView: View {
                 }
                 .rejectionShake(on: viewModel.errorMessage)
 
-                LockErrorLine(message: viewModel.errorMessage, identifier: AccessibilityID.Unlock.errorMessage)
-            }
-
-            // MARK: Touch ID
-            if viewModel.biometricPausedForPassword {
-                Text("Enter your master password. Touch ID is available again after that.")
-                    .font(Typography.screenBody)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(width: Spacing.authContentWidth)
-            }
-            Button(action: unlockIfReady) {
-                AuthPrimaryLabel(title: "Unlock", loading: viewModel.flowState == .loading)
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .frame(width: Spacing.authContentWidth)
-            .disabled(isUnlockDisabled)
-            .keyboardShortcut(.defaultAction)
-            .accessibilityIdentifier(AccessibilityID.Unlock.unlockButton)
-
-            if viewModel.biometricUnlockAvailable {
-                // Re-arms with a fresh LAContext: one that already evaluated cannot run again.
-                Button {
-                    viewModel.requestBiometricUnlock()
-                } label: {
-                    Label("Unlock with \(biometricMethodName)", systemImage: Self.biometricSymbol)
+                if viewModel.biometricPausedForPassword {
+                    Text("Enter your master password. Touch ID is available again after that.")
+                        .font(Typography.screenBody)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(width: Spacing.authContentWidth)
+                }
+                Button(action: unlockIfReady) {
+                    AuthPrimaryLabel(title: "Unlock", loading: viewModel.flowState == .loading)
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+                .buttonStyle(LockPrimaryButtonStyle())
+                .frame(width: Spacing.authContentWidth)
+                .disabled(isUnlockDisabled)
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier(AccessibilityID.Unlock.unlockButton)
+
+                if viewModel.biometricUnlockAvailable {
+                    // Re-arms with a fresh LAContext: one that already evaluated cannot run again.
+                    Button {
+                        viewModel.requestBiometricUnlock()
+                    } label: {
+                        Label("Unlock with \(biometricMethodName)", systemImage: Self.biometricSymbol)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(LockPrimaryButtonStyle(prominent: false))
+                    .frame(width: Spacing.authContentWidth)
+                    .disabled(viewModel.flowState != .unlock)
+                }
+
+                // Works without the password: sample data in memory, nothing of the locked vault.
+                Button {
+                    passwordFocused = false
+                    viewModel.password = ""
+                    showsDemo = true
+                } label: {
+                    Label("Try Demo", systemImage: "play.circle").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(LockPrimaryButtonStyle(prominent: false))
                 .frame(width: Spacing.authContentWidth)
                 .disabled(viewModel.flowState != .unlock)
+                .accessibilityIdentifier(AccessibilityID.Unlock.demoButton)
+
+                // Last, with its height reserved: a rejection neither moves the controls nor leaves
+                // a hole between the field and its button. The field itself turns red and shakes.
+                LockErrorLine(message: viewModel.errorMessage, identifier: AccessibilityID.Unlock.errorMessage)
             }
         }
         .frame(width: Spacing.authContentWidth)
         .lockScreenLayout()
+        .sheet(isPresented: $showsDemo) { ReviewDemoView() }
         .onAppear { passwordFocused = true }
         .onDisappear { viewModel.password = "" }
         .onReceive(NotificationCenter.default.publisher(for: .vaultDidLock)) { _ in viewModel.password = "" }
@@ -110,6 +125,7 @@ struct UnlockView: View {
         .task(id: viewModel.biometricContextVersion) {
             viewModel.triggerEmbeddedBiometricIfAvailable()
         }
+        .onReceive(Self.sensorUsableAgain) { _ in if !showsDemo { viewModel.resumeBiometrics() } }
         .sheet(isPresented: $viewModel.showEnrollmentPrompt) {
             BiometricEnrollmentPromptView(
                 reason: viewModel.enrollmentReason,
@@ -120,6 +136,18 @@ struct UnlockView: View {
             .accessibilityIdentifier(AccessibilityID.Unlock.enrollmentPrompt)
         }
     }
+
+    /// The moments after which Touch ID can work although it could not before. Waking posts
+    /// several of these in a row; one re-arm is enough.
+    private static let sensorUsableAgain = Publishers.MergeMany(
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification),
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification),
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidWakeNotification),
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidBecomeActiveNotification),
+        // No public constant exists for the end of the macOS lock screen.
+        DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.screenIsUnlocked"))
+    )
+    .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
 
     // MARK: - Account line
 
@@ -164,13 +192,13 @@ struct UnlockView: View {
                         .accessibilityHidden(true)
                 }
                 .font(Typography.screenBody)
-                .padding(.horizontal, Spacing.rowHorizontal)
-                .padding(.vertical, Spacing.small)
-                // Same column as the password pill below: the chip, its menu and the field
-                // share one width and centre, so nothing sticks out on either side.
-                .frame(width: Spacing.authContentWidth)
-                // A glass chip: it is a control (a menu), floating above the lock screen.
-                .glassSurface(Capsule(), interactive: true)
+                .padding(.horizontal, Spacing.lockFieldInset)
+                // The same size, fill and hairline as the password field below.
+                .frame(width: Spacing.authContentWidth, height: Spacing.lockFieldHeight)
+                .background(Color(nsColor: .textBackgroundColor), in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(Color(nsColor: .separatorColor), lineWidth: Spacing.lockFieldBorder)
+                }
                 .contentShape(Capsule())
             }
             .menuStyle(.button)

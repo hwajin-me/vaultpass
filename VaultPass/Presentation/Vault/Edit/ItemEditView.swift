@@ -113,6 +113,7 @@ struct ItemEditView: View {
             }
             }.formStyle(.grouped)
             #if os(iOS)
+            .scrollDismissesKeyboard(.immediately)
             .environment(\.font, Typography.fieldValue)
             #endif
             // A grouped macOS form right-aligns field text against the label; values read and

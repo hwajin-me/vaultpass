@@ -69,8 +69,9 @@ nonisolated struct VaultSelectionIndex: Sendable {
 
     // MARK: - Full rebuild
 
+    @discardableResult
     mutating func rebuild(items: [VaultItem], folders: [Folder], collections: [OrgCollection],
-                          organizations: [Organization]) {
+                          organizations: [Organization], trackChanges: Bool = false) -> [(id: String, item: VaultItem?)]? {
         var orgColIds: [String: Set<String>] = [:]
         for collection in collections { orgColIds[collection.organizationId, default: []].insert(collection.id) }
         orgCollectionIds = orgColIds
@@ -94,7 +95,19 @@ nonisolated struct VaultSelectionIndex: Sendable {
         }
         bySelection = lists
         counts = lists.mapValues(\.count)
-        indexed = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        let previous = trackChanges ? indexed : [:]
+        indexed = Dictionary(items.lazy.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        guard trackChanges, abs(indexed.count - previous.count) <= 32 else { return nil }
+        var delta: [(id: String, item: VaultItem?)] = []
+        for (id, item) in indexed where previous[id] != item {
+            guard delta.count < 32 else { return nil }
+            delta.append((id, item))
+        }
+        for id in previous.keys where indexed[id] == nil {
+            guard delta.count < 32 else { return nil }
+            delta.append((id, nil))
+        }
+        return delta
     }
 
     // MARK: - Incremental update

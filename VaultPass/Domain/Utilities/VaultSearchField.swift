@@ -61,12 +61,12 @@ nonisolated enum VaultSearchField: Hashable, Sendable {
     }
 
     /// Ranking tier when matched anywhere but the start of the name (tier 0):
-    /// 1 name, 2 username, email or website host, 3 everything else. Concealed matches are 4.
+    /// 1 word start, 2 name infix, 3 username, email or host, 4 other fields, 5 concealed.
     var tier: Int {
         switch self {
-        case .name: 1
-        case .username, .email, .websiteHost: 2
-        default: 3
+        case .name: 2
+        case .username, .email, .websiteHost: 3
+        default: 4
         }
     }
 
@@ -114,4 +114,82 @@ nonisolated struct VaultSearchResults: Equatable, Sendable {
     }
 
     static let empty = VaultSearchResults(items: [])
+}
+
+/// Owned by a single vault actor. No persisted search terms, concealed matches or global state.
+/// A small array bounds both negative lookups and the cost of comparing parsed queries.
+nonisolated struct VaultSearchCache: Sendable {
+    private nonisolated struct Entry: Sendable {
+        let query: VaultSearchQuery
+        let scope: SidebarSelection
+        let results: VaultSearchResults
+        var pending: [String: VaultItem] = [:]
+    }
+    private var entries: [Entry] = []
+    private var rowCount = 0
+    private(set) var generation: UInt64 = 0
+    var count: Int { entries.count }
+
+    /// Discard affected hits immediately. Recheck potential new hits only if this query
+    /// is used again. A burst of writes to one item occupies a single pending slot.
+    mutating func changed(_ changes: [(id: String, item: VaultItem?)], index: VaultSearchIndex) {
+        guard !changes.isEmpty else { return }
+        generation &+= 1
+        guard !entries.isEmpty else { return }
+        guard changes.count <= 32, !changes.contains(where: { index.isSignInTarget($0.id) }) else {
+            removeAll()
+            return
+        }
+        for i in entries.indices.reversed() {
+            if changes.contains(where: { entries[i].results.matches[$0.id] != nil }) {
+                rowCount -= entries.remove(at: i).results.items.count
+                continue
+            }
+            for change in changes { entries[i].pending[change.id] = change.item }
+            if entries[i].pending.count > 32 { rowCount -= entries.remove(at: i).results.items.count }
+        }
+    }
+
+    mutating func lookup(_ query: VaultSearchQuery, in scope: SidebarSelection,
+                         index: VaultSearchIndex? = nil) -> VaultSearchResults? {
+        guard let position = entries.lastIndex(where: { $0.scope == scope && $0.query == query }) else { return nil }
+        if !entries[position].pending.isEmpty {
+            let candidates = Array(entries[position].pending.values)
+            guard let index, (try? index.search(query, in: candidates).items.isEmpty) == true else {
+                rowCount -= entries.remove(at: position).results.items.count
+                return nil
+            }
+            entries[position].pending.removeAll()
+        }
+        if position != entries.count - 1 {
+            let entry = entries.remove(at: position)
+            entries.append(entry)
+        }
+        return entries.last?.results
+    }
+
+    mutating func insert(_ results: VaultSearchResults, for query: VaultSearchQuery,
+                         in scope: SidebarSelection, generation: UInt64) {
+        let size = results.items.count
+        guard self.generation == generation, !query.isEmpty, size <= 12_000,
+              query.filters.count <= 32, query.terms.count <= 32,
+              query.terms.allSatisfy({ $0.text.bytes.count <= 256 }),
+              query.filters.allSatisfy({ filter in
+                  switch filter {
+                  case .type(let n), .folder(let n), .url(let n), .user(let n), .tag(let n): n.bytes.count <= 256
+                  case .has, .flag: true
+                  }
+              }), lookup(query, in: scope) == nil else { return }
+        while entries.count >= 8 || rowCount + size > 12_000 {
+            rowCount -= entries.removeFirst().results.items.count
+        }
+        entries.append(Entry(query: query, scope: scope, results: results))
+        rowCount += size
+    }
+
+    mutating func removeAll() {
+        generation &+= 1
+        entries.removeAll()
+        rowCount = 0
+    }
 }

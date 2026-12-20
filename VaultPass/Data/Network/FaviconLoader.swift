@@ -22,8 +22,7 @@ import os.log
 ///   at most `FaviconFetchGate` parallel requests, with a bounded waiting list that drops the
 ///   oldest waiter first (scrolling through 5,000 rows favours the rows now on screen); the
 ///   list of hosts without an icon is bounded too.
-/// - Caching: `URLCache.shared` at HTTP level (cleared on lock with the session images) and an
-///   in-memory `NSCache` of small thumbnails. Server or account changes clear both lists.
+/// - Keep only decoded thumbnails in memory. Never persist website requests on disk.
 /// - Failures are silent; callers fall back to an SF Symbol (FR-009).
 actor FaviconLoader {
 
@@ -33,14 +32,14 @@ actor FaviconLoader {
     static let maximumBytes = 512 * 1024
     static let maximumMissingEntries = 2_000
 
-    /// Shared HTTP cache, no cookies, no credential storage.
+    /// Avoid a second copy of each image in the HTTP cache.
     static let defaultSession: URLSession = {
-        let configuration = URLSessionConfiguration.default
+        let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
-        configuration.urlCache = .shared
+        configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 10
         return URLSession(configuration: configuration)
     }()
@@ -60,6 +59,8 @@ actor FaviconLoader {
     private var generation = 0
     /// Domains without an icon, so scrolling does not ask again every time a row appears.
     private var missing: [String: Date] = [:]
+    private var missingSlots: [String] = []
+    private var nextMissingSlot = 0
     private static let missingLifetime: TimeInterval = 600
 
     private enum Outcome: Sendable {
@@ -78,6 +79,7 @@ actor FaviconLoader {
     init(iconsBase: URL? = nil, session: URLSession = FaviconLoader.defaultSession) {
         self.iconsBase = iconsBase
         self.session = session
+        cache.countLimit = 512
         cache.totalCostLimit = 4 * 1024 * 1024
     }
 
@@ -112,15 +114,24 @@ actor FaviconLoader {
     /// Returns the favicon for `domain`, or `nil` on any failure (FR-009).
     ///
     /// - Parameter domain: Bare domain (e.g. `"github.com"`), no scheme or path.
-    func favicon(for domain: String) async -> PlatformImage? {
+    func favicon(for domain: String, deferMiss: Bool = false) async -> PlatformImage? {
         let host = PublicAddressPolicy.normalized(domain)
         guard iconsBase != nil, PublicAddressPolicy.isPublicDomainName(host) else { return nil }
         let key = host as NSString
         if let cached = cache.object(forKey: key) { return cached }
         if let since = missing[host], Date().timeIntervalSince(since) < Self.missingLifetime { return nil }
-        if let task = inFlight[host] { return Self.image(of: await task.value) }
-
         let requestGeneration = generation
+        if let task = inFlight[host] {
+            let outcome = await task.value
+            return requestGeneration == generation ? Self.image(of: outcome) : nil
+        }
+        // A recycled row should not start a download during a fast flick. Memory hits
+        // and shared downloads above are immediate. Recheck the cache after suspension.
+        if deferMiss {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return nil }
+            guard requestGeneration == generation, !Task.isCancelled else { return nil }
+            return await favicon(for: host)
+        }
         let task = Task { await self.fetch(host, generation: requestGeneration) }
         inFlight[host] = task
         let outcome = await task.value
@@ -160,6 +171,8 @@ actor FaviconLoader {
         inFlight.removeAll()
         cache.removeAllObjects()
         missing.removeAll()
+        missingSlots.removeAll()
+        nextMissingSlot = 0
         Task { [gate] in await gate.cancelAll() }
     }
 
@@ -175,7 +188,7 @@ actor FaviconLoader {
     private func load(_ host: String, generation requestGeneration: Int) async -> Outcome {
         guard requestGeneration == generation, !Task.isCancelled, let base = iconsBase else { return .skipped }
         let url = base.appendingPathComponent(host).appendingPathComponent("icon.png")
-        var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.timeoutInterval = 10
         request.httpShouldHandleCookies = false
         do {
@@ -246,17 +259,16 @@ actor FaviconLoader {
         return nil
     }
 
-    /// Bounded: expired entries go first, then the oldest.
+    /// A stream of missing sites must not scan all 2,000 entries per failed download.
     private func rememberMissing(_ host: String) {
-        let now = Date()
-        if missing.count >= Self.maximumMissingEntries {
-            missing = missing.filter { now.timeIntervalSince($0.value) < Self.missingLifetime }
-            if missing.count >= Self.maximumMissingEntries,
-               let oldest = missing.min(by: { $0.value < $1.value })?.key {
-                missing[oldest] = nil
-            }
+        guard missing.updateValue(Date(), forKey: host) == nil else { return }
+        if missingSlots.count < Self.maximumMissingEntries {
+            missingSlots.append(host)
+        } else {
+            missing.removeValue(forKey: missingSlots[nextMissingSlot])
+            missingSlots[nextMissingSlot] = host
+            nextMissingSlot = (nextMissingSlot + 1) % missingSlots.count
         }
-        missing[host] = now
     }
 }
 

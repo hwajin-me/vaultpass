@@ -1,7 +1,7 @@
 import Foundation
 
 /// Text normalization shared by the search index, the query parser and the on-demand scan of
-/// concealed fields. Every haystack and every needle goes through the same `fold`, so matching
+/// concealed fields. Every haystack and every needle uses the same folding rules, so matching
 /// is a plain byte search on UTF-8 afterwards.
 ///
 /// Folding is deliberately lenient (a search, not an equality test):
@@ -52,7 +52,26 @@ nonisolated enum SearchFolding {
         return String(output).precomposedStringWithCanonicalMapping
     }
 
-    static func foldedBytes(_ text: String) -> [UInt8] { Array(fold(text).utf8) }
+    static func foldedBytes(_ text: String) -> [UInt8] {
+        // The index needs bytes, not a second String. For ASCII the only transformations
+        // are lowercasing A-Z and replacing controls (including our separator) with spaces.
+        // Skip the temporary ASCII buffer for fields starting with a non-ASCII scalar.
+        guard let first = text.utf8.first else { return [] }
+        if first >= 128 { return Array(fold(text).utf8) }
+        var bytes = Array(text.utf8)
+        let ascii = bytes.withUnsafeMutableBufferPointer { buffer in
+            var i = 0
+            while i < buffer.count {
+                let byte = buffer[i]
+                if byte >= 128 { return false }
+                if byte >= 65 && byte <= 90 { buffer[i] = byte + 32 }
+                else if byte < 32 || byte == 127 { buffer[i] = 32 }
+                i += 1
+            }
+            return true
+        }
+        return ascii ? bytes : Array(fold(text).utf8)
+    }
 
     // MARK: - Korean initial consonants (초성)
 
@@ -125,7 +144,6 @@ nonisolated enum SearchFolding {
     /// ends the number, so unrelated numbers never join ("Room 12, floor 34" ≠ "1234").
     static func digitRuns(_ folded: [UInt8]) -> [UInt8] {
         var output: [UInt8] = []
-        output.reserveCapacity(16)
         var index = 0
         while index < folded.count {
             let byte = folded[index]

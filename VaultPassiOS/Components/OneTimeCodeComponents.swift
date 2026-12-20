@@ -9,17 +9,30 @@ struct CountdownRingView: View {
     let period: Int
     var isRunning = true
 
+    @Environment(\.scenePhase) private var phase
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1, paused: !isRunning)) { context in
-            let length = Double(max(1, period))
-            let left = length - context.date.timeIntervalSince1970.truncatingRemainder(dividingBy: length)
-            ZStack {
-                Circle().stroke(.quaternary, lineWidth: 3)
-                Circle().trim(from: 0, to: left / length)
-                    .stroke(left <= Double(TOTPCode.warningSeconds) ? Color.red : AccentStyle.text,
-                            style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
+        if isRunning && phase == .active {
+            // Share a wall-clock boundary across rows instead of running animation schedules.
+            TimelineView(.periodic(from: Self.boundary, by: 1)) { context in
+                ring(at: context.date)
             }
+        } else {
+            ring(at: .now)
+        }
+    }
+
+    private static let boundary = Date(timeIntervalSince1970: floor(Date.now.timeIntervalSince1970))
+
+    private func ring(at date: Date) -> some View {
+        let length = Double(max(1, period))
+        let left = length - date.timeIntervalSince1970.truncatingRemainder(dividingBy: length)
+        return ZStack {
+            Circle().stroke(.quaternary, lineWidth: 3)
+            Circle().trim(from: 0, to: left / length)
+                .stroke(left <= Double(TOTPCode.warningSeconds) ? Color.red : AccentStyle.text,
+                        style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .rotationEffect(.degrees(-90))
         }
         .accessibilityHidden(true)
     }

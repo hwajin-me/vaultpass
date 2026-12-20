@@ -22,7 +22,7 @@ struct ItemMetadataIcon: View {
             case .url, .attachment:
                 if let image {
                     Image(platformImage: image).resizable().scaledToFill().iconTile(size: size)
-                } else if let faviconLoader, fallbackType == .login {
+                } else if let faviconLoader, fallbackType == .login || fallbackDomain != nil {
                     // While loading, or when the image cannot be shown: what the item would show
                     // without a custom icon.
                     FaviconView(domain: fallbackDomain, itemType: fallbackType, loader: faviconLoader, size: size)
@@ -36,8 +36,15 @@ struct ItemMetadataIcon: View {
         .task(id: "\(item?.id ?? ""):\(item?.revisionDate.timeIntervalSince1970 ?? 0):\(icon)") {
             image = nil
             if case .attachment(let id) = icon, let item {
-                let loaded = await AttachmentIconService.shared.image(item: item, id: id)
-                if !Task.isCancelled { image = loaded }
+                // Right after unlocking, the session may not be ready for downloads yet. A row that
+                // stays on screen has no other reason to ask again, so it kept its fallback.
+                for delay in [0, 1, 4, 15] {
+                    do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                    let loaded = await AttachmentIconService.shared.image(item: item, id: id)
+                    guard !Task.isCancelled else { return }
+                    image = loaded
+                    if loaded != nil || !AttachmentIconService.shared.canRetry(item: item, id: id) { break }
+                }
             }
             if case .url(let url) = icon {
                 if AttachmentIconService.shared.urlLoader != nil || load == nil {

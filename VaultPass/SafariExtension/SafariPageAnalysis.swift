@@ -117,8 +117,16 @@ nonisolated enum SafariPageAnalysis {
         var out = values
         out["street-address"] = lines.joined(separator: "\n")
         let boxes = ["address-line1", "address-line2", "address-line3"].filter(keys.contains)
-        for (index, key) in boxes.enumerated() {
-            if index == boxes.count - 1 {
+        for key in boxes {
+            // A page may have already resolved the street and ask only for the unit.
+            // A missing earlier box must not shift the street into the unit field.
+            let index = key == "address-line3" ? 2 : key == "address-line2" ? 1 : 0
+            if index > 0 && !keys.contains("address-line1"), values["address-line1"] == nil,
+               let detail = values[key], !detail.isEmpty {
+                out[key] = detail
+                continue
+            }
+            if key == boxes.last {
                 let rest = lines.dropFirst(index)
                 out[key] = rest.isEmpty ? nil : rest.joined(separator: ", ")
             } else {
@@ -131,7 +139,7 @@ nonisolated enum SafariPageAnalysis {
     /// Which address a box belongs to: its autocomplete `section-*` name, else "shipping" or
     /// "billing" from its token or from its section heading; nil when it says nothing.
     static func addressGroup(_ field: SafariFieldSnapshot) -> String? {
-        let tokens = field.autocomplete.split(separator: " ").map(String.init)
+        let tokens = field.autocomplete.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         if let section = tokens.first(where: { $0.hasPrefix("section-") }) { return section }
         if tokens.contains("shipping") { return "shipping" }
         if tokens.contains("billing") { return "billing" }
@@ -419,7 +427,7 @@ nonisolated extension SafariPageAnalysis {
         ("additional-name", 1, "middle name|middle names|middle initial|m i|=mi|middle|zweiter vorname|deuxième prénom|segundo nombre|nome do meio|secondo nome|중간이름"),
         ("~given", 1, "=nombre|=nome|이름"),
         ("~family", 1, "=nom"),
-        ("name", 1, "full name|name surname|name and surname|first and last name|first last name|complete name|=name|=names|=fio|vollständiger name|vor und nachname|vorname und nachname|vorname nachname|nom complet|nom et prénom|prénom et nom|nombre completo|nombre y apellidos|nombre y apellido|nome completo|nome e cognome|nome e sobrenome|성명|성함|=氏名|氏名|お名前|姓名|真实姓名"),
+        ("name", 1, "緊急連絡先 氏名|full name|name surname|name and surname|first and last name|first last name|complete name|=name|=names|=fio|vollständiger name|vor und nachname|vorname und nachname|vorname nachname|nom complet|nom et prénom|prénom et nom|nombre completo|nombre y apellidos|nombre y apellido|nome completo|nome e cognome|nome e sobrenome|성명|성함|=氏名|氏名|お名前|姓名|真实姓名"),
         ("name", 0.6, "customer name|recipient name|receiver name|recipient|receiver|contact person|contact name|user full name|display name|주문하시는분|받으시는분|보내는분|보내시는분|신청하시는분|=받는분|=받는사람|=수령인|=수취인|=주문자|=신청자|=담당자|=收货人|=收件人|=联系人|=お届け先"),
         ("kana-family-name", 1, "=セイ|=せい"),
         ("kana-given-name", 1, "=メイ|=めい"),
@@ -643,8 +651,23 @@ nonisolated extension SafariPageAnalysis {
     }
 
     static func evidence(for field: SafariFieldSnapshot) -> Evidence {
+        var sections = [String: Evidence]()
+        return evidence(for: field, sections: &sections)
+    }
+
+    // Many fields share a heading and legend. Cache only within this snapshot, never across pages.
+    private static func sectionEvidence(_ text: String, cache: inout [String: Evidence]) -> Evidence {
+        guard !text.isEmpty else { return Evidence() }
+        if let hit = cache[text] { return hit }
         var e = Evidence()
-        let tokens = field.autocomplete.split(separator: " ").map(String.init)
+        read(text, weight: 5, into: &e)
+        if cache.count < 64 { cache[text] = e }
+        return e
+    }
+
+    private static func evidence(for field: SafariFieldSnapshot, sections: inout [String: Evidence]) -> Evidence {
+        var e = Evidence()
+        let tokens = field.autocomplete.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         // Widely misused to switch Safari's own AutoFill off, so it counts on password boxes only.
         e.token = tokens.first(where: knownTokens.contains)
         if tokens.contains("fax") || tokens.contains("pager") { e.token = "other" }
@@ -676,12 +699,10 @@ nonisolated extension SafariPageAnalysis {
         read(field.dataHint, weight: 6, identifier: true, into: &e)
         if e.dateFormat == nil, !field.described.isEmpty { var hint = Evidence(); read(field.described, weight: 1, into: &hint); e.dateFormat = hint.dateFormat }
 
-        var legend = Evidence()
-        read(field.legend, weight: 5, into: &legend)
+        let legend = sectionEvidence(field.legend, cache: &sections)
         e.near.formUnion(legend.own)
         if e.scores.isEmpty { e.scores = legend.scores.filter { !$0.key.hasPrefix("~") } }
-        var heading = Evidence()
-        read(field.heading, weight: 5, into: &heading)
+        let heading = sectionEvidence(field.heading, cache: &sections)
         e.section = legend.own.isEmpty ? heading.own : legend.own
         if legend.person != nil || heading.person != nil { e.person = legend.person ?? heading.person }
 
@@ -844,7 +865,8 @@ nonisolated extension SafariPageAnalysis {
     /// date" next to a passport number is the passport's.
     static func matches(_ snapshot: SafariPageSnapshot) -> [Match] {
         let fields = snapshot.fields.filter { usable($0, viewport: snapshot.viewport) }
-        let evidence = fields.map { Self.evidence(for: $0) }
+        var sections = [String: Evidence]()
+        let evidence = fields.map { Self.evidence(for: $0, sections: &sections) }
         var matches = fields.map { Match(field: $0) }
         var groups: [Int?: [Int]] = [:]
         for index in fields.indices { groups[fields[index].form, default: []].append(index) }
@@ -1068,7 +1090,16 @@ nonisolated extension SafariPageAnalysis {
                     var j = i
                     while j < fields.count, roles[j] == key { j += 1 }
                     let sizes = (i..<j).compactMap { fields[$0].maxLength }
-                    if j > i, sizes.count == j - i, sizes.reduce(0, +) < length { for k in i..<j { roles[k] = "other" } }
+                    // A lone seven-character field is often the *back* half. Only
+                    // accept one that explicitly requests the front six plus one.
+                    let singlePartial = key == "kr-rrn" && j == i + 1 && sizes == [7]
+                        && [fields[i].label, fields[i].ariaLabel, fields[i].placeholder].contains { label in
+                            let text = label.filter { !$0.isWhitespace }
+                            return (text.contains("주민번호") || text.contains("주민등록번호"))
+                                && text.contains("앞6자리") && (text.contains("뒤1자리") || text.contains("뒷1자리"))
+                        }
+                    let partialKorean = singlePartial || (key == "kr-rrn" && j == i + 2 && sizes == [6, 1])
+                    if !partialKorean, j > i, sizes.count == j - i, sizes.reduce(0, +) < length { for k in i..<j { roles[k] = "other" } }
                     i = max(j, i + 1)
                 }
             }
@@ -1078,11 +1109,11 @@ nonisolated extension SafariPageAnalysis {
 
         // MARK: Passwords and sign-in
 
-        private var formContexts: Set<String> {
+        private lazy var formContexts: Set<String> = {
             var reading = Evidence()
             SafariPageAnalysis.readContexts(hint, into: &reading)
             return reading.own
-        }
+        }()
 
         /// Current, new or confirmation. The stored password goes only to a current one, so a
         /// form that looks like a sign-up gets none. Formless pages are split by heading.

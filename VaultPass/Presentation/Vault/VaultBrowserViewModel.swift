@@ -109,10 +109,10 @@ final class VaultBrowserViewModel: ObservableObject {
         didSet {
             if oldValue != sidebarSelection {
                 if isGlobalSearch { deactivateGlobalSearch(restoreSelection: false) }
-                Task { @MainActor [weak self] in
-                    self?.itemSelection = nil
-                    self?.refreshItems()
-                }
+                // A recent-item action may immediately set the destination selection.
+                // Clear only the old pane's selection, before that action continues.
+                itemSelection = nil
+                Task { @MainActor [weak self] in self?.refreshItems() }
             }
         }
     }
@@ -174,8 +174,12 @@ final class VaultBrowserViewModel: ObservableObject {
 
     @Published var itemSelection: VaultItem? {
         didSet {
-            if oldValue?.id != itemSelection?.id { verifiedItemID = nil; cancelVerification() }
-            if let item = itemSelection, !item.isDeleted, oldValue?.id != item.id {
+            if oldValue?.id != itemSelection?.id {
+                pendingEditID = nil
+                verifiedItemID = nil
+                cancelVerification()
+            }
+            if !isSelectingNeighbor, let item = itemSelection, !item.isDeleted, oldValue?.id != item.id {
                 viewedIDs = RecentItems.recording(item.id, in: viewedIDs)
                 history?.record(item.id, in: .viewed)
                 if list.indexByID[item.id] != nil { rememberSearch() }
@@ -205,10 +209,25 @@ final class VaultBrowserViewModel: ObservableObject {
         }
     }
     private var isSyncingSelection = false
+    private var isSelectingNeighbor = false
+
+    func selectAfterDeletion(_ neighbor: VaultItem?) {
+        #if os(iOS)
+        itemSelection = nil
+        #else
+        isSelectingNeighbor = true
+        defer { isSelectingNeighbor = false }
+        itemSelection = neighbor
+        #endif
+    }
 
     /// Items behind the current multi-selection, in list order.
     var selectedItems: [VaultItem] {
-        displayedItems.filter { selectedItemIDs.contains($0.id) }
+        guard !selectedItemIDs.isEmpty else { return [] }
+        if selectedItemIDs.count > displayedItems.count / 4 {
+            return displayedItems.filter { selectedItemIDs.contains($0.id) }
+        }
+        return selectedItemIDs.compactMap { list.indexByID[$0] }.sorted().map { displayedItems[$0] }
     }
 
     /// The item as the vault knows it now (list, Trash or all items), or nil when it is gone.
@@ -232,11 +251,22 @@ final class VaultBrowserViewModel: ObservableObject {
     }
     // Changing the switch must not turn the same concealed query into a history entry.
     private var excludedFromHistory = false
+    // The iOS field waits locally so intermediate keystrokes don't publish across all tabs.
+    private var applyingSettledQuery = false
+    func applySettledQuery(_ text: String, excludeFromHistory: Bool = false) {
+        // The iOS field survives tab changes even when the shared model clears its query.
+        if excludeFromHistory && !text.isEmpty { excludedFromHistory = true }
+        guard text != searchQuery else { return }
+        applyingSettledQuery = true
+        defer { applyingSettledQuery = false }
+        searchQuery = text
+    }
+
     @Published var searchQuery: String = "" {
         didSet {
             if searchQuery.isEmpty { excludedFromHistory = false }
             else if includeConcealedInSearch { excludedFromHistory = true }
-            refreshItems(debounce: true)
+            refreshItems(debounce: !applyingSettledQuery)
         }
     }
 
@@ -305,10 +335,17 @@ final class VaultBrowserViewModel: ObservableObject {
     /// starting next to it.
     var metadataRefreshPending = false
 
+    #if os(iOS)
+    private(set) var homeFavorites: [VaultItem] = []
+    #endif
+
     /// `assignItems` is false when `metadataItems` already holds the snapshot's items.
     func applyMetadata(_ snapshot: VaultMetadataSnapshot, assignItems: Bool = true) {
         isApplyingMetadata = true
         metadataByID = snapshot.byID
+        #if os(iOS)
+        homeFavorites = snapshot.homeFavorites
+        #endif
         metadataIndex = snapshot.index
         if assignItems { metadataItems = snapshot.items }
         isApplyingMetadata = false
@@ -384,7 +421,17 @@ final class VaultBrowserViewModel: ObservableObject {
     private(set) var metadataIndex = ItemMetadataIndex()
     var metadataByID: [String: VaultItem] = [:]
     @Published var itemCounts: [SidebarSelection: Int] = [:]
-    @Published var folders: [Folder] = []
+    @Published var folders: [Folder] = [] {
+        didSet {
+            #if os(macOS)
+            if folders != oldValue { sidebarFolders = FolderTreeNode.buildTree(from: folders) }
+            #endif
+        }
+    }
+    #if os(macOS)
+    private(set) var sidebarFolders: [FolderTreeNode] = []
+    private(set) var sidebarCollections: [String: [CollectionTreeNode]] = [:]
+    #endif
     @Published var organizations: [Organization] = [] {
         didSet { if oldValue != organizations { rebuildListSections() } }
     }
@@ -392,12 +439,21 @@ final class VaultBrowserViewModel: ObservableObject {
         didSet {
             guard oldValue != collections else { return }
             collectionIndex = CollectionIndex(collections)
+            #if os(iOS)
+            homeCollections = Dictionary(grouping: collections, by: \.organizationId)
+            #elseif os(macOS)
+            sidebarCollections = Dictionary(grouping: collections, by: \.organizationId)
+                .mapValues { CollectionTreeNode.buildTree(from: $0) }
+            #endif
             rebuildListSections()
         }
     }
     /// Rebuilt with `collections`, so the many permission checks of menus, bulk actions and the
     /// detail pane look collections up by ID instead of searching the array each time.
     private(set) var collectionIndex = CollectionIndex([])
+    #if os(iOS)
+    private(set) var homeCollections: [String: [OrgCollection]] = [:]
+    #endif
 
     /// Collection permissions for one item (detail pane, menus, shortcuts).
     func permissions(for item: VaultItem) -> ItemPermissions {
@@ -473,10 +529,10 @@ final class VaultBrowserViewModel: ObservableObject {
     @Published var actionError: String? = nil
 
     /// Set to a non-nil `ItemType` to present the create sheet for that type.
-    /// Automatically cleared if the user switches to Trash.
+    /// Creating from Trash opens a new unfiled item. Read-only vaults still reject writes.
     @Published var createItemType: ItemType? = nil {
         didSet {
-            if createItemType != nil && (sidebarSelection == .trash || isReadOnly) { createItemType = nil }
+            if createItemType != nil && isReadOnly { createItemType = nil }
             if createItemType == nil { pendingDuplicate = nil }
         }
     }
@@ -527,7 +583,19 @@ final class VaultBrowserViewModel: ObservableObject {
     /// `ItemDetailView` uses `.onChange(of: saveTrigger)` to call `save()`.
     @Published private(set) var saveTrigger: Int = 0
 
-    func triggerEdit() { if !isReadOnly { editTrigger += 1 } }
+    private var pendingEditID: String?
+
+    func triggerEdit() {
+        guard !isReadOnly else { return }
+        pendingEditID = itemSelection?.id
+        editTrigger += 1
+    }
+
+    func consumeEdit(for id: String) -> Bool {
+        guard pendingEditID == id else { return false }
+        pendingEditID = nil
+        return !isReadOnly
+    }
     func triggerSave() { saveTrigger += 1 }
 
     // MARK: - Sync label refresh timer
@@ -732,6 +800,7 @@ final class VaultBrowserViewModel: ObservableObject {
         pendingPasskeyIssues = []
         pendingPasskeyRetry = false
     }
+    var retryPasswordSaveAction: ((UUID) async throws -> Void)?
     var discardSyncIssueAction: ((UUID) async throws -> Void)?
     @Published var accessMode: VaultAccessMode = .online
 }

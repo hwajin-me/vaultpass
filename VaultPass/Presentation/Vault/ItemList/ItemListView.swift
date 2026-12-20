@@ -198,6 +198,7 @@ struct ItemListView: View {
                         .listRowSeparator(.hidden)
                     ForEach(section.rows) { row in
                         ItemRowView(row: row, faviconLoader: faviconLoader, searchQuery: searchQuery)
+                            .frame(minHeight: ControlMetrics.listRowMinHeight)
                             .tag(row.id)
                             // Dragging a selected row carries the whole selection to a folder;
                             // dropped in another app, a single row is its website.
@@ -215,21 +216,10 @@ struct ItemListView: View {
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
-        .contentMargins(.top, Spacing.listTopFade, for: .scrollContent)
-        .contentMargins(.top, Spacing.none, for: .scrollIndicators)
-        .environment(\.defaultMinListRowHeight, ControlMetrics.listRowMinHeight)
-        .scrollEdgeEffectHidden(true, for: .top)
-        .mask {
-            HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                        .frame(height: Spacing.listTopFade)
-                    Color.black
-                }
-                // Keep the native trailing scroller visible through the fade.
-                Color.black.frame(width: ControlMetrics.overlayScrollerWidth)
-            }
-        }
+        // The letters are rows too; a full row's height for each left large gaps between groups.
+        // Items set their own minimum above.
+        .environment(\.defaultMinListRowHeight, ControlMetrics.listLetterMinHeight)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .focused(focus)
         .contextMenu(forSelectionType: String.self) { ids in
             contextMenu(for: ids)

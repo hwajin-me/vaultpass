@@ -69,8 +69,17 @@ final class AppVisibilityController: NSObject, NSApplicationDelegate, Observable
     /// which is the way back when both the Dock and menu bar icons are hidden.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         Self.showMainWindow(open: openMainWindow)
-        return true
+        // Handled here. With `true`, SwiftUI also opens its default window for the same event.
+        return false
     }
+
+    /// `otpauth:` links, when VaultPass is chosen under "Set Up Codes In" in System Settings.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        // Evaluated for every URL; the last setup link is the one shown.
+        let accepted = urls.map { OneTimeCodeLinkInbox.shared.receive($0) }
+        if accepted.contains(true) { Self.showMainWindow(open: openMainWindow) }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     // MARK: - Windows
@@ -82,7 +91,7 @@ final class AppVisibilityController: NSObject, NSApplicationDelegate, Observable
     }
 
     static func isMainWindow(_ window: NSWindow) -> Bool {  // Internal: AppLifetimeController locks on its close.
-        // SwiftUI names WindowGroup windows "<id>-AppWindow-<n>".
+        // SwiftUI names a scene's window after its id, "main" or "main-AppWindow-<n>".
         window.identifier?.rawValue.hasPrefix("main") == true
     }
 

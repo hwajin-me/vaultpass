@@ -252,6 +252,11 @@ final class AttachmentIconService {
     /// appearance. Cleared on lock; a new item revision has a new key.
     private var failedKeys: Set<String> = []
 
+    /// False when asking again cannot help: no such attachment, too large, or not an image.
+    func canRetry(item: VaultItem, id: String) -> Bool {
+        download != nil && item.attachments.contains { $0.id == id } && !failedKeys.contains(Self.cacheKey(item: item, id: id))
+    }
+
     /// Decrypts the attachment only when a view asks for it, and decodes display pixels only.
     /// VaultPass's own uploads (`vaultpass-icon.png`) are at most `Limits.iconBytes`; attachments named
     /// `icon.*` (`ItemIconAttachment`) at most `ItemIconAttachment.maximumBytes`, checked from

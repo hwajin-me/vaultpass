@@ -127,7 +127,7 @@ extension VaultBrowserViewModel {
             if itemSelection?.id == id {
                 let index = listSource.items.firstIndex { $0.id == id } ?? 0
                 let remaining = listSource.items.filter { $0.id != id }
-                itemSelection = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)]
+                selectAfterDeletion(remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)])
                 listSource.items = remaining
                 rebuildListSections()
                 refreshItems()

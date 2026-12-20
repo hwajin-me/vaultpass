@@ -8,6 +8,7 @@ struct ItemDetailScreen: View {
     let itemID: String
     @Environment(VaultCoordinator.self) private var coordinator
     @Environment(\.dismiss) private var dismiss
+    @State private var editSequence = 0
     @State private var isOnScreen = false
     @State private var importsFiles = false
     @State private var batch: AttachmentBatchViewModel?
@@ -65,7 +66,7 @@ struct ItemDetailScreen: View {
     private func openRequestedEditor() {
         guard isOnScreen, coordinator.editRequest == itemID else { return }
         coordinator.editRequest = nil
-        vault.triggerEdit()
+        if !vault.isReadOnly { editSequence += 1 }
     }
 
     private func attach(_ urls: [URL]) {
@@ -102,7 +103,7 @@ struct ItemDetailScreen: View {
             verifiedItemID: vault.verifiedItemID,
             onVerify: { coordinator.withVerification($0, $1) },
             // Screens further back in the stack must not answer the trigger too.
-            editTrigger: isOnScreen ? vault.editTrigger : 0,
+            editTrigger: editSequence,
             metadataItems: vault.metadataItems, metadataIndex: vault.metadataIndex, itemsRevision: vault.itemsRevision,
             onSelectRelated: { coordinator.push(.item($0.id)) },
             onMenuAction: { coordinator.perform($0, on: $1) },

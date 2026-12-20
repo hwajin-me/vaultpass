@@ -15,7 +15,23 @@ nonisolated enum PendingPasskeyChangeError: Error, LocalizedError {
 }
 
 nonisolated struct PendingPasskeyChange: Codable, Sendable {
-    enum Kind: String, Codable, Sendable { case passkeyAdded, counterUpdated }
+    enum Kind: String, Codable, Sendable { case passkeyAdded, counterUpdated, passwordAdded }
+    // Fresh randomized ciphertext identifies this POST even when the server assigns a new ID.
+    static func matchesPassword(_ target: RawCipher, _ candidate: RawCipher) -> Bool {
+        candidate.type == 1 && candidate.organizationId == nil && candidate.name == target.name &&
+        candidate.login?.password == target.login?.password && candidate.login?.username == target.login?.username &&
+        candidate.login?.uris?.map { $0.uri } == target.login?.uris?.map { $0.uri }
+    }
+
+    static func validatePassword(_ cipher: RawCipher, isNew: Bool, account: String?) throws {
+        guard isNew, account?.isEmpty == false, cipher.organizationId == nil, cipher.type == 1,
+              cipher.deletedDate == nil, cipher.login?.password != nil,
+              (cipher.login?.fido2Credentials ?? []).isEmpty else { throw PendingPasskeyChangeError.invalidPayload }
+    }
+
+    // Older builds scan only .json and quarantine unknown record kinds.
+    var filename: String { id.uuidString + (kind == .passwordAdded ? ".password" : ".json") }
+
     var accountID: String? = nil
     let id: UUID
     var failureReason: String? = nil
@@ -26,7 +42,11 @@ nonisolated struct PendingPasskeyChange: Codable, Sendable {
     let credentialID: Data
     let kind: Kind
     let createdAt: Date
-    let revocationGeneration: Data
+    var revocationGeneration: Data
+
+    static func receiptName(_ localID: String) -> String {
+        "created-" + Data(localID.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_") + ".receipt"
+    }
 }
 
 /// Ciphertext-only outbox. Each operation owns one file, so app and extension never
@@ -80,6 +100,35 @@ actor PendingPasskeyChangeQueue {
         try secureWrite(JSONEncoder().encode(status), to: url)
     }
 
+    func resetPasswordAttempt(_ record: PendingPasskeyChange) async throws {
+        let lock = try await acquireLock(.store)
+        defer { close(lock) }
+        guard record.kind == .passwordAdded, record.failureReason == nil,
+              try recordsUnlocked().contains(where: { $0.id == record.id && $0.accountID == record.accountID &&
+                  $0.revocationGeneration == record.revocationGeneration && $0.failureReason == nil }) else {
+            throw PendingPasskeyChangeError.revoked
+        }
+        try removeAttempt(record.id)
+    }
+
+    private func removeAttempt(_ id: UUID) throws {
+        let url = try location.directory.appendingPathComponent("PendingPasskeys/\(id).attempt")
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+    }
+
+    func retryPassword(_ id: UUID, accountID: String) async throws {
+        let lock = try await acquireLock(.store)
+        defer { close(lock) }
+        guard var record = try recordsUnlocked().first(where: {
+            $0.id == id && $0.kind == .passwordAdded && $0.accountID == accountID &&
+                $0.failureReason == PendingPasskeyIssue.unconfirmedPassword
+        }) else { throw PendingPasskeyChangeError.revoked }
+        try removeAttempt(id)
+        record.failureReason = nil
+        let url = try location.directory.appendingPathComponent("PendingPasskeys/\(record.filename)")
+        try secureWrite(JSONEncoder().encode(record), to: url)
+    }
+
     private func generationUnlocked() throws -> Data {
         let url = try location.directory.appendingPathComponent("credential-generation")
         return FileManager.default.fileExists(atPath: url.path) ? try Data(contentsOf: url) : Data()
@@ -90,6 +139,9 @@ actor PendingPasskeyChangeQueue {
                  validatePublish: @Sendable () async throws -> Void = {}) async throws {
         let lock = try await acquireLock(.store)
         defer { close(lock) }
+        if kind == .passwordAdded {
+            try PendingPasskeyChange.validatePassword(cipher, isNew: isNewCipher, account: accountID)
+        }
         var cipher = cipher
         try Self.validateCiphertext(JSONEncoder().encode(cipher))
         guard try generationUnlocked() == expectedGeneration else { throw PendingPasskeyChangeError.revoked }
@@ -121,7 +173,7 @@ actor PendingPasskeyChangeQueue {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let temporary = directory.appendingPathComponent(".\(record.id).tmp")
-        let target = directory.appendingPathComponent("\(record.id.uuidString).json")
+        let target = directory.appendingPathComponent(record.filename)
         let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
         guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown) }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
@@ -158,14 +210,14 @@ actor PendingPasskeyChangeQueue {
         let current = try generationUnlocked()
         var result: [PendingPasskeyChange] = []
         for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-            where file.pathExtension == "json" {
+            where ["json", "password"].contains(file.pathExtension) {
             let data: Data
             do { data = try Data(contentsOf: file) }
             catch let error as NSError where error.code == NSFileReadNoSuchFileError {
                 Logger(subsystem: "com.vaultpass", category: "PasskeyQueue").debug("Queue record disappeared")
                 continue
             }
-            let record: PendingPasskeyChange
+            var record: PendingPasskeyChange
             do { record = try JSONDecoder().decode(PendingPasskeyChange.self, from: data) }
             catch {
                 Logger(subsystem: "com.vaultpass", category: "PasskeyQueue").error("Malformed queue record quarantined")
@@ -174,13 +226,18 @@ actor PendingPasskeyChangeQueue {
                 try FileManager.default.moveItem(at: file, to: quarantine.appendingPathComponent(file.lastPathComponent))
                 continue
             }
+            // The payload belongs to its account. Bind this read to the current
+            // session so another lock still interrupts an in-flight drain.
+            if record.kind == .passwordAdded, record.filename == file.lastPathComponent {
+                record.revocationGeneration = current
+            }
             if record.revocationGeneration != current { try FileManager.default.removeItem(at: file); continue }
             result.append(record)
         }
         return result.sorted { $0.createdAt == $1.createdAt ? $0.id.uuidString < $1.id.uuidString : $0.createdAt < $1.createdAt }
     }
 
-    func failedIssues() async throws -> [PendingPasskeyIssue] {
+    func failedIssues(accountID: String? = nil) async throws -> [PendingPasskeyIssue] {
         let lock = try await acquireLock(.store)
         defer { close(lock) }
         let records = try recordsUnlocked()
@@ -188,7 +245,8 @@ actor PendingPasskeyChangeQueue {
         let corrupt = FileManager.default.fileExists(atPath: folder.path)
             ? try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).map { _ in PendingPasskeyIssue(id: UUID(), reason: "Malformed pending passkey record quarantined.") } : []
         return corrupt + records.compactMap { record in
-            record.failureReason.map { PendingPasskeyIssue(id: record.id, reason: $0) }
+            guard record.kind != .passwordAdded || record.accountID == accountID else { return nil }
+            return record.failureReason.map { PendingPasskeyIssue(id: record.id, reason: $0) }
         }
     }
 
@@ -198,20 +256,26 @@ actor PendingPasskeyChangeQueue {
         guard try recordsUnlocked().contains(where: { $0.id == record.id && $0.accountID == record.accountID && $0.revocationGeneration == record.revocationGeneration }) else { return }
         var failed = record
         failed.failureReason = reason
-        let url = try location.directory.appendingPathComponent("PendingPasskeys/\(record.id.uuidString).json")
+        let url = try location.directory.appendingPathComponent("PendingPasskeys/\(record.filename)")
         try secureWrite(JSONEncoder().encode(failed), to: url)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
-    func discard(_ id: UUID) async throws {
+    func discard(_ id: UUID, accountID: String? = nil) async throws {
         let lock = try await acquireLock(.store)
         defer { close(lock) }
-        guard try recordsUnlocked().contains(where: { $0.id == id && $0.failureReason != nil }) else { return }
+        guard let job = try recordsUnlocked().first(where: { $0.id == id && $0.failureReason != nil }) else { return }
+        if job.kind == .passwordAdded, accountID == nil || accountID != job.accountID {
+            throw PendingPasskeyChangeError.revoked
+        }
         try acknowledgeUnlocked(id)
     }
 
     private func acknowledgeUnlocked(_ id: UUID) throws {
-        let url = try location.directory.appendingPathComponent("PendingPasskeys/\(id.uuidString).json")
+        let directory = try location.directory.appendingPathComponent("PendingPasskeys")
+        let passwordFile = directory.appendingPathComponent(id.uuidString + ".password")
+        let url = FileManager.default.fileExists(atPath: passwordFile.path)
+            ? passwordFile : directory.appendingPathComponent(id.uuidString + ".json")
         if FileManager.default.fileExists(atPath: url.path) {
             let record = try JSONDecoder().decode(PendingPasskeyChange.self, from: Data(contentsOf: url))
             let token = Data((record.cipherId + ":" + record.credentialID.base64EncodedString()).utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_")
@@ -222,6 +286,9 @@ actor PendingPasskeyChangeQueue {
                 cleanup.append(token + ".counter")
             }
             if !remaining.contains(where: { $0.cipherId == record.cipherId }) { cleanup.append(receipt) }
+            // Remove the password job before its retry evidence. A crash may leave
+            // an orphan receipt, but can never turn an accepted POST into a fresh one.
+            if record.kind == .passwordAdded { try FileManager.default.removeItem(at: url) }
             for name in cleanup {
                 let side = url.deletingLastPathComponent().appendingPathComponent(name)
                 if FileManager.default.fileExists(atPath: side.path) { try FileManager.default.removeItem(at: side) }

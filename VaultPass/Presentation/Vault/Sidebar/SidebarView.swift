@@ -10,8 +10,7 @@ struct SidebarView: View {
     @Binding var selection: SidebarSelection?
     private static let sidebarSections: [SidebarSection] = [.menu, .types, .folders, .tags, .organizations, .send, .trash]
     let itemCounts: [SidebarSelection: Int]
-    /// Passed through to the Sends section, which observes it itself. Not observed here, so a
-    /// search keystroke does not redraw the whole sidebar.
+    /// Folder and collection trees are cached by the browser, outside the render path.
     /// Also the source of tags and of the categories Settings hides.
     @ObservedObject var sendViewModel: VaultBrowserViewModel
     let onCreateSend: () -> Void
@@ -73,10 +72,6 @@ struct SidebarView: View {
     @State private var expandedFolderIds: Set<String> = []
     @Environment(\.vaultReadOnly) private var readOnly
     @State private var expandedOrgIds: Set<String> = []
-
-    private var folderTree: [FolderTreeNode] {
-        FolderTreeNode.buildTree(from: folders)
-    }
 
     var body: some View {
         List(selection: $selection) {
@@ -198,16 +193,16 @@ struct SidebarView: View {
         case .folders:
             if isCreatingFolder {
                 TextField("New folder name", text: $newFolderName, prompt: Text("Folder name"))
+                .accessibilityIdentifier("sidebar.newFolderName")
                 .onSubmit(commitCreate)
                 .focused($isNewFolderFocused)
-                .tag(SidebarSelection.newFolder)
+                .selectionDisabled()
                 .help("Nest a folder by adding the parent folder's name followed by a /. Example: Social/Forums")
                 .onExitCommand {
                     isCreatingFolder = false
-                    selection = nil
                 }
             }
-            ForEach(folderTree) { node in
+            ForEach(sendViewModel.sidebarFolders) { node in
                 FolderTreeRow(
                     node: node,
                     itemCounts: itemCounts,
@@ -244,10 +239,9 @@ struct SidebarView: View {
             }
         case .organizations:
             ForEach(organizations) { org in
-                let orgCollections = collections.filter { $0.organizationId == org.id }
                 OrgDisclosureRow(
                     org: org,
-                    collections: orgCollections,
+                    collectionTree: sendViewModel.sidebarCollections[org.id] ?? [],
                     itemCounts: itemCounts,
                     isExpanded: Binding(
                         get: { expandedOrgIds.contains(org.id) },
@@ -348,14 +342,12 @@ struct SidebarView: View {
         newFolderName = ""
         collapsed.remove(.folders)
         isCreatingFolder = true
-        selection = .newFolder
         isNewFolderFocused = true
     }
 
     private func commitCreate() {
         let trimmed = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
         isCreatingFolder = false
-        selection = nil
         guard !trimmed.isEmpty else { return }
         onCreateFolder?(trimmed)
     }
@@ -509,7 +501,7 @@ enum SidebarSection: String, CaseIterable {
 /// The header optionally shows a `+` button when the user can manage collections.
 private struct OrgDisclosureRow: View {
     let org: Organization
-    let collections: [OrgCollection]
+    let collectionTree: [CollectionTreeNode]
     let itemCounts: [SidebarSelection: Int]
     @Binding var isExpanded: Bool
 
@@ -528,18 +520,15 @@ private struct OrgDisclosureRow: View {
     var onRenameCollection: (String, String) -> Void   // (collectionId, newName)
     var onDeleteCollection: (OrgCollection) -> Void
 
-    private var collectionTree: [CollectionTreeNode] {
-        CollectionTreeNode.buildTree(from: collections)
-    }
-
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
             // Inline new-collection TextField (matching folder create pattern)
             if creatingCollectionInOrg == org.id {
                 TextField("Collection name", text: $newCollectionName, prompt: Text("Collection name"))
+                .accessibilityIdentifier("sidebar.newCollectionName")
                 .onSubmit(commitCreate)
                 .focused($isNewCollectionFocused)
-                .tag(SidebarSelection.newCollection(organizationId: org.id))
+                .selectionDisabled()
                 .onExitCommand {
                     creatingCollectionInOrg = nil
                     newCollectionName = ""
@@ -560,7 +549,7 @@ private struct OrgDisclosureRow: View {
                 )
             }
 
-            if collections.isEmpty && creatingCollectionInOrg != org.id {
+            if collectionTree.isEmpty && creatingCollectionInOrg != org.id {
                 Text("No Collections")
                     .foregroundStyle(.secondary)
                     .selectionDisabled()

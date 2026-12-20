@@ -89,6 +89,12 @@
   "nativeTimeout": {
     "message": "VaultPass 응답 시간이 초과되었습니다. 다시 시도하세요."
   },
+  "nativeUnavailable": {
+    "message": "기본 앱과 통신할 수 없습니다. Safari 설정에서 VaultPass가 활성화되어 있는지 확인하세요."
+  },
+  "nativeInvalidReply": {
+    "message": "VaultPass의 응답을 읽을 수 없습니다. 확장 프로그램을 다시 열고 시도하세요."
+  },
   "nativeConnection": {
     "message": "Safari에서 VaultPass에 연결하지 못했습니다. 앱을 연 뒤 다시 시도하세요."
   }

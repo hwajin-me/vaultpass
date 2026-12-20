@@ -717,9 +717,15 @@ actor SyncRepositoryImpl: SyncRepository {
             orgKeyDigests: orgKeyDigests, ciphers: ciphers)
     }
 
+    func retryPasswordSave(_ id: UUID) async throws {
+        guard let offlineCache, let accountID = try await accountIDProvider?() else { throw VaultError.vaultLocked }
+        try await offlineCache.pendingPasskeyQueue().retryPassword(id, accountID: accountID)
+    }
+
     func discardPendingPasskeyChange(_ id: UUID) async throws {
         guard let offlineCache else { throw CocoaError(.featureUnsupported) }
-        try await offlineCache.pendingPasskeyQueue().discard(id)
+        let account = try await accountIDProvider?()
+        try await offlineCache.pendingPasskeyQueue().discard(id, accountID: account)
     }
 
 }

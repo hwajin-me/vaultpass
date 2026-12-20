@@ -152,18 +152,20 @@ struct LockPillField<Field: View>: View {
 /// grey capsule with a hairline and secondary text, which reads as "not yet" in light, dark
 /// and Increase Contrast. Use with `.keyboardShortcut(.defaultAction)` as before.
 struct LockPrimaryButtonStyle: ButtonStyle {
+    /// False draws the quiet variant (Touch ID, Try Demo): same capsule, no accent fill.
+    var prominent = true
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(Typography.fieldValue.weight(.semibold))
-            .foregroundStyle(isEnabled ? Color.white : Color.secondary)
+            .foregroundStyle(!isEnabled ? Color.secondary : prominent ? Color.white : Color.primary)
             .frame(maxWidth: .infinity, minHeight: Spacing.lockFieldHeight)
             .background {
-                Capsule().fill(isEnabled ? AnyShapeStyle(.tint) : AnyShapeStyle(Color(nsColor: .quaternaryLabelColor)))
+                Capsule().fill(isEnabled && prominent ? AnyShapeStyle(.tint) : AnyShapeStyle(Color(nsColor: .quaternaryLabelColor)))
             }
             .overlay {
-                Capsule().strokeBorder(isEnabled ? Color.clear : Color(nsColor: .separatorColor),
+                Capsule().strokeBorder(isEnabled && prominent ? Color.clear : Color(nsColor: .separatorColor),
                                        lineWidth: Spacing.lockFieldBorder)
             }
             .opacity(configuration.isPressed ? 0.8 : 1)

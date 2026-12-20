@@ -1,0 +1,85 @@
+// Run with node Scripts/test-safari-popup.cjs. Pure popup UI, no browser or native data.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+function element() {
+    return {
+        children: [], value: '', dataset: {}, events: {},
+        append(node) { this.children.push(node); },
+        replaceChildren() { this.children = []; },
+        addEventListener(name, fn) { this.events[name] = fn; },
+        setAttribute() {}, focus() {}
+    };
+}
+const nodes = {};
+const document = { body: element(), querySelectorAll: () => [], createElement: element,
+    getElementById: id => nodes[id] ??= element() };
+let timer, tick = 0;
+function drain() {
+    for (let i = 0; timer && i < 500; i++) {
+        const work = timer;
+        timer = undefined;
+        work();
+    }
+    assert.equal(timer, undefined);
+}
+const context = vm.createContext({ document,
+    performance: { now: () => tick += 6 },
+    setTimeout(fn) { timer = fn; return fn; },
+    clearTimeout(fn) { if (timer === fn) timer = undefined; }, browser: { i18n: {getMessage: s => s} } });
+const source = fs.readFileSync(path.join(__dirname, '../VaultPassiOS/SafariExtension/Resources/popup.js'), 'utf8');
+vm.runInContext(source.replace(/run\('list'\);\s*$/, ''), context);
+const rows = Array.from({length: 100000}, (_, i) => ({
+    id: String(i), name: 'Demo ' + i, username: 'member' + i, matched: i % 2 === 0
+}));
+function input(text, wait = true) {
+    nodes.search.value = text;
+    nodes.search.events.input();
+    if (wait) drain();
+}
+function names() { return nodes.items.children.map(item => item.children[0].textContent); }
+context.show({status: 'unlocked', items: rows});
+assert.equal(names().length, 50);
+assert.equal(names().at(-1), 'Demo 98');
+nodes.more.events.click();
+drain();
+assert.equal(names().at(-1), 'Demo 198');
+const start = performance.now();
+input('demo');
+console.log('100k broad first page ms', (performance.now() - start).toFixed(2));
+assert.equal(vm.runInContext('scanned', context), 51);
+input('demo 9');
+nodes.more.events.click();
+drain();
+assert.deepEqual(names(), rows.filter(r => r.name.startsWith('Demo 9')).slice(0, 100).map(r => r.name));
+input('absent', false);
+assert.equal(nodes.scan.hidden, false);
+assert.ok(vm.runInContext('scanned', context) < rows.length);
+input('demo 99999');
+assert.equal(nodes.scan.hidden, true);
+assert.deepEqual(names(), ['Demo 99999']);
+assert.equal(nodes.more.hidden, true);
+input('demo 1');
+assert.equal(names()[0], 'Demo 1');
+input('member99999');
+assert.deepEqual(names(), ['Demo 99999']);
+assert.equal(nodes.items.children[0].children.length, 3);
+input('no match');
+assert.equal(nodes.status.textContent, 'noSearchResults');
+input('demo 99999', false);
+context.show({status: 'unlocked', items: [rows[0]]});
+drain();
+assert.equal(names().length, 0);
+input('');
+assert.deepEqual(names(), ['Demo 0']);
+context.show({status: 'unlocked', items: rows});
+input('member99999', false);
+assert.ok(timer);
+context.show({status: 'locked'});
+drain();
+assert.equal(nodes.scan.hidden, true);
+assert.deepEqual(names(), []);
+assert.equal(nodes.search.value, '');
+assert.equal(vm.runInContext('scanned', context), 0);
+console.log('PASS pagination, prefix, replacement, off-site search and lock');

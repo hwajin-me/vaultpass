@@ -62,6 +62,15 @@ extension VaultBrowserViewModel {
         if accessMode == .refreshing { syncStatusLabel = "Refreshing — read-only vault" }
     }
 
+    func retryPasswordSave(_ id: UUID) async {
+        guard let retryPasswordSaveAction, canSync else { return }
+        do {
+            try await retryPasswordSaveAction(id)
+            pendingPasskeyIssues.removeAll { $0.id == id }
+            _ = await syncNow()
+        } catch { handleSyncError(error.localizedDescription) }
+    }
+
     func discardSyncIssue(_ id: UUID) async {
         guard let discardSyncIssueAction else { return }
         do {

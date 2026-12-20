@@ -42,6 +42,39 @@ final class VaultBrowserViewModelGlobalSearchTests: XCTestCase {
         )
     }
 
+    func testSettledQuerySkipsDuplicateSubmitAndKeepsConcealedInputPrivate() {
+        sut.activateGlobalSearch()
+        sut.includeConcealedInSearch = true
+        sut.applySettledQuery("private-term")
+        let generation = sut.searchGeneration
+        sut.applySettledQuery("private-term")
+        XCTAssertEqual(sut.searchGeneration, generation)
+        sut.includeConcealedInSearch = false
+        sut.rememberSearch()
+        XCTAssertTrue(sut.searchHistory.isEmpty)
+        sut.applySettledQuery("")
+        sut.applySettledQuery("public-term")
+        sut.rememberSearch()
+        XCTAssertEqual(sut.searchHistory, ["public-term"])
+    }
+
+    func testRestoredConcealedSearchStaysPrivateUntilCleared() {
+        sut.activateGlobalSearch()
+        sut.includeConcealedInSearch = true
+        sut.applySettledQuery("private-term")
+        sut.includeConcealedInSearch = false
+        sut.deactivateGlobalSearch(restoreSelection: false)
+        XCTAssertEqual(sut.searchQuery, "")
+        sut.activateGlobalSearch()
+        sut.applySettledQuery("private-term", excludeFromHistory: true)
+        sut.rememberSearch()
+        XCTAssertTrue(sut.searchHistory.isEmpty)
+        sut.applySettledQuery("")
+        sut.applySettledQuery("public-term")
+        sut.rememberSearch()
+        XCTAssertEqual(sut.searchHistory, ["public-term"])
+    }
+
     func testHiddenFieldQueryRemainsExcludedWhenSwitchIsTurnedOff() {
         sut.includeConcealedInSearch = true
         sut.searchQuery = "concealed-example"
@@ -84,8 +117,35 @@ final class VaultBrowserViewModelGlobalSearchTests: XCTestCase {
         await history.waitUntilReady()
         XCTAssertTrue(sut.viewedIDs.isEmpty && sut.searchHistory.isEmpty)
         XCTAssertEqual(sut.recentItemIDs, [sampleCard.id])
-        history.clear(HistoryList.allCases)
+        sut.recordUse(sampleLogin.id)
+        sut.removeRecentlyUsed(sampleCard.id)
+        sut.clear()
+        history.open(account)
+        await history.waitUntilReady()
+        XCTAssertEqual(sut.recentItemIDs, [sampleLogin.id])
+        sut.searchQuery = "clear-me"
+        sut.rememberSearch()
+        sut.itemSelection = sampleCard
+        sut.clearActivityHistory()
+        sut.clear()
+        history.open(account)
+        await history.waitUntilReady()
+        XCTAssertTrue(sut.recentItemIDs.isEmpty && sut.viewedIDs.isEmpty && sut.searchHistory.isEmpty)
+    }
+
+    func testUsedRemovalAndHistoryClearKeepVaultItemsWithoutSync() {
+        sut.metadataItems = [sampleLogin, sampleCard]
+        sut.viewedIDs = [sampleCard.id]
+        sut.searchHistory = ["test"]
+        sut.recordUse(sampleLogin.id)
+        sut.removeRecentlyUsed(sampleLogin.id)
         XCTAssertTrue(sut.recentItemIDs.isEmpty)
+        XCTAssertEqual(sut.viewedIDs, [sampleCard.id])
+        XCTAssertEqual(sut.searchHistory, ["test"])
+        sut.recordUse(sampleCard.id)
+        sut.clearActivityHistory()
+        XCTAssertTrue(sut.recentItemIDs.isEmpty && sut.viewedIDs.isEmpty && sut.searchHistory.isEmpty)
+        XCTAssertEqual(sut.metadataItems.map(\.id), [sampleLogin.id, sampleCard.id])
     }
 
     func testClearDropsUnlockedStateAndCancelsPendingSearch() async {
@@ -267,6 +327,59 @@ extension VaultBrowserViewModelGlobalSearchTests {
         NotificationCenter.default.post(name: .vaultDidLock, object: nil)
         for _ in 0..<50 where !sut.recentItemIDs.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(sut.recentItemIDs.isEmpty)
+    }
+
+    #if os(macOS)
+    func testSidebarTreesRebuildPerOrganizationAndClearOnLock() {
+        sut.folders = [Folder(id: "f", name: "Work/Travel")]
+        sut.collections = [OrgCollection(id: "a", organizationId: "one", name: "Team/Docs"),
+                           OrgCollection(id: "b", organizationId: "two", name: "Team/Apps")]
+        XCTAssertEqual(sut.sidebarFolders.first?.children.first?.name, "Travel")
+        XCTAssertEqual(sut.sidebarCollections["one"]?.first?.children.first?.name, "Docs")
+        XCTAssertEqual(sut.sidebarCollections["two"]?.first?.children.first?.name, "Apps")
+        sut.folders = [Folder(id: "f", name: "Home")]
+        XCTAssertEqual(sut.sidebarFolders.first?.name, "Home")
+        sut.clear()
+        XCTAssertTrue(sut.sidebarCollections.isEmpty)
+        XCTAssertTrue(sut.sidebarFolders.isEmpty)
+    }
+    #endif
+
+    func testEditIntentOnlyOpensTheRequestedItemOnce() async {
+        await sut.refreshAccessMode()
+        sut.itemSelection = sampleLogin
+        sut.triggerEdit()
+        XCTAssertFalse(sut.consumeEdit(for: sampleCard.id))
+        XCTAssertTrue(sut.consumeEdit(for: sampleLogin.id))
+        XCTAssertFalse(sut.consumeEdit(for: sampleLogin.id))
+        sut.triggerEdit()
+        sut.itemSelection = sampleCard
+        sut.itemSelection = sampleLogin
+        XCTAssertFalse(sut.consumeEdit(for: sampleLogin.id))
+    }
+
+    func testRecentItemSurvivesPreviousPaneRefresh() async {
+        sut.sidebarSelection = .favorites
+        sut.itemSelection = sampleCard
+        sut.sidebarSelection = .allItems
+        sut.itemSelection = sampleLogin
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertEqual(sut.itemSelection?.id, sampleLogin.id)
+    }
+
+    func testAutomaticNeighborSelectionDoesNotChangeHistory() {
+        sut.itemSelection = sampleLogin
+        sut.selectAfterDeletion(sampleCard)
+        XCTAssertEqual(sut.viewedIDs, [sampleLogin.id])
+    }
+
+    func testCreateFromTrashUsesNoFolderOrCollection() async {
+        await sut.refreshAccessMode()
+        sut.sidebarSelection = .trash
+        sut.createItemType = .login
+        XCTAssertEqual(sut.createItemType, .login)
+        XCTAssertNil(sut.selectedCollectionId)
+        XCTAssertNil(sut.selectedFolderId)
     }
 
     func testDuplicateOpensTheCreateSheetWithACopy() async {

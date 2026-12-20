@@ -38,6 +38,26 @@ final class SafariPerformanceTests: XCTestCase {
                                                     "tabID": 1, "frameID": 0])
     }
 
+    func testHundredThousandSafariListing() async throws {
+        guard ProcessInfo.processInfo.environment["VAULTPASS_100K_QA"] == "1" else {
+            throw XCTSkip("Opt-in Safari 100k performance run")
+        }
+        let items = DemoSamples.generate(count: 100_000, prefix: "QA", stableIDs: true)
+        let session = SafariFillSession()
+        let start = ContinuousClock.now
+        await session.prewarm(items, revision: 1, ticket: await session.forgotten)
+        let indexed = ContinuousClock.now
+        let message = try summaries("login", host: "service1.atlas.example")
+        _ = try await session.handle(message, peerTrusted: true, generation: 1, items: items, revision: 1)
+        let first = ContinuousClock.now
+        _ = try await session.handle(message, peerTrusted: true, generation: 1, items: items, revision: 1)
+        let repeated = ContinuousClock.now
+        let hits = await session.orderingHits
+        XCTAssertEqual(hits, 1)
+        print("SAFARI_100K index=\(start.duration(to: indexed)) first=\(indexed.duration(to: first)) repeat=\(first.duration(to: repeated))")
+        await session.forget()
+    }
+
     func testIndexBuildAndLookup() throws {
         let items = Self.vault
         let fingerprint = SafariItemIndex.fingerprint(items)

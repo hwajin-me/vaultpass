@@ -95,6 +95,7 @@ private struct AuthButton: View {
 // MARK: - Login
 
 struct LoginScreen: View {
+    @State private var demo = false
     @ObservedObject var model: LoginViewModel
     @Environment(AccountSwitcherModel.self) private var accounts
     @FocusState private var focus: Field?
@@ -112,6 +113,17 @@ struct LoginScreen: View {
                 Text("Use the account on your Bitwarden or Vaultwarden server.")
                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
+            Button {
+                focus = nil
+                model.password = ""
+                demo = true
+            } label: {
+                Label("Try Demo", systemImage: "play.circle")
+                    .frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .buttonStyle(.glass)
+            .disabled(busy)
+            .accessibilityIdentifier("login.demo")
             AuthFields(isError: model.errorMessage != nil) {
                 TextField("Server URL", text: $model.serverURL, prompt: Text(verbatim: "https://vault.example.com"))
                     .keyboardType(.URL).textContentType(.URL)
@@ -146,6 +158,7 @@ struct LoginScreen: View {
                     .accessibilityHint("Returns to the previous account.")
             }
         }
+        .fullScreenCover(isPresented: $demo) { ReviewDemoView() }
         .onAppear { focus = model.serverURL.isEmpty ? .server : (model.email.isEmpty ? .email : .password) }
         .task(id: model.serverURL) { await model.discoverSSO() }
         .onDisappear { model.password = "" }
@@ -216,6 +229,7 @@ struct UnlockScreen: View {
     /// The prompt already shown: one model asks once by itself. Face ID makes the scene
     /// inactive, so reacting to every activation would ask again right after a cancel.
     @State private var askedVersion: Int?
+    @State private var demo = false
 
     private var busy: Bool { model.flowState != .unlock }
 
@@ -251,10 +265,22 @@ struct UnlockScreen: View {
                         .frame(minHeight: MobileMetrics.touchTarget)
                         .disabled(busy)
                 }
+                // Works without the password: sample data in memory, nothing of the locked vault.
+                Button {
+                    focused = false
+                    model.password = ""
+                    demo = true
+                } label: {
+                    Label("Try Demo", systemImage: "play.circle").frame(maxWidth: .infinity, minHeight: 36)
+                }
+                .buttonStyle(.glass)
+                .disabled(busy)
+                .accessibilityIdentifier(AccessibilityID.Unlock.demoButton)
             }
         }
         .onAppear { if !model.biometricUnlockAvailable { focused = true } }
         .onDisappear { model.password = "" }
+        .fullScreenCover(isPresented: $demo, onDismiss: askIfNeeded) { ReviewDemoView() }
         .onChange(of: phase, initial: true) { _, phase in
             switch phase {
             case .active: askIfNeeded()
@@ -275,7 +301,8 @@ struct UnlockScreen: View {
     }
 
     private func askIfNeeded() {
-        guard phase == .active, askedVersion != model.biometricContextVersion else { return }
+        // Only a prompt that can be shown counts as asked; otherwise the next activation tries again.
+        guard !demo, phase == .active, askedVersion != model.biometricContextVersion, model.biometricUnlockAvailable else { return }
         askedVersion = model.biometricContextVersion
         model.triggerEmbeddedBiometricIfAvailable()
     }

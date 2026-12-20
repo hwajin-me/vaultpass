@@ -39,6 +39,7 @@ struct ItemDetailView: View {
     var verifiedItemID: String?
     /// Asks for the master password, then runs the closure. Used by re-prompt secrets.
     var onVerify: ((VaultItem, @escaping @MainActor () -> Void) -> Void)?
+    var consumeEdit: ((String) -> Bool)?
     var editTrigger: Int = 0
     var saveTrigger: Int = 0
     var metadataItems: [VaultItem] = []
@@ -169,8 +170,13 @@ struct ItemDetailView: View {
             // Zero would remove the cards' own side margins on a phone.
             .contentMargins(.horizontal, Spacing.pageMargin, for: .scrollContent)
             #endif
-            // The toolbar safe area supplies its own height; margin starts below it.
+            #if os(macOS)
+            // The toolbar's safe area and the grouped Form's own top inset are already there; a
+            // third margin left the title floating a toolbar's height below the toolbar.
+            .contentMargins(.top, Spacing.none, for: .scrollContent)
+            #else
             .contentMargins(.top, Spacing.pageTop, for: .scrollContent)
+            #endif
             .contentMargins(.bottom, Spacing.footerPadding, for: .scrollContent)
             #if os(iOS)
             .listSectionSpacing(Spacing.pageMargin)
@@ -181,18 +187,10 @@ struct ItemDetailView: View {
             .onDisappear {
                 iconError = nil
             }
-            .scrollEdgeEffectHidden(true, for: .top)
             #if os(macOS)
-            .mask {
-                HStack(spacing: 0) {
-                    VStack(spacing: 0) {
-                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                            .frame(height: Spacing.listTopFade)
-                        Color.black
-                    }
-                    Color.black.frame(width: ControlMetrics.overlayScrollerWidth)
-                }
-            }
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            #else
+            .scrollEdgeEffectHidden(true, for: .top)
             #endif
             .sheet(isPresented: Binding(get: { historyModel != nil }, set: { if !$0 { historyModel = nil } }),
                    onDismiss: {
@@ -262,7 +260,12 @@ struct ItemDetailView: View {
                     .safeAreaInset(edge: .top) { offlineEditingNotice }
             }
             .onChange(of: itemsRevision) { _, _ in editViewModel?.metadataItems = metadataItems }
-            .onChange(of: editTrigger) { if !item.isDeleted { openEditSheet(for: item) } }
+            .onAppear {
+                if consumeEdit?(item.id) == true, !item.isDeleted { openEditSheet(for: item) }
+            }
+            .onChange(of: editTrigger) {
+                if consumeEdit?(item.id) != false, !item.isDeleted { openEditSheet(for: item) }
+            }
             .onChange(of: saveTrigger) { if !readOnly { editViewModel?.save() } }
         } else {
             ContentUnavailableView(

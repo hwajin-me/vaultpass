@@ -18,6 +18,7 @@ protocol SyncRepository: Actor {
     /// - Returns: `SyncResult` with counts of synced and failed ciphers.
     /// - Throws: `SyncError` on catastrophic failure. Individual cipher failures
     ///   are skipped and counted in `SyncResult.failedDecryptionCount`.
+    func retryPasswordSave(_ id: UUID) async throws
     func discardPendingPasskeyChange(_ id: UUID) async throws
     func restoreSnapshot() async throws -> SyncResult?
     func sync(progress: @Sendable @escaping (String) -> Void) async throws -> SyncResult
@@ -85,13 +86,25 @@ actor VaultAccessState {
 }
 
 nonisolated struct PendingPasskeyIssue: Codable, Sendable, Equatable, Identifiable {
+    static let unconfirmedPassword = "Could not confirm a saved login. Check the server before saving it again."
     let id: UUID
     /// Fixed reason codes only; never server bodies or credential identifiers.
     let reason: String
+
+    var displayMessage: String {
+        switch reason {
+        case "rejected": "The server rejected this credential change. Check the server settings before trying again."
+        case "invalidPayload": "This credential change could not be read. Check the login before discarding it."
+        case "cipherDeleted": "The original login was deleted from the server."
+        case "organizationKeyUnavailable": "Unlock the organization vault to access this login."
+        default: reason
+        }
+    }
 }
 
 extension SyncRepository {
     func restoreSnapshot() async throws -> SyncResult? { nil }
+    func retryPasswordSave(_ id: UUID) async throws { throw CocoaError(.featureUnsupported) }
     func discardPendingPasskeyChange(_ id: UUID) async throws {
         throw CocoaError(.featureUnsupported)
     }
