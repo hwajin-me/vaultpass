@@ -122,6 +122,27 @@ final class VaultCoordinator {
         vault.cancelVerification()
     }
 
+    // MARK: - Verification code setup links
+
+    /// The sheet for an `otpauth:` link another app opened (Settings > Passwords > Set Up Codes In,
+    /// or a QR code in Camera). Nothing is saved before the user picks a login and confirms.
+    var setupCodes: AuthenticatorImportViewModel?
+
+    /// The link stays in the inbox (for its 5 minutes) while it cannot be shown: another sheet is
+    /// open, or the vault is read-only and cannot save the code.
+    func openSetupLink() {
+        // Read-only (also briefly while the vault opens): no alert, which would block the sheet;
+        // `VaultTabs` calls again when the vault becomes writable.
+        guard OneTimeCodeLinkInbox.shared.hasLink, !vault.isReadOnly, setupCodes == nil, createModel == nil, sharingItem == nil, !choosesNewItem, !showsCreateSend,
+              vault.verificationItem == nil, let link = OneTimeCodeLinkInbox.shared.take() else { return }
+        let model = AuthenticatorImportViewModel(create: container.createVaultItemUseCase, edit: container.editVaultItemUseCase)
+        // Before the link: its matches are looked up as it is added.
+        model.items = vault.metadataItems
+        model.canEdit = { [vault] in vault.permissions(for: $0).blockedReason(for: .edit) == nil }
+        model.add(setupLink: link)
+        setupCodes = model
+    }
+
     // MARK: - New items
 
     func create(_ type: ItemType, template: ItemTemplate? = nil) {

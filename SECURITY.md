@@ -81,6 +81,18 @@ iCloud key-value storage. Passwords, tokens, keys and vault data are never inclu
 Folder icons are stored as symbol names under the folder's random server ID, never its name; the order of
 item sections and fields uses fixed names only, never your custom field names.
 
+### Activity history (recent searches, views and uses)
+
+Optional and off by default ("Sync encrypted activity history"). Each device writes one AES-256-GCM
+sealed value to iCloud key-value storage, under a key named by an HMAC of the account, never its email or
+server. The sealing key is derived with HKDF-SHA256 (RFC 5869) from the vault's user key, so the history
+can only be read while the vault is unlocked.
+
+The AutoFill extension opens the same history, to suggest and add recent searches: it holds a copy of the
+user key only while its own unlock lasts (it already holds the decrypted logins then) and drops it on
+lock. It learns that the history is on from the App Group, which holds only that yes/no setting. The
+Safari extension never opens the history.
+
 ### Clipboard
 
 Copied secrets are marked as concealed and removed after 30 seconds, on lock, on sign-out and when VaultPass

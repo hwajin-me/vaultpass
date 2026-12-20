@@ -17,7 +17,7 @@ private typealias PickerHost = UIHostingController
 final class CredentialProviderViewController: ASCredentialProviderViewController {
     private enum Mode { case password, oneTimeCode, passkeyAssertion, passkeyRegistration }
 
-    private let vault = OfflineCredentialVault()
+    private let vault = OfflineCredentialVault(sharesHistory: true)
     private lazy var model = CredentialPickerModel(vault: vault)
     private var mode = Mode.password
     private var passwordDraft: DraftVaultItem?
@@ -227,6 +227,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         let token = requestToken
         Task { @MainActor in
             guard token == requestToken, !completed else { return }
+            model.rememberSearch()
             switch mode {
             case .oneTimeCode:
                 await finishCode(record: item.id)
@@ -451,7 +452,6 @@ final class CredentialPickerModel {
     var password = ""
     var error: String?
     var busy = false
-    var partialVault = false
     var unlocked: Bool { expiresAt.map { $0 > Date() } ?? false }
 
     init(vault: any CredentialVault) { self.vault = vault }
@@ -467,8 +467,53 @@ final class CredentialPickerModel {
         CredentialPickerQuery(services: services, requestedRecord: requestedRecord, passkeyRP: passkeyRP,
                               allowedPasskeys: allowedPasskeys, passwordsAllowed: passwordsAllowed,
                               oneTimeCodes: oneTimeCodes, order: order, priorityFieldNames: priorityFieldNames,
-                              lastUsed: lastUsed, search: search,
+                              lastUsed: lastUsed, search: search, searchIndex: searchIndex,
                               vaultContext: vaultContext, accountID: vault.unlockedAccountID)
+    }
+
+    /// The app's recent searches (shared encrypted history), newest first; empty when the user
+    /// has not turned on history sync or the vault is locked.
+    private(set) var recentSearches: [String] = []
+
+    private func bindHistory() {
+        vault.history?.onSnapshot = { [weak self] (snapshot: HistorySnapshot) in
+            guard let self, self.recentSearches != snapshot.search else { return }
+            self.recentSearches = snapshot.search
+        }
+    }
+
+    /// Adds the search that found the chosen login, as the app's search field does on submit.
+    func rememberSearch() {
+        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty, term.count <= 256, let history = vault.history else { return }
+        recentSearches = Array(([term] + recentSearches.filter { $0.caseInsensitiveCompare(term) != .orderedSame })
+            .prefix(RecentSearchLimit.stored))
+        history.record(term, in: .search)
+    }
+
+    func removeSearch(_ term: String) {
+        recentSearches.removeAll { $0 == term }
+        vault.history?.remove(term, from: .search)
+    }
+
+    /// The unlocked logins folded once for search, as in the app; dropped with the list.
+    @ObservationIgnored private var searchIndex = VaultSearchIndex()
+    @ObservationIgnored private var indexTask: Task<Void, Never>?
+
+    private func buildSearchIndex(_ rows: [VaultItem]) {
+        indexTask?.cancel()
+        let attempt = generation
+        indexTask = Task { [weak self] in
+            let built = await Task.detached(priority: .utility) {
+                var index = VaultSearchIndex()
+                index.rebuild(items: rows, folders: [], collections: [], organizations: [],
+                              configuration: FieldIntegrationSettings(), integrationsRevision: 0,
+                              discardIfCancelled: true)
+                return index
+            }.value
+            guard let self, attempt == self.generation, !Task.isCancelled else { return }
+            self.searchIndex = built
+        }
     }
 
     private func startRanking(_ items: [VaultItem]) -> RankingPass {
@@ -512,7 +557,8 @@ final class CredentialPickerModel {
                 return
             }
             items = result
-            partialVault = vault.hasPartialVault
+            buildSearchIndex(result)
+            bindHistory()
             expiresAt = Date().addingTimeInterval(CredentialSessionPolicy.timeout)
             timeout?.cancel()
             timeout = Task { [weak self] in
@@ -535,7 +581,9 @@ final class CredentialPickerModel {
         busy = false
         timeout?.cancel(); timeout = nil
         rankingTask?.cancel(); rankingTask = nil; rankingID &+= 1
-        ranked = []; items = []; expiresAt = nil; password = ""; search = ""; partialVault = false
+        indexTask?.cancel(); indexTask = nil; searchIndex = VaultSearchIndex()
+        recentSearches = []
+        ranked = []; items = []; expiresAt = nil; password = ""; search = ""
         lockBarrier.schedule { [vault] in await vault.lock() }
     }
     func oneTimeCode(record: String?, services: [String]) async -> String? {
@@ -546,7 +594,14 @@ final class CredentialPickerModel {
         do {
             let login = try await vault.credential(record: record)
             guard let seed = login.totp else { return nil }
-            let code = try await GenerateTOTPCodeUseCaseImpl(crypto: VaultPassCryptoServiceImpl()).execute(seed: seed, at: Date())
+            let generate = GenerateTOTPCodeUseCaseImpl(crypto: VaultPassCryptoServiceImpl())
+            var code = try await generate.execute(seed: seed, at: Date())
+            if let wait = OneTimeCodeFillPolicy.wait(before: code) {
+                // The next code, not one that changes while the page submits it.
+                try await Task.sleep(for: .seconds(Double(wait) + 0.2))
+                guard attempt == generation, unlocked else { return nil }
+                code = try await generate.execute(seed: seed, at: Date())
+            }
             guard attempt == generation, unlocked else { return nil }
             return code.digits
         } catch {
@@ -592,6 +647,9 @@ fileprivate extension CredentialPickerView {
         #endif
     }
 }
+
+/// As many recent searches as the app keeps (`RecentItems.limit`, not compiled into this extension).
+enum RecentSearchLimit { static let stored = 10 }
 
 struct RequestedApp: Equatable, Sendable {
     let id: String
@@ -653,13 +711,18 @@ fileprivate struct CredentialPickerView: View {
                         }
                     }
                 } else if model.unlocked {
-                    if let create { Button("Create New Login", action: create) }
-                    if model.partialVault {
-                        Label("Some logins could not be loaded. Open VaultPass and sync to update them.", systemImage: "exclamationmark.triangle")
-                            .font(Typography.bannerText).foregroundStyle(.secondary).padding(.horizontal, Spacing.bannerHorizontal)
-                    }
-                    if let error = model.error { PickerNotice(message: error) }
-                    List(model.ranked) { entry in
+                    // The list is the only scroll view, so the large title and the search field
+                    // collapse with it; content above a List left a band under the title.
+                    // Logins that could not be decrypted are named in VaultPass's Settings > Sync,
+                    // not here: the picker shows what it can fill.
+                    List {
+                        if create != nil || model.error != nil {
+                            Section {
+                                if let error = model.error { PickerNotice(message: error) }
+                                if let create { Button("Create New Login", action: create) }
+                            }
+                        }
+                        ForEach(model.ranked) { entry in
                         let item = entry.item
                         Button {
                             // A login saved elsewhere is filled only after the user confirms it.
@@ -678,8 +741,23 @@ fileprivate struct CredentialPickerView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Fill \(item.name)\(item.isFavorite ? ", favorite" : ""), \(detail(entry))")
+                        }
                     }
                     .searchable(text: $model.search, prompt: "Search logins")
+                    .searchSuggestions {
+                        if model.search.isEmpty && !model.recentSearches.isEmpty {
+                            Section("Recent Searches") {
+                                ForEach(model.recentSearches, id: \.self) { term in
+                                    Label(term, systemImage: "clock.arrow.circlepath")
+                                        .searchCompletion(term)
+                                        .contextMenu {
+                                            Button("Remove", role: .destructive) { model.removeSearch(term) }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                    .onSubmit(of: .search) { model.rememberSearch() }
                     .overlay {
                         if model.ranked.isEmpty {
                             if model.search.isEmpty, let app = model.requestedApp {

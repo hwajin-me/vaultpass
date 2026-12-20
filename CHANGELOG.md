@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- AutoFill shares the app's recent searches: with "Sync encrypted activity history" on, the AutoFill
+  search field suggests them, and a search that found the login you filled is added to them. The history
+  stays encrypted with your vault key; the AutoFill extension reads the app's iCloud key-value store.
+- iPhone and iPad can be chosen under Set Up Codes In, and open `otpauth:` links (from a website or Camera):
+  the code is added to a login you pick, or to a new one, after you confirm.
+- One-time code AutoFill waits for the next code when the current one has under 3 seconds left, so the
+  site does not get a code that changed while the page submitted it.
+- Fixed: closing the verification code setup sheet could crash on iPhone.
+- AutoFill search finds what the app's search finds: web addresses, notes, folders and Korean initial
+  consonants, not only names and usernames.
+- The AutoFill list no longer shows a "Some logins could not be loaded" banner, and its title and search
+  field scroll with the list instead of leaving a band at the top.
+- Settings > Sync lists each unreadable item as a row of its own: its type icon, name (or "Unnamed Card"),
+  what could not be read, its ID, and Open or Delete beside it. Copy Details is the button by the heading.
 - iPhone and iPad: the master password fields of sign-in, unlock and account checks are password fields for
   AutoFill, so a master password saved in Passwords fills with Face ID or Touch ID, also after a reinstall.
 - AutoFill: searching in the login picker now finds every login, not only the ones saved for the site or app.

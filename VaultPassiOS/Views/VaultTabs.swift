@@ -118,6 +118,18 @@ struct VaultTabs: View {
                                canWrite: { !$0.readOnly })
             }
             .sheet(isPresented: $coordinator.showsCreateSend) { CreateSendSheet(list: vault.sendList) }
+            .sheet(isPresented: Binding(get: { coordinator.setupCodes != nil }, set: { if !$0 { coordinator.setupCodes = nil } }),
+                   onDismiss: { coordinator.openSetupLink() }) {
+                if let model = coordinator.setupCodes {
+                    AuthenticatorImportSheet(model: model, items: vault.metadataItems, itemsRevision: vault.itemsRevision,
+                                             readOnly: vault.isReadOnly,
+                                             canEdit: { vault.permissions(for: $0).blockedReason(for: .edit) == nil },
+                                             onImported: { vault.refreshItems(); vault.refreshCounts() })
+                }
+            }
+            // A setup link from another app, also one that arrived while the vault was locked.
+            .onChange(of: OneTimeCodeLinkInbox.shared.revision, initial: true) { coordinator.openSetupLink() }
+            .onChange(of: vault.isReadOnly) { coordinator.openSetupLink() }
             .sheet(isPresented: Binding(get: { vault.verificationItem != nil }, set: { if !$0 { vault.cancelVerification() } }),
                    onDismiss: { coordinator.verificationSheetClosed() }) {
                 VerificationSheet(vault: vault)

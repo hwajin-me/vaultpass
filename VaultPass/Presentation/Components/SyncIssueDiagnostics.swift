@@ -6,21 +6,31 @@ nonisolated enum SyncIssueDiagnostics {
         issue.blocksEditing
     }
 
-    static func text(_ issue: CipherDecryptionFailure) -> String {
-        let type = [1: "Login", 2: "Secure Note", 3: "Card", 4: "Identity", 5: "SSH Key"][issue.cipherType] ?? "Unknown type (\(issue.cipherType))"
-        let reason: String
+    /// The item's kind, from the server's cipher type; nil for a type this version does not know.
+    static func itemType(_ issue: CipherDecryptionFailure) -> ItemType? {
+        [1: ItemType.login, 2: .secureNote, 3: .card, 4: .identity, 5: .sshKey][issue.cipherType]
+    }
+
+    static func typeName(_ issue: CipherDecryptionFailure) -> String {
+        itemType(issue)?.displayName ?? "Unknown type (\(issue.cipherType))"
+    }
+
+    static func reason(_ issue: CipherDecryptionFailure) -> String {
         switch issue.reason {
-        case let code where code.hasPrefix("unsupportedCipherType("): reason = "needs a newer version"
-        case "partialDecryption": reason = blocksEditing(issue) ? "Some fields could not be decrypted; this item is read-only" : "Some attachments, passkeys or password history could not be decrypted; the item can still be edited"
-        case "nameUndecryptable": reason = "Item name could not be decrypted"
-        case "cipherKeyUnwrapFailed": reason = "Item encryption key could not be opened"
-        case "organizationKeyUnavailable": reason = "Organization key is unavailable"
-        case "macMismatch": reason = "Encrypted data failed its integrity check"
-        case "malformedEncString": reason = "Encrypted data is malformed"
-        case "wrongKeyType": reason = "Unsupported encryption format"
-        default: reason = "Encrypted data could not be read"
+        case let code where code.hasPrefix("unsupportedCipherType("): "needs a newer version"
+        case "partialDecryption": blocksEditing(issue) ? "Some fields could not be decrypted; this item is read-only" : "Some attachments, passkeys or password history could not be decrypted; the item can still be edited"
+        case "nameUndecryptable": "Item name could not be decrypted"
+        case "cipherKeyUnwrapFailed": "Item encryption key could not be opened"
+        case "organizationKeyUnavailable": "Organization key is unavailable"
+        case "macMismatch": "Encrypted data failed its integrity check"
+        case "malformedEncString": "Encrypted data is malformed"
+        case "wrongKeyType": "Unsupported encryption format"
+        default: "Encrypted data could not be read"
         }
-        let labels = issue.failedFieldNames.map { field -> String in
+    }
+
+    static func affectedFields(_ issue: CipherDecryptionFailure) -> [String] {
+        issue.failedFieldNames.map { field -> String in
             let known = ["name": "Name", "notes": "Notes", "login.username": "Username",
                          "login.password": "Password", "login.uris": "Websites", "login.totp": "Verification Code",
                          "number": "Card Number", "username": "Username", "password": "Password",
@@ -34,7 +44,11 @@ nonisolated enum SyncIssueDiagnostics {
             if field.hasPrefix("Custom field ") || field.hasPrefix("field.") { return "Custom Field" }
             return field == "Password history" ? "Password History" : "Other field"
         }
-        return "\(type) · \(issue.cipherID.prefix(8)) · \(reason)"
+    }
+
+    static func text(_ issue: CipherDecryptionFailure) -> String {
+        let labels = affectedFields(issue)
+        return "\(typeName(issue)) · \(issue.cipherID.prefix(8)) · \(reason(issue))"
             + (labels.isEmpty ? "" : "\nAffected fields: " + labels.joined(separator: ", "))
     }
 }

@@ -196,17 +196,32 @@ struct SyncAlertsSection: View {
             Section("Needs Attention") {
                 ForEach(alerts) { alert in
                     VStack(alignment: .leading, spacing: Spacing.headerGap) {
-                        Label {
-                            VStack(alignment: .leading, spacing: Spacing.none) {
-                                Text(alert.title).font(Typography.listTitle)
-                                Text(alert.message).font(Typography.listSubtitle).foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
+                        HStack(alignment: .firstTextBaseline) {
+                            Label {
+                                VStack(alignment: .leading, spacing: Spacing.none) {
+                                    Text(alert.title).font(Typography.listTitle)
+                                    Text(alert.message).font(Typography.listSubtitle).foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            } icon: { Image(systemName: alert.symbol).foregroundStyle(.red) }
+                            .accessibilityElement(children: .combine)
+                            if !failures(for: alert).isEmpty {
+                                Spacer(minLength: Spacing.headerGap)
+                                Button {
+                                    vault.copy(vault.syncIssueDetails, label: "Sync diagnostics")
+                                } label: {
+                                    Image(systemName: "doc.on.doc")
+                                }
+                                .buttonStyle(.borderless)
+                                .help("Copy details for support (no names or values)")
+                                .accessibilityLabel("Copy Details")
                             }
-                        } icon: { Image(systemName: alert.symbol).foregroundStyle(.red) }
-                        .accessibilityElement(children: .combine)
+                        }
                         details(alert)
                     }
                     .accessibilityIdentifier(AccessibilityID.Settings.syncAlert(alert.id))
+                    // Each item is its own row, so its name, reason and action line up as in a list.
+                    failureRows(failures(for: alert))
                 }
             }
             .alert("Save this login again?", isPresented: presence($retrying), presenting: retrying) { issue in
@@ -259,10 +274,8 @@ struct SyncAlertsSection: View {
                 }
             }
             syncButton("Sync Now")
-        case .unreadable:
-            failures(vault.decryptionFailures.filter { !$0.needsNewerVersion })
-        case .newerVersion:
-            failures(vault.decryptionFailures.filter(\.needsNewerVersion))
+        case .unreadable, .newerVersion:
+            EmptyView()  // Listed as rows of their own (`failureRows`).
         case .settingsSync:
             EmptyView()
         case .serverConflict:
@@ -276,43 +289,70 @@ struct SyncAlertsSection: View {
         Button(title) { Task { await vault.syncNow() } }.modifier(AlertActionStyle()).disabled(!vault.canSync)
     }
 
-    /// Folded when long: a damaged organization key can make hundreds of items unreadable.
-    @ViewBuilder private func failures(_ list: [CipherDecryptionFailure]) -> some View {
-        if !list.isEmpty {
-            DisclosureGroup(isExpanded: Binding(get: { showsFailures ?? (list.count <= 5) }, set: { showsFailures = $0 })) {
-                ForEach(list.prefix(50), id: \.cipherID) { failure in failureRow(failure) }
-                if list.count > 50 { Text("And \(list.count - 50) more.").font(Typography.listSubtitle) }
-            } label: {
-                Text(list.count == 1 ? "1 item" : "\(list.count) items").font(Typography.listSubtitle)
-            }
-            Button("Copy Details") { vault.copy(vault.syncIssueDetails, label: "Sync diagnostics") }.modifier(AlertActionStyle())
+    private func failures(for alert: SyncAlert) -> [CipherDecryptionFailure] {
+        switch alert {
+        case .unreadable: vault.decryptionFailures.filter { !$0.needsNewerVersion }
+        case .newerVersion: vault.decryptionFailures.filter(\.needsNewerVersion)
+        default: []
         }
     }
+
+    /// Folded when long: a damaged organization key can make hundreds of items unreadable.
+    @ViewBuilder private func failureRows(_ list: [CipherDecryptionFailure]) -> some View {
+        let expanded = showsFailures ?? (list.count <= Self.foldedCount)
+        ForEach(list.prefix(expanded ? Self.shownLimit : Self.foldedCount), id: \.cipherID) { failure in
+            failureRow(failure)
+        }
+        if list.count > Self.foldedCount {
+            Button(expanded ? "Show Fewer" : "Show All \(list.count) Items") { showsFailures = !expanded }
+                .modifier(AlertActionStyle())
+        }
+        if expanded, list.count > Self.shownLimit {
+            Text("And \(list.count - Self.shownLimit) more.").font(Typography.listSubtitle).foregroundStyle(.secondary)
+        }
+    }
+
+    private static let foldedCount = 5
+    private static let shownLimit = 50
 
     /// Which item it is and what can be done: a partly readable item opens to be fixed or moved to
     /// Trash; one that cannot be read at all can only be deleted for good.
     private func failureRow(_ failure: CipherDecryptionFailure) -> some View {
         let item = vault.item(withID: failure.cipherID)
-        return VStack(alignment: .leading, spacing: Spacing.compact) {
-            Text(item?.name ?? Self.unnamedTitle(failure)).font(Typography.listTitle)
-            Text(SyncIssueDiagnostics.text(failure)).font(Typography.listSubtitle).foregroundStyle(.secondary)
-            HStack {
-                if let item, let openItem {
-                    Button("Open") { openItem(item) }.modifier(AlertActionStyle())
-                } else if item == nil {
-                    Button("Delete…", role: .destructive) { deletingUnreadable = failure.cipherID }
-                        .modifier(AlertActionStyle()).disabled(vault.isReadOnly)
-                }
+        return HStack(spacing: Spacing.rowHorizontal) {
+            Image(systemName: SyncIssueDiagnostics.itemType(failure)?.sfSymbol ?? "questionmark.square.dashed")
+                .font(Typography.listTitle)
+                .foregroundStyle(.secondary)
+                .frame(width: Spacing.itemRowIconSize, height: Spacing.itemRowIconSize)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Spacing.compact) {
+                Text(item?.name ?? Self.unnamedTitle(failure)).font(Typography.listTitle).lineLimit(1)
+                Text(SyncIssueDiagnostics.reason(failure)).font(Typography.listSubtitle).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(Self.identityLine(failure)).font(Typography.utility).foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let item, let openItem {
+                Button("Open") { openItem(item) }
+                    .buttonStyle(.bordered).controlSize(.small)
+            } else if item == nil {
+                Button("Delete…", role: .destructive) { deletingUnreadable = failure.cipherID }
+                    .buttonStyle(.bordered).controlSize(.small).tint(.red)
+                    .disabled(vault.isReadOnly)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.Settings.unreadableItem(failure.cipherID))
     }
 
+    /// The start of the server ID (to tell unnamed items apart and to match a support report)
+    /// and the fields that could not be read.
+    nonisolated static func identityLine(_ failure: CipherDecryptionFailure) -> String {
+        (["ID \(failure.cipherID.prefix(8))"] + SyncIssueDiagnostics.affectedFields(failure)).joined(separator: " · ")
+    }
+
     /// The name could not be read either: the type and the start of the server ID tell items apart.
     nonisolated static func unnamedTitle(_ failure: CipherDecryptionFailure) -> String {
-        let type = [1: "Login", 2: "Secure Note", 3: "Card", 4: "Identity", 5: "SSH Key"][failure.cipherType] ?? "Item"
-        return "Unreadable \(type) · \(failure.cipherID.prefix(8))"
+        "Unnamed \(SyncIssueDiagnostics.itemType(failure)?.displayName ?? "Item")"
     }
 }

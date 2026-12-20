@@ -352,6 +352,30 @@ final class SettingsSyncRepositoryTests: XCTestCase {
         XCTAssertEqual(store.writtenKeys.count, writes)
     }
 
+    /// AutoFill reads the app's opt-in from the App Group and the same encrypted history.
+    func testHistoryIsSharedWithTheAutoFillExtension() async throws {
+        let store = Store(), shared = InMemoryDefaults()
+        let crypto = VaultPassCryptoServiceImpl()
+        await crypto.unlockWith(keys: CryptoKeys(encryptionKey: Data(repeating: 4, count: 32),
+                                                 macKey: Data(repeating: 5, count: 32)))
+        let app = CloudHistoryRepository(store: store, defaults: InMemoryDefaults(), crypto: crypto, shared: shared)
+        app.open(historyAccount)
+        app.setEnabled(true)
+        await app.waitUntilReady()
+        app.record("router", in: .search)
+        let autofill = await history(store, shared)
+        XCTAssertTrue(autofill.enabled, "the opt-in reaches the extension")
+        autofill.open(historyAccount)
+        await autofill.waitUntilReady()
+        XCTAssertEqual(autofill.snapshot.search, ["router"])
+        autofill.record("bank", in: .search)
+        app.close(); app.open(historyAccount)
+        await app.waitUntilReady()
+        XCTAssertEqual(app.snapshot.search, ["bank", "router"], "a search made in AutoFill shows in the app")
+        app.setEnabled(false)
+        XCTAssertFalse(shared.bool(forKey: "vaultpass.syncEncryptedHistory.v1"))
+    }
+
     func testHistoryMergesIndependentDevicesAndClearsWithoutResurrection() async {
         let a = Store(), b = Store()
         let first = await history(a), second = await history(b)

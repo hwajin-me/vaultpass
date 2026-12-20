@@ -18,14 +18,24 @@ final class OfflineCredentialVault: CredentialVault {
     private(set) var hasPartialVault = false
     /// The local account ID of the unlocked vault, while unlocked; nil otherwise.
     var unlockedAccountID: String? { session?.account }
+    /// The app's encrypted activity history (`CloudHistoryRepository`), so AutoFill shows and
+    /// adds to the same recent searches. Opened only when the user turned on "Sync encrypted
+    /// activity history" in the app (the App Group mirrors that choice), with its own copy of this
+    /// unlock's keys; closed, and the copy dropped, on lock.
+    private(set) var history: (any ActivityHistoryRepository)?
+    private var historyCrypto: VaultPassCryptoServiceImpl?
 
     init(keychain: any KeychainService = KeychainServiceImpl(),
          biometric: any BiometricKeychainService = BiometricKeychainServiceImpl(),
          cache: EncryptedVaultCache = EncryptedVaultCache(),
-         crypto: any VaultPassCryptoService = VaultPassCryptoServiceImpl()) {
+         crypto: any VaultPassCryptoService = VaultPassCryptoServiceImpl(),
+         sharesHistory: Bool = false) {
         self.keychain = keychain; self.biometric = biometric
         self.cache = cache; self.crypto = crypto
+        self.sharesHistory = sharesHistory
     }
+    /// Only the AutoFill extension holds the app's iCloud key-value entitlement; Safari's does not.
+    private let sharesHistory: Bool
 
     private func accountID() throws -> String {
         // The extension process outlives requests, so cached account state can predate
@@ -104,6 +114,7 @@ final class OfflineCredentialVault: CredentialVault {
             }
             hasPartialVault = result.partial
             session = (id, revocation, Date().addingTimeInterval(CredentialSessionPolicy.timeout))
+            await openHistory(accountID: id, email: response.profile.email, keys: keys)
             return result.items
         } catch {
             await lock()
@@ -182,9 +193,33 @@ final class OfflineCredentialVault: CredentialVault {
         guard nonce == attempt, !Task.isCancelled else { throw OfflineCredentialError.unavailable }
     }
 
+    private func openHistory(accountID id: String, email: String, keys: CryptoKeys) async {
+        guard sharesHistory, let shared = SharedPreferences.store else { return }
+        guard shared.bool(forKey: CloudHistoryRepository.enabledKey) else { return }
+        let environment: ServerEnvironment
+        do {
+            environment = try JSONDecoder().decode(ServerEnvironment.self,
+                                                   from: keychain.read(key: KeychainKey.user(id, "serverEnvironment")))
+        } catch {
+            Logger(subsystem: "com.vaultpass", category: "CredentialProvider")
+                .error("Search history unavailable: server settings unreadable: \(String(describing: type(of: error)), privacy: .public)")
+            return
+        }
+        let crypto = VaultPassCryptoServiceImpl()
+        await crypto.unlockWith(keys: keys)
+        let repository = CloudHistoryRepository(store: UbiquitousSettingsStore(), defaults: shared, crypto: crypto)
+        repository.open(Account(userId: id, email: email, name: nil, serverEnvironment: environment))
+        self.history = repository
+        historyCrypto = crypto
+    }
+
     func lock() async {
         attempt = UUID()
         session = nil
+        history?.close()
+        history = nil
+        await historyCrypto?.lockVault()
+        historyCrypto = nil
         hasPartialVault = false
         URIMatchConfiguration.reset()
         await worker.clear()

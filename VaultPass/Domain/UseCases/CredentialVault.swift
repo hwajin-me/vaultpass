@@ -37,6 +37,8 @@ protocol CredentialVault {
 
 extension CredentialVault {
     var unlockedAccountID: String? { nil }
+    /// The app's search history, shared with AutoFill while unlocked and opted in; nil otherwise.
+    var history: (any ActivityHistoryRepository)? { nil }
     func unlock(password: Data) async throws -> [VaultItem] { try await unlock(password: password, scope: .all) }
     func unlockWithBiometrics() async throws -> [VaultItem] { try await unlockWithBiometrics(scope: .all) }
 }
@@ -262,6 +264,10 @@ nonisolated struct CredentialPickerQuery: Sendable {
     var priorityFieldNames: [String] = [LoginMatchRanking.defaultPriorityFieldName]
     var lastUsed: [String: Date] = [:]
     var search = ""
+    /// The vault's search index, built once per unlocked list (`CredentialPickerModel`), so the
+    /// picker finds what the app's search field finds. An empty index still searches, folding
+    /// each login as it goes.
+    var searchIndex = VaultSearchIndex()
     /// The work/personal context for the page (`VaultContextResolver`) and the account the
     /// items came from. Nil for either leaves the order exactly as before.
     var vaultContext: VaultContext?
@@ -289,16 +295,19 @@ nonisolated struct CredentialPickerQuery: Sendable {
     /// the login may have been saved without one. Not for a QuickType record (bound to one
     /// login) and not for one-time codes or passkey-only requests.
     var searchesAllLogins: Bool {
-        !search.isEmpty && requestedRecord == nil && !oneTimeCodes && (passkeyRP == nil || passwordsAllowed)
+        !VaultSearchQuery(search).isEmpty && requestedRecord == nil && !oneTimeCodes && (passkeyRP == nil || passwordsAllowed)
     }
 
     func ranked(_ items: [VaultItem]) -> [LoginMatchRanking.Ranked] {
         var passkeyIDs: Set<String> = []
         var eligible: [VaultItem] = []
         var others: [VaultItem] = []
+        // Search hits in the app's order (best match first); nil when there is no search.
+        let hits = searchHits(in: items)
+        let searchAll = searchesAllLogins
         for item in items {
             if Task.isCancelled { return [] }
-            guard case .login(let login) = item.content, matchesSearch(item, login),
+            guard case .login(let login) = item.content, hits.map({ $0[item.id] != nil }) ?? true,
                   !oneTimeCodes || login.hasUsableOneTimeCode else { continue }
             if matchesPasskey(item) {
                 passkeyIDs.insert(item.id)
@@ -306,7 +315,7 @@ nonisolated struct CredentialPickerQuery: Sendable {
                 guard passkeyRP == nil || passwordsAllowed else { continue }
                 guard CredentialSelectionPolicy.matches(record: item.id, requestedRecord: requestedRecord,
                                                         uris: login.uris, services: services) else {
-                    if searchesAllLogins { others.append(item) }
+                    if searchAll { others.append(item) }
                     continue
                 }
             }
@@ -319,14 +328,27 @@ nonisolated struct CredentialPickerQuery: Sendable {
             LoginMatchRanking.rank(eligible, services: services, order: order, lastUsed: lastUsed,
                                    priorityFieldNames: priorityFieldNames),
             context: vaultContext, accountID: accountID)
-        let elsewhere = others.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let elsewhere = others.sorted { lhs, rhs in
+            let left = hits?[lhs.id] ?? .max, right = hits?[rhs.id] ?? .max
+            return left != right ? left < right : lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
             .map { LoginMatchRanking.Ranked(item: $0, reason: LoginMatchRanking.Reason.unmatched) }
         return ordered.filter { passkeyIDs.contains($0.id) } + ordered.filter { !passkeyIDs.contains($0.id) } + elsewhere
     }
 
-    private func matchesSearch(_ item: VaultItem, _ login: LoginContent) -> Bool {
-        search.isEmpty || item.name.localizedCaseInsensitiveContains(search)
-            || (login.username?.localizedCaseInsensitiveContains(search) ?? false)
+    /// Each search hit's rank, from the same `VaultSearchIndex` as the app's search field.
+    /// Nil without a search.
+    private func searchHits(in items: [VaultItem]) -> [String: Int]? {
+        let parsed = VaultSearchQuery(search)
+        guard !parsed.isEmpty else { return nil }
+        let logins = items.filter { if case .login = $0.content { true } else { false } }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        do {
+            let found = try searchIndex.search(parsed, in: logins).items
+            return Dictionary(found.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        } catch {
+            return [:]  // Cancelled: a newer search replaces this one, and `ranked` returns nothing.
+        }
     }
 }
 
@@ -397,4 +419,19 @@ final class CredentialLockBarrier {
     }
 
     func wait() async { await pending?.value }
+}
+
+/// When AutoFill fills a time-based one-time code. Most sites allow one step of clock drift,
+/// but a code that changes while the page submits it can still be refused, and the user then
+/// sees a failed sign-in with no reason.
+nonisolated enum OneTimeCodeFillPolicy {
+    /// A code with fewer seconds left waits for the next one (RFC 6238 §5.2 time steps).
+    static let minimumSecondsRemaining = 3
+
+    /// Seconds to wait before generating the code again; nil to fill it now. Periods under
+    /// 10 seconds never wait, as most of their codes would be refused.
+    static func wait(before code: TOTPCode) -> Int? {
+        guard code.period >= 10, code.secondsRemaining < minimumSecondsRemaining else { return nil }
+        return code.secondsRemaining
+    }
 }

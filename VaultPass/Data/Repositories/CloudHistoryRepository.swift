@@ -64,7 +64,7 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
         }
     }
 
-    private static let enabledKey = "vaultpass.syncEncryptedHistory.v1"
+    static let enabledKey = "vaultpass.syncEncryptedHistory.v1"
     private static let writerKey = "vaultpass.historyWriter.v1"
     private let store: any SettingsKeyValueStore
     private let defaults: UserDefaults
@@ -88,11 +88,19 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
         HistorySnapshot(search: ledger.values(.search), viewed: ledger.values(.viewed), used: ledger.values(.used))
     }
 
-    init(store: any SettingsKeyValueStore, defaults: UserDefaults, crypto: any VaultPassCryptoService) {
+    /// The App Group defaults the AutoFill extension reads the opt-in from (it opens the same
+    /// encrypted history: `OfflineCredentialVault`); nil in the extension itself and in tests.
+    private let shared: UserDefaults?
+
+    init(store: any SettingsKeyValueStore, defaults: UserDefaults, crypto: any VaultPassCryptoService,
+         shared: UserDefaults? = nil) {
         self.store = store
         self.defaults = defaults
         self.crypto = crypto
+        self.shared = shared
         enabled = defaults.bool(forKey: Self.enabledKey)
+        // Also copies an opt-in made before AutoFill shared the history.
+        if let shared, shared.bool(forKey: Self.enabledKey) != enabled { shared.set(enabled, forKey: Self.enabledKey) }
         let settingsChanged = store.onExternalChange
         store.onExternalChange = { [weak self] in
             settingsChanged?()
@@ -104,6 +112,7 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
         guard enabled != value else { return }
         enabled = value
         defaults.set(value, forKey: Self.enabledKey)
+        shared?.set(value, forKey: Self.enabledKey)
         reset()
         if enabled { start() }
     }

@@ -1,6 +1,8 @@
 import Combine
 import SwiftUI
+#if os(macOS)
 import AppKit
+#endif
 import OSLog
 import UniformTypeIdentifiers
 
@@ -385,7 +387,7 @@ struct AuthenticatorImportSheet: View {
                 }
                 if !model.entries.isEmpty {
                     Section {
-                        ForEach($model.entries) { $entry in entryRow($entry) }
+                        ForEach(model.entries) { entry in entryRow(binding(for: entry)) }
                     } header: {
                         Text(model.isSetupLink ? "Account" : "Accounts")
                     } footer: {
@@ -399,6 +401,9 @@ struct AuthenticatorImportSheet: View {
             }
             .formStyle(.grouped)
             .navigationTitle(model.isSetupLink ? "Set Up Verification Code" : "Import Google Authenticator Export")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { model.clear(); dismiss() }
@@ -422,11 +427,14 @@ struct AuthenticatorImportSheet: View {
         .onAppear { model.items = items; model.canEdit = canEdit; model.matchAgain() }
         .onChange(of: itemsRevision) { _, _ in model.items = items; model.matchAgain() }
         .onDisappear { model.clear(); pastedLink = "" }
+        #if os(macOS)
         .onDrop(of: [.image, .fileURL], isTargeted: $isDropTargeted, perform: drop)
+        #endif
     }
 
     @ViewBuilder
     private var sources: some View {
+        #if os(macOS)
         HStack {
             Button("Choose Image…", systemImage: "photo") {
                 switch OneTimeCodeImageSource.chooseFile() {
@@ -439,9 +447,23 @@ struct AuthenticatorImportSheet: View {
             Button("Capture from Screen…", systemImage: "rectangle.dashed", action: captureScreen)
         }
         .disabled(model.isWorking || detector == nil)
+        #else
+        // iPhone and iPad open this sheet for setup links; an export link can still be pasted.
+        Button("Paste Export Link", systemImage: "doc.on.clipboard", action: paste)
+            .disabled(model.isWorking)
+        #endif
         TextField("Export link", text: $pastedLink, prompt: Text("otpauth-migration://…"))
             .onSubmit(addLink)
             .accessibilityHint("Paste the text of an export QR code, then press Return")
+    }
+
+    /// Looked up by ID, not index: Cancel, import and lock empty `entries` while the rows are
+    /// still on screen, and an index binding then read past the end (a crash on iPhone).
+    private func binding(for entry: AuthenticatorImportViewModel.Entry) -> Binding<AuthenticatorImportViewModel.Entry> {
+        Binding(get: { [model] in model.entries.first { $0.id == entry.id } ?? entry },
+                set: { [model] value in
+                    if let index = model.entries.firstIndex(where: { $0.id == entry.id }) { model.entries[index] = value }
+                })
     }
 
     @ViewBuilder
@@ -478,6 +500,15 @@ struct AuthenticatorImportSheet: View {
         model.add(payloads: [link])
     }
 
+    #if os(iOS)
+    private func paste() {
+        if let text = UIPasteboard.general.string, AuthenticatorMigration.isMigrationLink(text) {
+            model.add(payloads: [text])
+        } else {
+            model.add(payloads: [])
+        }
+    }
+    #else
     private func paste() {
         if let text = NSPasteboard.general.string(forType: .string), AuthenticatorMigration.isMigrationLink(text) {
             model.add(payloads: [text])
@@ -530,4 +561,5 @@ struct AuthenticatorImportSheet: View {
         }
         return true
     }
+    #endif
 }

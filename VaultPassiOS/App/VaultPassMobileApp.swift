@@ -29,6 +29,8 @@ struct VaultPassMobileApp: App {
                 .environment(\.randomnessProvider, CryptographicRandomnessProvider())
                 .environment(\.usernameGeneration, container.usernameGeneration)
                 .environment(\.loginLinkOpener, LoginLinkOpener())
+                // `otpauth:` setup links (Set Up Codes In, Camera); shown once the vault is open.
+                .onOpenURL { _ = OneTimeCodeLinkInbox.shared.receive($0) }
         }
         .onChange(of: phase) { _, phase in
             lifetime.sceneChanged(to: phase)

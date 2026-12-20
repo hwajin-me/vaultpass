@@ -186,7 +186,8 @@ final class AppContainer: ObservableObject {
         self.settingsSyncRepository = settings
         let crypto = VaultPassCryptoServiceImpl()
         self.settingsSyncViewModel = SettingsSyncViewModel(repository: settings,
-            history: CloudHistoryRepository(store: stores.settings, defaults: stores.defaults, crypto: crypto))
+            history: CloudHistoryRepository(store: stores.settings, defaults: stores.defaults, crypto: crypto,
+                                            shared: SharedPreferences.store))
         #if !APP_STORE
         self.softwareUpdate = Self.makeSoftwareUpdate(session: stores.network)
         #endif

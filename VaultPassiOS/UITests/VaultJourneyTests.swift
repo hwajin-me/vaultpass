@@ -562,12 +562,25 @@ final class VaultJourneyTests: XCTestCase {
         shoot("sync-problem-details")
         // Unreadable items: named when possible, opened to fix, or deleted when nothing is readable.
         expect(app.staticTexts["Gamma No Seed"].firstMatch, "Partly readable item")
-        XCTAssertTrue(app.staticTexts["Unreadable Card · 5e1f00aa"].exists)
+        XCTAssertTrue(app.staticTexts["Unnamed Card"].exists)
         XCTAssertFalse(app.buttons["Delete…"].firstMatch.isEnabled, "Offline: nothing can be deleted")
         shoot("sync-problem-unreadable")
         app.buttons["Open"].firstMatch.tap()
         expect(app.buttons["Edit"].firstMatch, "Opened item")
         shoot("sync-problem-opened")
+    }
+
+    /// Set Up Codes In / Camera: an `otpauth:` link opens the code setup sheet over the vault.
+    func testSetupLinkOpensVerificationCodeSheet() {
+        launch("--ui-test-vault")
+        expect(app.tabBars.buttons["Items"], "Vault")
+        app.open(URL(string: "otpauth://totp/Example:alice@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example")!)
+        expect(app.navigationBars["Set Up Verification Code"], "Setup sheet")
+        expect(app.buttons["Add Code"], "Add Code")
+        shoot("setup-link-sheet")
+        // Saving needs a writable server; the fixture vault refuses every request.
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Set Up Verification Code"].waitForNonExistence(timeout: 5), "Closed without a crash")
     }
 
     func testLinkedSignInLayoutFolderIconAndNeverLock() {

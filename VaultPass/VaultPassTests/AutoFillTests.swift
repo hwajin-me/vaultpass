@@ -80,6 +80,35 @@ final class AutoFillTests: XCTestCase {
         XCTAssertTrue(query.ranked(items).isEmpty, "A QuickType record stays bound to its login")
     }
 
+    /// The picker searches like the app's search field (`VaultSearchIndex`): web addresses,
+    /// notes and Korean initial consonants find a login, not only its name and username.
+    func testSearchMatchesTheAppSearch() {
+        func login(_ name: String, _ uri: String, notes: String? = nil) -> VaultItem {
+            VaultItem(id: name, name: name, isFavorite: false, isDeleted: false, creationDate: .distantPast, revisionDate: .distantPast,
+                      content: .login(LoginContent(username: "u", password: "p", uris: [LoginURI(uri: uri, matchType: nil)],
+                                                   totp: nil, notes: notes, customFields: [])))
+        }
+        let items = [login("Mi Home", "https://account.xiaomi.com"), login("네이버", "https://naver.com"),
+                     login("Router", "https://192.168.0.1", notes: "living room")]
+        var query = CredentialPickerQuery(services: ["example.org"])
+        query.search = "Xiao"
+        XCTAssertEqual(query.ranked(items).map(\.id), ["Mi Home"], "found by its web address")
+        query.search = "ㄴㅇㅂ"
+        XCTAssertEqual(query.ranked(items).map(\.id), ["네이버"], "found by initial consonants")
+        query.search = "living"
+        XCTAssertEqual(query.ranked(items).map(\.id), ["Router"], "found by its notes")
+    }
+
+    /// A code about to expire is not filled: the site would get it after it changed.
+    func testOneTimeCodeNearExpiryWaitsForTheNextOne() {
+        XCTAssertNil(OneTimeCodeFillPolicy.wait(before: TOTPCode(digits: "123456", period: 30, secondsRemaining: 20)))
+        XCTAssertNil(OneTimeCodeFillPolicy.wait(before: TOTPCode(digits: "123456", period: 30, secondsRemaining: 4)))
+        XCTAssertEqual(OneTimeCodeFillPolicy.wait(before: TOTPCode(digits: "123456", period: 30, secondsRemaining: 2)), 2)
+        XCTAssertEqual(OneTimeCodeFillPolicy.wait(before: TOTPCode(digits: "123456", period: 30, secondsRemaining: 1)), 1)
+        // A very short period never waits a whole period.
+        XCTAssertNil(OneTimeCodeFillPolicy.wait(before: TOTPCode(digits: "123456", period: 5, secondsRemaining: 1)))
+    }
+
     /// Apps are named by App ID (Team ID + bundle ID); links saved with the bundle ID match.
     func testAppLinksMatchAppIDs() {
         let request = AutoFillApp.service(appID: "ABCDE12345.com.xiaomi.mihome")
@@ -348,4 +377,5 @@ private nonisolated final class ReloadCountingKeychain: KeychainService {
     func read(key: String) throws -> Data { throw KeychainError.itemNotFound }
     func delete(key: String) throws {}
     func reloadSession() { reloads += 1 }
+
 }

@@ -106,7 +106,8 @@ final class AppContainer: ObservableObject {
         let crypto = VaultPassCryptoServiceImpl()
         let settings = SettingsSyncRepositoryImpl(store: stores.settings, defaults: stores.defaults)
         settingsSyncViewModel = SettingsSyncViewModel(repository: settings,
-            history: CloudHistoryRepository(store: stores.settings, defaults: stores.defaults, crypto: crypto))
+            history: CloudHistoryRepository(store: stores.settings, defaults: stores.defaults, crypto: crypto,
+                                            shared: SharedPreferences.store))
         let keychain = stores.keychain
         let keyCache = VaultKeyCache()
         let orgKeys = OrgKeyCache()
