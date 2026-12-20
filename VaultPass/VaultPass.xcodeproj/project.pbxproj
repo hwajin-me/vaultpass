@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		4114CC6FE10740D1BC281D54 /* Presentation/Settings/SafariInlineMenuToggle.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFF438316454FBE5B268B997 /* Presentation/Settings/SafariInlineMenuToggle.swift */; };
 		644015F9F84C4301ADD553D6 /* OneTimeCodeLinkInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A7826C09412465C9B3E10E9 /* OneTimeCodeLinkInbox.swift */; };
 		64A0C279C15B41E3833EFB07 /* AuthenticatorImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E23B0128CE4D2671E6CEF48A /* AuthenticatorImportView.swift */; };
 		F4348658200647BE9BD7E37C /* CloudHistoryRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32C4689440B645168B7920EC /* CloudHistoryRepository.swift */; };
@@ -1005,6 +1006,7 @@
 		98DEBFD551BBBFBBC51E4B7B /* VaultPassCredentialProvider.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 1FB4BCEFBD55B816AAE5DB46 /* VaultPassCredentialProvider.appex */; settings = { ATTRIBUTES = ( RemoveHeadersOnCopy, ); }; };
 		9975E27DD29FD53D2D7A18A4 /* AttachmentTempFileManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1018000000000000000018 /* AttachmentTempFileManager.swift */; };
 		99A1C5E6ABECCEC8496C3880 /* VaultJourneyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7AED0A9CAE0FB299B55B2E7 /* VaultJourneyTests.swift */; };
+		BE942A41F3844695A444AF1F /* SafariExtensionJourneyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43BA0709F3094162894FE905 /* SafariExtensionJourneyTests.swift */; };
 		9A67B0ADAE0BA9AACC545C7F /* GenerateTOTPCodeUseCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = B790BCA90C074D3E6B407DF4 /* GenerateTOTPCodeUseCase.swift */; };
 		9ABEAB5AA4814030020C6E86 /* VaultSearchIndexTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FF10BA75881383A79E1B8FE /* VaultSearchIndexTests.swift */; };
 		9B69EFEA004A78AC7B7B6F68 /* EncryptedVaultCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 767E55B4F51E8F4E4EFB62BA /* EncryptedVaultCache.swift */; };
@@ -1254,6 +1256,7 @@
 		5C4BE44D5B71265DEBC6C342 /* popup.html in Resources */ = {isa = PBXBuildFile; fileRef = 415A44040E7F1CF30C4F2500 /* popup.html */; };
 		60E26C23FA81B5BEAD57814B /* RawFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7C2BEABB748471395CEC2C6 /* RawFolder.swift */; };
 		6549380B7475E418E23DB497 /* SafariWebVaultSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = F264E53E2A6C0C29A0E8B140 /* SafariWebVaultSession.swift */; };
+		47C014EC6C5843AFA7AAA4E3 /* SafariFixtureVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E9554E7F2104DA2A995BABF /* SafariFixtureVault.swift */; };
 		69E5B83400DBC6484F5F8997 /* SafariWebExtensionHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFCE0CD4CF3C4D47F96A2996 /* SafariWebExtensionHandler.swift */; };
 		6AC664779B8BA7BE591F9842 /* EncryptedVaultCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 767E55B4F51E8F4E4EFB62BA /* EncryptedVaultCache.swift */; };
 		6E8E95D024C399F8B643C3D4 /* Account.swift in Sources */ = {isa = PBXBuildFile; fileRef = F557D7298207448A9FBFC676 /* Account.swift */; };
@@ -1305,6 +1308,8 @@
 		F0EA46AD45E6634494A31A37 /* PasskeyAuthenticator.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED97D7BDD41660F5F1D9A02F /* PasskeyAuthenticator.swift */; };
 		F2AD0D721BA5071771A021D8 /* PasswordHistoryRule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 158752253BB9EB79D77476ED /* PasswordHistoryRule.swift */; };
 		F91E781DDF77A46E472AF9D0 /* bridge.js in Resources */ = {isa = PBXBuildFile; fileRef = EEB9C61AA4E0F44B27C93C6F /* bridge.js */; };
+		B40A4DF061D046089B7D0E6C /* inline.js in Resources */ = {isa = PBXBuildFile; fileRef = 6233369A3A6F45CA839E8F0A /* inline.js */; };
+		B5733606799D45F384D3D0A9 /* background.js in Resources */ = {isa = PBXBuildFile; fileRef = DF0AFDA1017342668462708C /* background.js */; };
 		FF2305ECC4D5E6DCBE8B3E62 /* AppDefaults.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF9AB7B3F73FB670DB22DFE3 /* AppDefaults.swift */; };
 		627E5AAB17D28528AC2F98D4 /* SafariLoginAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0632B56CB1694603B7C966D2 /* SafariLoginAnalysis.swift */; };
 		C92F2030FB406985B0C2A553 /* SafariFill.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FC9476C2C7B44E29B0B511A /* SafariFill.swift */; };
@@ -1312,6 +1317,7 @@
 		C856F6B6E4E1DDE2AA18FF15 /* LinkedFieldValue.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4D38A3CB859D38F86A4AB1F /* LinkedFieldValue.swift */; };
 		3EC9932A22CE380121E38951 /* SafariWebJSON.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ABC5D3A53D14A94ABF5B862 /* SafariWebJSON.swift */; };
 		2D040D7D2445060D488B2D64 /* SafariWebVaultSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = F264E53E2A6C0C29A0E8B140 /* SafariWebVaultSession.swift */; };
+		89788D9FB4224239915FA189 /* SafariFixtureVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E9554E7F2104DA2A995BABF /* SafariFixtureVault.swift */; };
 		5E74A07601CC6093DCDE3599 /* SafariFillPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5BCB0AB2B854EF8984BC629 /* SafariFillPlanner.swift */; };
 		2469B3C522056DA0EE4B57CC /* SafariPageAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA7ECAA96FBF4742957651E4 /* SafariPageAnalysis.swift */; };
 		47C32437763EDEA84854D2F1 /* SafariPageSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45F9F4CDA28D07BB41CC20A3 /* SafariPageSnapshot.swift */; };
@@ -1975,6 +1981,7 @@
 		B3DFDCCC37C88B12592519B5 /* CredentialTransferHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialTransferHistoryTests.swift; sourceTree = "<group>"; };
 		B6E250CE07BD79414EE759E1 /* OfflineCacheIntegrityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineCacheIntegrityTests.swift; sourceTree = "<group>"; };
 		B7AED0A9CAE0FB299B55B2E7 /* VaultJourneyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultJourneyTests.swift; sourceTree = "<group>"; };
+		43BA0709F3094162894FE905 /* SafariExtensionJourneyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariExtensionJourneyTests.swift; sourceTree = "<group>"; };
 		B7E7A0D54AAC45E0FF2E70D1 /* MockSyncTimestampRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockSyncTimestampRepository.swift; sourceTree = "<group>"; };
 		B9E0C712ADB51283E028A116 /* MockVaultRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockVaultRepository.swift; sourceTree = "<group>"; };
 		BB4DFFE9E2F417ADE5872ED1 /* MultipleAccountsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultipleAccountsTests.swift; sourceTree = "<group>"; };
@@ -2037,7 +2044,10 @@
 		D989AF1546B2C57FD0B4A923 /* VaultPassSafariExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = VaultPassSafariExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		DFCE0CD4CF3C4D47F96A2996 /* SafariWebExtensionHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariWebExtensionHandler.swift; sourceTree = "<group>"; };
 		EEB9C61AA4E0F44B27C93C6F /* bridge.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = bridge.js; sourceTree = "<group>"; };
+		6233369A3A6F45CA839E8F0A /* inline.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = inline.js; sourceTree = "<group>"; };
+		DF0AFDA1017342668462708C /* background.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = background.js; sourceTree = "<group>"; };
 		F264E53E2A6C0C29A0E8B140 /* SafariWebVaultSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariWebVaultSession.swift; sourceTree = "<group>"; };
+		8E9554E7F2104DA2A995BABF /* SafariFixtureVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariFixtureVault.swift; sourceTree = "<group>"; };
 		FF5F9CFD7B1ACB4400D84943 /* popup.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = popup.css; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -3103,6 +3113,7 @@
 			isa = PBXGroup;
 			children = (
 				B7AED0A9CAE0FB299B55B2E7 /* VaultJourneyTests.swift */,
+				43BA0709F3094162894FE905 /* SafariExtensionJourneyTests.swift */,
 			);
 			path = UITests;
 			sourceTree = "<group>";
@@ -3174,6 +3185,8 @@
 				FF5F9CFD7B1ACB4400D84943 /* popup.css */,
 				38002F883665E7AFD03CED20 /* popup.js */,
 				EEB9C61AA4E0F44B27C93C6F /* bridge.js */,
+				6233369A3A6F45CA839E8F0A /* inline.js */,
+				DF0AFDA1017342668462708C /* background.js */,
 				530404F9069B6C56567876B8 /* _locales */,
 				2EB06867FC09A940F942DF59 /* images */,
 			);
@@ -3186,6 +3199,7 @@
 				DFCE0CD4CF3C4D47F96A2996 /* SafariWebExtensionHandler.swift */,
 				6ABC5D3A53D14A94ABF5B862 /* SafariWebJSON.swift */,
 				F264E53E2A6C0C29A0E8B140 /* SafariWebVaultSession.swift */,
+				8E9554E7F2104DA2A995BABF /* SafariFixtureVault.swift */,
 				F9923CF4869429ED660CB76B /* Resources */,
 				9F2A77E406E2DEC5DE50A692 /* Info.plist */,
 				532E27AC86F0E5059A54C687 /* SafariExtension.entitlements */,
@@ -3544,6 +3558,8 @@
 				4763657392F95DF0A1CA5C7F /* popup.css in Resources */,
 				C0DA6F5889CE68955F2C32BD /* popup.js in Resources */,
 				F91E781DDF77A46E472AF9D0 /* bridge.js in Resources */,
+				B40A4DF061D046089B7D0E6C /* inline.js in Resources */,
+				B5733606799D45F384D3D0A9 /* background.js in Resources */,
 				282F26CC4C49ABFC19F87A4C /* _locales in Resources */,
 				A7965E3A1685B99BC195BEE2 /* images in Resources */,
 				42477CDDA6340E25B6C41183 /* vaultpass-page.js in Resources */,
@@ -4566,6 +4582,7 @@
 				574F9102E890FD03341477E7 /* WiFiQRCode.swift in Sources */,
 				3EC9932A22CE380121E38951 /* SafariWebJSON.swift in Sources */,
 				2D040D7D2445060D488B2D64 /* SafariWebVaultSession.swift in Sources */,
+				89788D9FB4224239915FA189 /* SafariFixtureVault.swift in Sources */,
 				5E74A07601CC6093DCDE3599 /* SafariFillPlanner.swift in Sources */,
 				2469B3C522056DA0EE4B57CC /* SafariPageAnalysis.swift in Sources */,
 				47C32437763EDEA84854D2F1 /* SafariPageSnapshot.swift in Sources */,
@@ -4575,6 +4592,7 @@
 				7C72306347D32DEC370BF696 /* SSOLoginControls.swift in Sources */,
 				64A0C279C15B41E3833EFB07 /* AuthenticatorImportView.swift in Sources */,
 				644015F9F84C4301ADD553D6 /* OneTimeCodeLinkInbox.swift in Sources */,
+				4114CC6FE10740D1BC281D54 /* Presentation/Settings/SafariInlineMenuToggle.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -4663,6 +4681,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				99A1C5E6ABECCEC8496C3880 /* VaultJourneyTests.swift in Sources */,
+				BE942A41F3844695A444AF1F /* SafariExtensionJourneyTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -4824,6 +4843,7 @@
 				69E5B83400DBC6484F5F8997 /* SafariWebExtensionHandler.swift in Sources */,
 				8E31649D8AF7B499759D3BC8 /* SafariWebJSON.swift in Sources */,
 				6549380B7475E418E23DB497 /* SafariWebVaultSession.swift in Sources */,
+				47C014EC6C5843AFA7AAA4E3 /* SafariFixtureVault.swift in Sources */,
 				6E8E95D024C399F8B643C3D4 /* Account.swift in Sources */,
 				FF2305ECC4D5E6DCBE8B3E62 /* AppDefaults.swift in Sources */,
 				3E1D33D15CE83409DBC67BA1 /* Attachment.swift in Sources */,
@@ -4984,7 +5004,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 22;
+				CURRENT_PROJECT_VERSION = 23;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0.1;
@@ -5001,7 +5021,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 22;
+				CURRENT_PROJECT_VERSION = 23;
 				DEAD_CODE_STRIPPING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
@@ -5023,7 +5043,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 22;
+				CURRENT_PROJECT_VERSION = 23;
 				DEAD_CODE_STRIPPING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
@@ -5075,7 +5095,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 22;
+				CURRENT_PROJECT_VERSION = 23;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -5141,7 +5161,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 22;
+				CURRENT_PROJECT_VERSION = 23;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -5173,7 +5193,7 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
 				CODE_SIGN_ENTITLEMENTS = VaultPass/VaultPass.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 22;
+				CURRENT_PROJECT_VERSION = 23;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -5232,7 +5252,7 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
 				CODE_SIGN_ENTITLEMENTS = VaultPass/VaultPass.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 22;
+				CURRENT_PROJECT_VERSION = 23;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -5286,7 +5306,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 22;
+				CURRENT_PROJECT_VERSION = 23;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0.1;

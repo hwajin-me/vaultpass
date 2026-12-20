@@ -700,20 +700,97 @@ final class SafariPageScriptTests: XCTestCase {
         XCTAssertEqual(actions.last, "fill", "A choice after the page went quiet counts")
     }
 
-    func testCardFieldsOnlyOfferToOpenThePopover() async throws {
+    func testCardFillWaitsForASecondSettledChoice() async throws {
         try await load("<form><label for=cc>Card number</label><input id=cc autocomplete=cc-number><label for=x>Expiry</label><input id=x autocomplete=cc-exp></form>", onScreen: true)
         try await focus("cc")
         try await answerInline("{status: 'ok', enabled: true}")
         try await inlineKey("cc", "ArrowDown", alt: true)
-        let shown = try await inlineText()
-        XCTAssertEqual(shown, "Open VaultPass to fill card…")
-        let asked = try await inlineActions()
-        XCTAssertEqual(asked, ["state"], "No card is listed in the page")
+        let requests = try await inlineRequests()
+        let list = try XCTUnwrap(requests.last)
+        XCTAssertEqual(list["kind"] as? String, "card")
+        for attempt in 0..<2 {
+            if attempt == 1 { try await inlineKey("cc", "ArrowDown", alt: true) }
+            try await answerInline("{status: 'ok', listing: 2, items: [{ref: 0, title: 'Visa', subtitle: '•••• 1111'}]}")
+            try await settle()
+            try await menuKey("Enter")
+            try await assertAccepted()
+            try await answerInline("{status: 'confirm', text: 'Fill the card “Visa” into shop.test?', button: 'Fill card'}")
+            let shown = try await inlineText()
+            XCTAssertTrue(shown.contains("Fill the card “Visa” into shop.test?") && shown.contains("Fill card") && shown.contains("Cancel"))
+            if attempt == 0 {
+                // At once: the click or key that chose the card cannot also confirm it; the list closes.
+                try await menuKey("Enter")
+                let early = try await refusal()
+                XCTAssertEqual(early, "unsettled")
+                let sent = try await inlineRequests()
+                XCTAssertFalse(sent.contains { $0["confirmed"] as? Bool == true })
+            }
+        }
+        // Cancel is preselected: the user moves to "Fill card" first.
+        try await menuKey("ArrowUp")
         try await settle()
         try await menuKey("Enter")
         try await assertAccepted()
-        let chosen = try await inlineActions()
-        XCTAssertEqual(chosen.last, "popover")
+        let after = try await inlineRequests()
+        let confirmed = try XCTUnwrap(after.last)
+        XCTAssertEqual(confirmed["action"] as? String, "fill")
+        XCTAssertEqual(confirmed["confirmed"] as? Bool, true)
+        XCTAssertEqual(confirmed["listing"] as? Int, 2)
+    }
+
+    /// The kind a focused field asks for.
+    private func listedKind(_ body: String, field: String) async throws -> String? {
+        try await load(body, onScreen: true)
+        try await focus(field)
+        try await answerInline("{status: 'ok', enabled: true}")
+        try await inlineKey(field, "ArrowDown", alt: true)
+        return try await inlineRequests().last?["kind"] as? String
+    }
+
+    /// Sign-up and sign-in forms in a real page: the submit button's words decide.
+    func testInlineMenuTellsSignUpFromSignIn() async throws {
+        let signUp = "<form><label for=e>Email</label><input id=e type=email><label for=p>Password</label><input id=p type=password><button>Create account</button></form>"
+        let signIn = "<form><label for=e>Email</label><input id=e type=email><label for=p>Password</label><input id=p type=password><button>Log in</button></form>"
+        let upEmail = try await listedKind(signUp, field: "e")
+        XCTAssertEqual(upEmail, "identity", "A sign-up's e-mail is the user's own")
+        let inEmail = try await listedKind(signIn, field: "e")
+        XCTAssertEqual(inEmail, "login")
+        _ = try await listedKind(signUp, field: "p")
+        let upPassword = try await inlineRequests().last
+        XCTAssertEqual(upPassword?["newPassword"] as? Bool, true, "A sign-up's password gets a new one")
+        _ = try await listedKind(signIn, field: "p")
+        let inPassword = try await inlineRequests().last
+        XCTAssertEqual(inPassword?["newPassword"] as? Bool, false)
+        // A sign-up's user name is a new one: no icon, and VaultPass is not asked.
+        try await load("<form><input id=u name=username><input type=password><button>Sign up</button></form>", onScreen: true)
+        try await focus("u")
+        let asked = try await inlineRequests()
+        XCTAssertTrue(asked.isEmpty)
+        // Labels of a form without autocomplete, in Korean.
+        let korean = try await listedKind("<form><label for=a>아이디</label><input id=a><label for=b>비밀번호</label><input id=b type=password><button>로그인</button></form>", field: "a")
+        XCTAssertEqual(korean, "login")
+        let hidden = try await listedKind("<form><input id=x name=fld1><input name=trap style='display:none'><input type=password><button>Sign in</button></form>", field: "x")
+        XCTAssertEqual(hidden, "login", "A hidden honeypot before the password does not take the user name")
+    }
+
+    func testInlineMenuListsAddressesIDsAndEmailOnlyFields() async throws {
+        let cases: [(String, String)] = [
+            ("<input id=f autocomplete=address-line1>", "identity"),
+            ("<input id=f name=birthday>", "identity"),
+            ("<input id=f autocomplete=bday>", "identity"),
+            ("<input id=f type=email name=newsletter>", "email"),
+            ("<input id=f autocomplete=email>", "email"),
+            ("<input id=f type=email><input type=password>", "login"),
+            ("<input id=f name=passportNumber>", "passport-number"),
+            ("<input id=f placeholder='운전면허 번호'>", "license-number"),
+            ("<input id=f placeholder='주민등록번호'>", "kr-rrn"),
+            ("<input id=f autocomplete=kr-rrn>", "kr-rrn"),
+            ("<input id=f name=ssn>", "ssn"),
+        ]
+        for (body, kind) in cases {
+            let asked = try await listedKind("<form>\(body)</form>", field: "f")
+            XCTAssertEqual(asked, kind, body)
+        }
     }
 
     // MARK: - Passkeys

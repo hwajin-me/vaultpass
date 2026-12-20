@@ -97,5 +97,56 @@
   },
   "nativeConnection": {
     "message": "Safari could not connect to VaultPass. Open the app and try again."
+  },
+  "inlineButton": {
+    "message": "Fill with VaultPass"
+  },
+  "inlineLoading": {
+    "message": "Opening VaultPass…"
+  },
+  "inlineEmpty": {
+    "message": "No VaultPass logins for this site"
+  },
+  "inlineOff": {
+    "message": "Turned off in VaultPass settings"
+  },
+  "inlineFailed": {
+    "message": "VaultPass could not fill this page. Try the VaultPass button in Safari."
+  },
+  "inlineEmptyItems": {
+    "message": "Nothing saved in VaultPass fits this field"
+  },
+  "inlineConfirmCard": {
+    "message": "Fill the card “{item}” into {site}? The site can read the card number once filled."
+  },
+  "inlineConfirmNumber": {
+    "message": "Fill the {kind} from “{item}” into {site}? The site can read it once filled."
+  },
+  "inlineConfirmFill": {
+    "message": "Fill"
+  },
+  "inlineCancel": {
+    "message": "Cancel"
+  },
+  "kindNumber": {
+    "message": "ID number"
+  },
+  "kindPassport": {
+    "message": "passport number"
+  },
+  "kindLicense": {
+    "message": "driver’s licence number"
+  },
+  "kindSSN": {
+    "message": "Social Security number"
+  },
+  "kindKRResident": {
+    "message": "resident registration number"
+  },
+  "kindJPMyNumber": {
+    "message": "My Number"
+  },
+  "kindJPResidence": {
+    "message": "residence card number"
   }
 }

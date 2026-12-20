@@ -108,13 +108,15 @@ final class OfflineCredentialVault: CredentialVault {
             let queue = await cache.pendingPasskeyQueue()
             let pending = try await queue.records().filter { $0.accountID == id }
             let result = try await worker.list(response, keys: keys, nonce: nonce, crypto: crypto, pending: pending, scope: scope)
-            guard nonce == attempt, !Task.isCancelled, try accountID() == id,
-                  try await cache.revocationGeneration() == revocation else {
+            // The revocation read suspends: `nonce` is compared after it, so a lock that ran
+            // meanwhile is noticed and no session starts after it.
+            let currentRevocation = try await cache.revocationGeneration()
+            guard nonce == attempt, !Task.isCancelled, try accountID() == id, currentRevocation == revocation else {
                 throw OfflineCredentialError.unavailable
             }
             hasPartialVault = result.partial
             session = (id, revocation, Date().addingTimeInterval(CredentialSessionPolicy.timeout))
-            await openHistory(accountID: id, email: response.profile.email, keys: keys)
+            await openHistory(accountID: id, email: response.profile.email, keys: keys, nonce: nonce)
             return result.items
         } catch {
             await lock()
@@ -131,6 +133,20 @@ final class OfflineCredentialVault: CredentialVault {
 
     func validate() async throws {
         do { try await validateSession() } catch { await lock(); throw error }
+    }
+
+    func formItems() async throws -> [VaultItem] {
+        do {
+            let nonce = attempt
+            try await validateSession()
+            let items = try await worker.formItems()
+            try await validateSession()
+            guard nonce == attempt, !Task.isCancelled else { throw OfflineCredentialError.unavailable }
+            return items
+        } catch {
+            await lock()
+            throw error
+        }
     }
 
     func credential(record: String) async throws -> LoginContent {
@@ -193,7 +209,7 @@ final class OfflineCredentialVault: CredentialVault {
         guard nonce == attempt, !Task.isCancelled else { throw OfflineCredentialError.unavailable }
     }
 
-    private func openHistory(accountID id: String, email: String, keys: CryptoKeys) async {
+    private func openHistory(accountID id: String, email: String, keys: CryptoKeys, nonce: UUID) async {
         guard sharesHistory, let shared = SharedPreferences.store else { return }
         guard shared.bool(forKey: CloudHistoryRepository.enabledKey) else { return }
         let environment: ServerEnvironment
@@ -207,6 +223,8 @@ final class OfflineCredentialVault: CredentialVault {
         }
         let crypto = VaultPassCryptoServiceImpl()
         await crypto.unlockWith(keys: keys)
+        // A lock during the suspension above must not be followed by an unlocked copy of the key.
+        guard nonce == attempt else { await crypto.lockVault(); return }
         let repository = CloudHistoryRepository(store: UbiquitousSettingsStore(), defaults: shared, crypto: crypto)
         repository.open(Account(userId: id, email: email, name: nil, serverEnvironment: environment))
         self.history = repository
@@ -216,10 +234,13 @@ final class OfflineCredentialVault: CredentialVault {
     func lock() async {
         attempt = UUID()
         session = nil
-        history?.close()
+        // Taken before the first suspension, so an unlock finishing meanwhile cannot slip a new
+        // copy in that this call then forgets.
+        let (closing, closingCrypto) = (history, historyCrypto)
         history = nil
-        await historyCrypto?.lockVault()
         historyCrypto = nil
+        closing?.close()
+        await closingCrypto?.lockVault()
         hasPartialVault = false
         URIMatchConfiguration.reset()
         await worker.clear()
@@ -233,6 +254,8 @@ final class OfflineCredentialVault: CredentialVault {
 /// Data copy-on-write and framework internals prevent guaranteed physical erasure.
 private actor OfflineCredentialDecryptor {
     private var entries: [String: (cipher: RawCipher, keys: CryptoKeys, wrapping: CryptoKeys, login: LoginContent)] = [:]
+    /// Cards and identities, still encrypted, with the key that wraps them (`CredentialListScope.formItems`).
+    private var forms: [String: (cipher: RawCipher, wrapping: CryptoKeys)] = [:]
     private var vaultKeys: CryptoKeys?
     private var keyNonce: UUID?
     /// False after a scoped listing: `entries` then holds only candidates, which is not
@@ -246,6 +269,12 @@ private actor OfflineCredentialDecryptor {
             vaultKeys = nil
             keys.encryptionKey.wipe()
             keys.macKey.wipe()
+        }
+        for id in Array(forms.keys) {
+            if var form = forms.removeValue(forKey: id) {
+                form.wrapping.encryptionKey.wipe()
+                form.wrapping.macKey.wipe()
+            }
         }
         for id in Array(entries.keys) {
             if var entry = entries.removeValue(forKey: id) {
@@ -361,6 +390,19 @@ private actor OfflineCredentialDecryptor {
             }
             else if record.isNewCipher == true { ciphers.append(cipher) }
         }
+        if scope.formItems {
+            // Kept encrypted; `formItems()` decrypts them when the in-field menu asks. Items that
+            // ask for the master password again are never filled from Safari.
+            for cipher in ciphers where [3, 4].contains(cipher.type) && cipher.deletedDate == nil && cipher.archivedDate == nil
+                                        && (cipher.reprompt ?? 0) == 0 {
+                if let org = cipher.organizationId {
+                    guard let orgKey = orgKeys[org] else { partial = true; continue }
+                    forms[cipher.id] = (cipher, orgKey)
+                } else {
+                    forms[cipher.id] = (cipher, keys)
+                }
+            }
+        }
         // A skipped reprompt login may own an excluded credential: fail registration closed.
         if ciphers.contains(where: { $0.type == 1 && $0.deletedDate == nil && ($0.reprompt ?? 0) != 0 }) { partial = true }
         // Archived logins are never offered, but their passkeys may be excluded credentials:
@@ -393,18 +435,19 @@ private actor OfflineCredentialDecryptor {
                 let hasPasskeys = !(rawLogin.fido2Credentials ?? []).isEmpty
                 let uriMatch = scope.includesAll
                     || scope.services.contains { service in uris.contains { $0.matches(service: service) } }
-                guard uriMatch || (scope.passkeyRelyingParty != nil && hasPasskeys) else { continue }
+                let candidate = uriMatch || (scope.passkeyRelyingParty != nil && hasPasskeys)
+                guard candidate || scope.listsOthers else { continue }
                 let username = try rawLogin.username.map { try text($0, keys: effective) }
                 var summaries: [PasskeySummary] = []
-                if hasPasskeys && (scope.includesAll || scope.passkeyRelyingParty != nil) {
+                if hasPasskeys && (scope.includesAll || (candidate && scope.passkeyRelyingParty != nil)) {
                     let passkeys = try await CipherMapper().passkeyCredentials(in: CipherUpdateContext(state: PreservedCipher(cipher)), wrappingKeys: active)
                     if passkeys.count != (rawLogin.fido2Credentials ?? []).count { partial = true }
                     summaries = passkeys.map { PasskeySummary(rpId: $0.rpId, userName: username, creationDate: nil, credentialId: $0.credentialId, userHandle: $0.userHandle) }
                 }
-                guard uriMatch || summaries.contains(where: { $0.rpId == scope.passkeyRelyingParty }) else { continue }
+                guard uriMatch || summaries.contains(where: { $0.rpId == scope.passkeyRelyingParty }) || scope.listsOthers else { continue }
                 let name = try text(cipher.name, keys: effective)
                 var usableCode = false
-                if scope.includesAll || scope.oneTimeCodes {
+                if scope.includesAll || (scope.oneTimeCodes && candidate) {
                     usableCode = try rawLogin.totp.map { try text($0, keys: effective) }.flatMap { try? TOTPSeedParser.parse($0) } != nil
                 }
                 let login = LoginContent(username: username, password: nil, uris: uris, totp: nil, notes: nil,
@@ -438,9 +481,14 @@ private actor OfflineCredentialDecryptor {
             guard registration != nil, let keys = vaultKeys else { throw OfflineCredentialError.unavailable }
             let name = try EncString.encrypt(data: Data(rpId.utf8), keys: keys).toString()
             let uri = try EncString.encrypt(data: Data(("https://" + rpId).utf8), keys: keys).toString()
+            // The account name the site gave the passkey, so the new login shows who it signs in.
+            let userName = registration?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            var login: [String: Any] = ["uris": [["uri": uri]]]
+            if !userName.isEmpty { login["username"] = try EncString.encrypt(data: Data(userName.utf8), keys: keys).toString() }
             let raw = try JSONDecoder().decode(RawCipher.self, from: JSONSerialization.data(withJSONObject:
-                ["id": UUID().uuidString, "type": 1, "name": name, "favorite": false, "login": ["uris": [["uri": uri]]]]))
-            entry = (raw, keys, keys, LoginContent(username: nil, password: nil, uris: [], totp: nil, notes: nil, customFields: []))
+                ["id": UUID().uuidString, "type": 1, "name": name, "favorite": false, "login": login]))
+            entry = (raw, keys, keys, LoginContent(username: userName.isEmpty ? nil : userName, password: nil, uris: [],
+                                                   totp: nil, notes: nil, customFields: []))
         }
         let context = CipherUpdateContext(state: PreservedCipher(entry.cipher))
         let credentials = try await mapper.passkeyCredentials(in: context, wrappingKeys: entry.wrapping)
@@ -510,6 +558,23 @@ private actor OfflineCredentialDecryptor {
         } catch {
             do { try await ASCredentialIdentityStore.shared.removeCredentialIdentities([identity]) }
             catch { logger.error("Passkey index entry of an ended session could not be removed") }
+        }
+    }
+
+    /// Every kept card and identity, decrypted whole (`CipherMapper`). One that cannot be read is
+    /// left out and logged by ID only: the others still fill.
+    func formItems() -> [VaultItem] {
+        let mapper = CipherMapper()
+        return forms.values.compactMap { form in
+            do {
+                let org = form.cipher.organizationId.map { [$0: form.wrapping] } ?? [:]
+                var mapped = try mapper.map(raw: form.cipher, vaultKeys: form.wrapping, orgKeys: org)
+                mapped.cipherKey.wipe()
+                return mapped.item
+            } catch {
+                Logger(subsystem: "com.vaultpass", category: "AutoFill").error("Skipping unreadable form item: \(form.cipher.id, privacy: .private)")
+                return nil
+            }
         }
     }
 

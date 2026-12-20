@@ -244,23 +244,33 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
         do {
             var payloads: [String: Data] = [:]
             for name in store.keys(withPrefix: prefix) {
-                guard let data = store.data(forKey: name), data.count <= 65536 else { throw CocoaError(.fileReadCorruptFile) }
-                payloads[name] = data
+                // An oversized or missing value is damaged; it is skipped like an unreadable one.
+                payloads[name] = store.data(forKey: name).flatMap { $0.count <= 65536 ? $0 : Data() } ?? Data()
             }
             guard payloads != received else { return }
+            let own = prefix + writer
+            var skipped = 0
             for (name, data) in payloads {
-                let box = try AES.GCM.SealedBox(combined: data)
-                let bytes = try AES.GCM.open(box, using: key, authenticating: Data(name.utf8))
-                let incoming = try JSONDecoder().decode(Ledger.self, from: bytes)
-                guard incoming.latest < Int64.max / 2 else { throw CocoaError(.fileReadCorruptFile) }
-                merged.merge(incoming)
+                do {
+                    let box = try AES.GCM.SealedBox(combined: data)
+                    let bytes = try AES.GCM.open(box, using: key, authenticating: Data(name.utf8))
+                    let incoming = try JSONDecoder().decode(Ledger.self, from: bytes)
+                    guard incoming.latest < Int64.max / 2 else { throw CocoaError(.fileReadCorruptFile) }
+                    merged.merge(incoming)
+                } catch {
+                    // Another device's damaged record is left as it is and skipped, so one bad
+                    // writer does not stop this device's history. This device's own record is
+                    // never overwritten while unreadable: that still pauses (below).
+                    guard name != own else { throw error }
+                    skipped += 1
+                }
             }
             for list in HistoryList.allCases { merged.buckets[list]?.trim() }
             received = payloads
             ledger = merged
             ready = true
             onSnapshot?(snapshot)
-            onError?(nil)
+            onError?(skipped > 0 ? "History from another device could not be read and was skipped." : nil)
         } catch {
             // Preserve the last readable snapshot and never replace a damaged cloud record.
             received = nil

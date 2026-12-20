@@ -12,6 +12,8 @@ nonisolated struct HistorySnapshot: Equatable {
 @MainActor
 protocol ActivityHistoryRepository: AnyObject {
     var enabled: Bool { get }
+    /// The lists as last read; empty until the history has opened.
+    var snapshot: HistorySnapshot { get }
     var onReady: ((Bool) -> Void)? { get set }
     var onSnapshot: ((HistorySnapshot) -> Void)? { get set }
     var onError: ((String?) -> Void)? { get set }

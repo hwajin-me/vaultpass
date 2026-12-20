@@ -743,7 +743,7 @@ final class VaultBrowserViewModel: ObservableObject {
     func rememberSearch() {
         guard !includeConcealedInSearch, !excludedFromHistory else { return }
         let term = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty, term.count <= 256 else { return }
+        guard RecentSearchPolicy.isRememberable(term) else { return }
         let others = searchHistory.filter { $0.caseInsensitiveCompare(term) != .orderedSame }
         searchHistory = Array(([term] + others).prefix(RecentItems.limit))
         history?.record(term, in: .search)

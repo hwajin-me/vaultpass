@@ -96,6 +96,7 @@ struct SettingsScreen: View {
                         UIApplication.shared.open(url)
                     }
                 }
+                SafariInlineMenuToggle()
             } header: { Text("Safari Extension") } footer: {
                 Text("iOS does not let VaultPass check whether its Safari extension is enabled. Allow VaultPass on the websites you choose in Safari’s extension settings.")
             }
@@ -304,7 +305,7 @@ private struct AutoFillSettings: View {
                 }
                 if let failure { InlineNotice(message: failure, isError: true) }
             } footer: {
-                Text("Fills passwords, passkeys and one-time codes from VaultPass in Safari and other apps.")
+                Text("Fills passwords, passkeys and one-time codes from VaultPass in Safari and other apps. With AutoFill on, tapping a sign-in field shows this site’s or app’s VaultPass logins above the keyboard; choose one and confirm with Face ID. The Passwords key there opens every login.")
             }
             Section {
                 Picker("Order logins by", selection: settings.binding(\.loginOrder)) {

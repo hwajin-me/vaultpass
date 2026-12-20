@@ -24,7 +24,13 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     private var combinedRequest = false
     private var requestToken = UUID()
     private var completing = false
-    private var completed = false
+    private var completed = false {
+        // Recorded as the request completes, before `model.clear()` closes the history: only a
+        // search that found the login actually filled or chosen (`fill`).
+        didSet { if completed, !oldValue, let term = searchToRemember { model.rememberSearch(term) } }
+    }
+    /// The search the user chose a login from; nil for a QuickType or other request without one.
+    private var searchToRemember: String?
     private var passkeyParameters: ASPasskeyCredentialRequestParameters?
     private var passkeyRequest: ASPasskeyCredentialRequest?
     private let logger = Logger(subsystem: "com.vaultpass", category: "CredentialProvider")
@@ -69,6 +75,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         requestToken = UUID()
         completing = false
         passwordDraft = nil
+        searchToRemember = nil
         self.mode = mode
         completed = false
         combinedRequest = combined
@@ -166,7 +173,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     // MARK: One-time codes (macOS 15+)
 
     override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
-        begin(.oneTimeCode, services: serviceIdentifiers.map(\.identifier))
+        begin(.oneTimeCode, services: serviceIdentifiers.map(Self.service))
+        model.requestedApp = serviceIdentifiers.lazy.compactMap(Self.app).first
         showPicker()
     }
 
@@ -194,15 +202,16 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         guard let request = registrationRequest as? ASPasskeyCredentialRequest,
               let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity else { return cancel(.failed) }
         begin(.passkeyRegistration, services: ["https://" + identity.relyingPartyIdentifier], request: request)
-        // ES256 (COSE -7) is the only algorithm this authenticator implements.
-        guard request.supportedAlgorithms.contains(ASCOSEAlgorithmIdentifier(rawValue: -7)) else { return cancel(.failed) }
+        // ES256 (COSE -7) is the only algorithm this authenticator implements. An empty list means the
+        // site sent no pubKeyCredParams, whose WebAuthn default includes ES256 (WebAuthn L3 §5.4).
+        guard PasskeyAlgorithms.supportsES256(request.supportedAlgorithms.map(\.rawValue)) else { return cancel(.failed) }
         showPicker()
     }
 
     override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier],
                                         requestParameters: ASPasskeyCredentialRequestParameters) {
         begin(.passkeyAssertion,
-              services: serviceIdentifiers.isEmpty ? ["https://" + requestParameters.relyingPartyIdentifier] : serviceIdentifiers.map(\.identifier),
+              services: serviceIdentifiers.isEmpty ? ["https://" + requestParameters.relyingPartyIdentifier] : serviceIdentifiers.map(Self.service),
               parameters: requestParameters, combined: !serviceIdentifiers.isEmpty)
         showPicker()
     }
@@ -227,7 +236,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         let token = requestToken
         Task { @MainActor in
             guard token == requestToken, !completed else { return }
-            model.rememberSearch()
+            searchToRemember = model.search
             switch mode {
             case .oneTimeCode:
                 await finishCode(record: item.id)
@@ -267,7 +276,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     override func prepareInterfaceToProvideCredential(for credentialRequest: any ASCredentialRequest) {
         if let identity = credentialRequest.credentialIdentity as? ASOneTimeCodeCredentialIdentity {
-            begin(.oneTimeCode, services: [identity.serviceIdentifier.identifier], record: identity.recordIdentifier)
+            begin(.oneTimeCode, services: [Self.service(identity.serviceIdentifier)], record: identity.recordIdentifier)
             return showPicker()
         }
         if let identity = credentialRequest.credentialIdentity as? ASPasswordCredentialIdentity {
@@ -354,9 +363,13 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         model.passwordsAllowed = passkeys && combinedRequest && !model.services.isEmpty
         // Decrypt only this request's candidates; a registration needs every login for its
         // exclusion list.
+        model.registersPasskey = mode == .passkeyRegistration
         model.listScope = mode == .passkeyRegistration ? .all
             : CredentialListScope(services: model.services, passkeyRelyingParty: model.passkeyRP,
-                                  oneTimeCodes: model.oneTimeCodes)
+                                  oneTimeCodes: model.oneTimeCodes,
+                                  // The picker's search looks through every login (CredentialPickerQuery.searchesAllLogins).
+                                  listsOthers: !model.oneTimeCodes && model.requestedRecord == nil
+                                      && (model.passkeyRP == nil || model.passwordsAllowed))
         loadViewIfNeeded()
         if let host {
             #if os(iOS)
@@ -427,6 +440,8 @@ final class CredentialPickerModel {
     private var generation = 0
     private let lockBarrier = CredentialLockBarrier()
     var oneTimeCodes = false
+    /// A site is creating a passkey: choosing a login adds it there instead of filling.
+    var registersPasskey = false
     var services: [String] = []
     var requestedRecord: String?
     var passkeyRP: String?
@@ -476,16 +491,20 @@ final class CredentialPickerModel {
     private(set) var recentSearches: [String] = []
 
     private func bindHistory() {
-        vault.history?.onSnapshot = { [weak self] (snapshot: HistorySnapshot) in
+        guard let history = vault.history else { return }
+        history.onSnapshot = { [weak self] (snapshot: HistorySnapshot) in
             guard let self, self.recentSearches != snapshot.search else { return }
             self.recentSearches = snapshot.search
         }
+        // The history may have opened before this binding; a later identical read sends nothing.
+        recentSearches = history.snapshot.search
     }
 
     /// Adds the search that found the chosen login, as the app's search field does on submit.
-    func rememberSearch() {
-        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty, term.count <= 256, let history = vault.history else { return }
+    /// Not for a term that looks like a pasted secret (`RecentSearchPolicy`).
+    func rememberSearch(_ text: String? = nil) {
+        let term = (text ?? search).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard RecentSearchPolicy.isRememberable(term), let history = vault.history else { return }
         recentSearches = Array(([term] + recentSearches.filter { $0.caseInsensitiveCompare(term) != .orderedSame })
             .prefix(RecentSearchLimit.stored))
         history.record(term, in: .search)
@@ -740,7 +759,7 @@ fileprivate struct CredentialPickerView: View {
                             }
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Fill \(item.name)\(item.isFavorite ? ", favorite" : ""), \(detail(entry))")
+                        .accessibilityLabel("\(model.registersPasskey ? "Add passkey to" : "Fill") \(item.name)\(item.isFavorite ? ", favorite" : ""), \(detail(entry))")
                         }
                     }
                     .searchable(text: $model.search, prompt: "Search logins")

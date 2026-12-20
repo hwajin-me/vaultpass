@@ -353,11 +353,19 @@ actor EncryptedVaultCache {
         do { try await revokeCredentials(removingAccount: accountID) } catch { revocationError = error }
         generation &+= 1
         let directory = try location.directory
-        // First move earlier versions' files, so this account's legacy copy is removed with it.
-        await migrateLegacySnapshots(in: directory)
-        let url = directory.appendingPathComponent(Self.fileName(for: accountID))
-        if FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.removeItem(at: url)
+        if FileManager.default.fileExists(atPath: directory.path) || hasLegacySnapshots(in: directory) {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                   attributes: [.posixPermissions: 0o700])
+            // Under the writers' lock: a write another process (AutoFill) already started must
+            // finish before the file goes, not recreate the signed-out account's snapshot after.
+            let lock = try await acquireWriteLock(in: directory)
+            defer { close(lock) }
+            // First move earlier versions' files, so this account's legacy copy is removed with it.
+            migrateLegacySnapshotsLocked(in: directory)
+            let url = directory.appendingPathComponent(Self.fileName(for: accountID))
+            if FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.removeItem(at: url)
+            }
         }
         if let revocationError { throw revocationError }
     }

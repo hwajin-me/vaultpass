@@ -3,13 +3,16 @@ import Foundation
 /// "Show VaultPass in form fields": whether the Safari extension puts VaultPass's icon and menu in
 /// focused sign-in, card and address fields. One option value in the App Group the app and
 /// its extensions share (`SharedPreferences`), so the extension reads what the app's settings
-/// wrote. On unless the user turned it off.
+/// wrote. Off unless the user turned it on: the icon lets a page's own fields (which a script
+/// can focus) start VaultPass, so it is an opt-in, like automatic passkey sign-in.
 nonisolated enum SafariInlineMenuPreference {
-    static let key = "safari.inlineMenu"
+    /// A new key: the old one ("safari.inlineMenu") was on by default, so its stored absence or
+    /// value from before the change must not turn the menu back on.
+    static let key = "safari.inlineMenu.optIn"
 
     static func isEnabled(in store: UserDefaults? = SharedPreferences.store) -> Bool {
-        // Absent (never changed) or unreadable means the default, on.
-        store?.object(forKey: key) as? Bool ?? true
+        // Absent (never chosen) or unreadable means off.
+        store?.object(forKey: key) as? Bool ?? false
     }
 
     static func setEnabled(_ enabled: Bool, in store: UserDefaults? = SharedPreferences.store) {

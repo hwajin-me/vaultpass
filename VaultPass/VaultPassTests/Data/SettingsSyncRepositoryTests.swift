@@ -431,6 +431,26 @@ final class SettingsSyncRepositoryTests: XCTestCase {
         XCTAssertEqual(repo.snapshot.search, ["term"])
     }
 
+    /// Another device's damaged record is skipped; this device keeps recording.
+    func testDamagedRecordFromAnotherDeviceDoesNotPauseHistory() async throws {
+        let store = Store()
+        let repo = await history(store)
+        var error: String?
+        repo.onError = { error = $0 }
+        repo.setEnabled(true)
+        repo.open(historyAccount)
+        await repo.waitUntilReady()
+        repo.record("term", in: .search)
+        let own = try XCTUnwrap(store.writtenKeys.first)
+        let dot = try XCTUnwrap(own.lastIndex(of: "."))
+        let prefix = String(own[..<dot]) + "."
+        store.values[prefix + "other-device"] = Data([0, 1])
+        store.onExternalChange?()
+        XCTAssertNotNil(error, "the skipped record is reported")
+        repo.record("next", in: .search)
+        XCTAssertEqual(repo.snapshot.search, ["next", "term"], "this device still records")
+    }
+
     func testHistoryAndSettingsUseIndependentSwitchesAndNotifications() async throws {
         let store = Store(), defaults = InMemoryDefaults()
         let settings = SettingsSyncRepositoryImpl(store: store, defaults: defaults)

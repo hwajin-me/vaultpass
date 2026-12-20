@@ -99,6 +99,34 @@ final class AutoFillTests: XCTestCase {
         XCTAssertEqual(query.ranked(items).map(\.id), ["Router"], "found by its notes")
     }
 
+    /// Logins imported as http:// still fill the site's https:// page; never the reverse.
+    func testHTTPLoginMatchesHTTPSPageWithDefaultPorts() {
+        XCTAssertNotNil(LoginURI(uri: "http://example.com/login", matchType: nil).match(service: "https://example.com"))
+        XCTAssertNotNil(LoginURI(uri: "http://example.com", matchType: .host).match(service: "https://example.com/a"))
+        XCTAssertNil(LoginURI(uri: "https://example.com", matchType: nil).match(service: "http://example.com"))
+        XCTAssertNil(LoginURI(uri: "http://example.com:8080", matchType: nil).match(service: "https://example.com"))
+        XCTAssertNil(LoginURI(uri: "http://example.com", matchType: .host).match(service: "https://example.com:8443"))
+    }
+
+    /// Searches that look like a pasted password or token are not kept as recent searches.
+    func testRecentSearchesSkipSecretLookingTerms() {
+        XCTAssertTrue(RecentSearchPolicy.isRememberable("bank"))
+        XCTAssertTrue(RecentSearchPolicy.isRememberable("authentication"))
+        XCTAssertTrue(RecentSearchPolicy.isRememberable("account.example-2024.com"))
+        XCTAssertTrue(RecentSearchPolicy.isRememberable("my bank login 2024"))
+        XCTAssertFalse(RecentSearchPolicy.isRememberable("Xk9#mP2$vL8@qR4!"))
+        XCTAssertFalse(RecentSearchPolicy.isRememberable("ghp_1a2b3c4d5e6f7g8h9i0j"))
+        XCTAssertFalse(RecentSearchPolicy.isRememberable(""))
+        XCTAssertFalse(RecentSearchPolicy.isRememberable(String(repeating: "a ", count: 200)))
+    }
+
+    /// A site that sends no algorithm list gets WebAuthn's default, which includes ES256.
+    func testPasskeyRegistrationAcceptsTheDefaultAlgorithms() {
+        XCTAssertTrue(PasskeyAlgorithms.supportsES256([]))
+        XCTAssertTrue(PasskeyAlgorithms.supportsES256([-257, -7]))
+        XCTAssertFalse(PasskeyAlgorithms.supportsES256([-257, -8]))
+    }
+
     /// A code about to expire is not filled: the site would get it after it changed.
     func testOneTimeCodeNearExpiryWaitsForTheNextOne() {
         XCTAssertNil(OneTimeCodeFillPolicy.wait(before: TOTPCode(digits: "123456", period: 30, secondsRemaining: 20)))
@@ -347,6 +375,16 @@ final class OfflineCredentialVaultTests: XCTestCase {
         XCTAssertTrue(unrelated.isEmpty)
         let scoped = try await vault.unlockWithBiometrics(scope: CredentialListScope(services: ["https://example.com/login"]))
         XCTAssertEqual(scoped.map(\.id), ["cipher"])
+        // For the picker's search the other logins are listed too, with names and usernames only,
+        // and a picked one is decrypted on request (after the user confirms it).
+        let searchable = try await vault.unlockWithBiometrics(scope: CredentialListScope(services: ["https://unrelated.test"],
+                                                                                         listsOthers: true))
+        XCTAssertEqual(searchable.map(\.name), ["Example"])
+        guard case .login(let other) = try XCTUnwrap(searchable.first).content else { return XCTFail("Missing login") }
+        XCTAssertEqual(other.username, "alice")
+        XCTAssertNil(other.password)
+        let picked = try await vault.credential(record: "cipher")
+        XCTAssertEqual(picked.password, "vault-password")
         keychain.seed(key: KeychainKey.activeUserId, value: "another-account")
         do {
             _ = try await vault.credential(record: "cipher")

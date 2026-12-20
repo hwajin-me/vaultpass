@@ -1,17 +1,23 @@
 import SwiftUI
 
 /// Settings line for "Show VaultPass in form fields": the Safari extension's icon and menu in
-/// focused sign-in, card and address fields (on by default). The value lives in the App
+/// focused sign-in, card and address fields (off by default). The value lives in the App
 /// Group the extension reads (`SafariInlineMenuPreference`); a page asks once, at its first
 /// focused field, so the change applies to pages opened or reloaded afterwards.
 struct SafariInlineMenuToggle: View {
     @State private var isOn = SafariInlineMenuPreference.isEnabled()
 
+    #if os(iOS)
+    static let footnote = "Safari shows VaultPass’s icon in sign-in fields; tap it, confirm with Face ID and choose a login. Off by default: a page can focus its own fields, so the icon appears where the page decides. Safari also asks which websites VaultPass may use. Applies to pages opened or reloaded afterwards."
+    #else
+    static let footnote = "Safari shows VaultPass’s icon in sign-in, card and address fields; click it or press ⌥↓ to fill. Off by default: a page can focus its own fields, so the icon appears where the page decides. ⌘\\ and the toolbar button work either way. Applies to pages opened or reloaded afterwards."
+    #endif
+
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.small) {
             Toggle("Show VaultPass in form fields", isOn: $isOn)
                 .onChange(of: isOn) { _, enabled in SafariInlineMenuPreference.setEnabled(enabled) }
-            Text("Safari shows VaultPass’s icon in sign-in, card and address fields; click it or press ⌥↓ to fill. Applies to pages opened or reloaded afterwards.")
+            Text(Self.footnote)
                 .font(Typography.utility)
                 .foregroundStyle(.secondary)
         }

@@ -1148,16 +1148,31 @@ final class SafariPopoverModel {
     @ObservationIgnored private var inlinePrivate = false
     @ObservationIgnored private var inlineListing = 0
     @ObservationIgnored private var inlineBusy = false
+    /// The row whose confirmation the menu shows now (`inlineConfirms`).
+    @ObservationIgnored private var inlineAsked: InlineAsked?
+    /// The listing is an e-mail box's (`inlineEmail`): an identity chosen there fills its e-mail
+    /// address only, not the name, address and phone of every other field on the page.
+    @ObservationIgnored private var inlineEmailOnly = false
     /// Rows of the last inline listing left out because they sign in through another account.
     @ObservationIgnored private var inlineSignInRows = 0
     /// The listing whose "Sign in with passkey" row the page may choose.
     @ObservationIgnored private var inlinePasskeyListing: Int?
 
-    /// Kinds the inline menu lists and fills: logins only. Cards and addresses go through the
-    /// popover (the page's entry opens it), so a page that hides or overlays the inline menu
-    /// cannot get them filled by a misdirected click; documents are confirmed there by name.
-    static let inlineKinds: Set<SafariFillKind> = [.login]
+    /// Kinds the inline menu lists and fills: everything but one-time codes, which the popover
+    /// fills (an icon would cover the digits). Cards and document numbers are confirmed inside
+    /// the menu by name first (`inlineConfirms`); a card form in a frame goes to the popover,
+    /// which asks which frame.
+    static let inlineKinds: Set<SafariFillKind> = Set(SafariFillKind.allCases).subtracting([.otp])
     static let inlineItems = 8
+    /// "email": an e-mail box with no password next to it. It may be the first step of a
+    /// sign-in or a form asking only for an address, so both logins and identities are listed.
+    static let inlineEmail: [SafariFillKind] = [.login, .identity]
+
+    /// Kinds whose inline fill waits for a second, separate choice that names what is sent:
+    /// a misdirected click (a page that moved its own content under the pointer) then fills nothing.
+    static func inlineConfirms(_ kind: SafariFillKind) -> Bool {
+        kind == .card || kind.sensitiveName != nil
+    }
 
     /// Answers one request of the inline menu (vaultpass-page.js "Inline menu") from the top page
     /// of `tab`, which `SafariInlineMenu` checked is the active tab and the sender.
@@ -1177,11 +1192,14 @@ final class SafariPopoverModel {
         guard enabled else { return ["status": .string("off")] }
         switch action {
         case "list":
-            guard let kind = SafariFillKind(rawValue: request["kind"]?.string ?? ""), Self.inlineKinds.contains(kind) else { return Self.inlineInvalid }
-            return await inlineList(kind, tab: tab)
+            let name = request["kind"]?.string ?? ""
+            if name == "email" { return await inlineList(Self.inlineEmail, tab: tab) }
+            guard let kind = SafariFillKind(rawValue: name), Self.inlineKinds.contains(kind) else { return Self.inlineInvalid }
+            return await inlineList([kind], tab: tab)
         case "fill":
             guard let ref = request["ref"]?.number, let listing = request["listing"]?.number else { return Self.inlineInvalid }
-            return await inlineFill(ref: Int(exactly: ref) ?? -1, listing: Int(exactly: listing) ?? -1, tab: tab)
+            return await inlineFill(ref: Int(exactly: ref) ?? -1, listing: Int(exactly: listing) ?? -1, tab: tab,
+                                    confirmed: request["confirmed"]?.bool == true)
         case "generate":
             return await inlineGenerate(tab: tab)
         case "passkey":
@@ -1199,7 +1217,7 @@ final class SafariPopoverModel {
     /// that row is not clearly the one (or the page has no list: locked, HTTP, no match); the
     /// caller then opens the popover, so the keystroke always leads somewhere.
     func shortcut(tab: SafariTabID) async -> [String: SafariJSON] {
-        let listed = await inlineList(.login, tab: tab)
+        let listed = await inlineList([.login], tab: tab)
         guard listed["status"]?.string == "ok", let listing = listed["listing"]?.number else { return ["status": .string("choose")] }
         let candidates = inlineRows.map { SafariShortcut.Candidate(sibling: $0.sibling, marked: $0.badge != nil) }
         guard case .fill(let ref) = SafariShortcut.decide(candidates, hiddenRows: inlineSignInRows) else { return ["status": .string("choose")] }
@@ -1272,36 +1290,76 @@ final class SafariPopoverModel {
         ["status": .string("failed"), "text": .string(text)]
     }
 
+    /// At most `inlineItems` rows, each listed kind keeping a share (`inlineReserved`) so that
+    /// many logins cannot push every identity out of an e-mail box's list.
+    static func inlineShare<T>(_ byKind: [[T]]) -> [T] {
+        guard byKind.count > 1 else { return Array((byKind.first ?? []).prefix(inlineItems)) }
+        let later = byKind.dropFirst().reduce(0) { $0 + min($1.count, inlineReserved) }
+        var rows = Array(byKind[0].prefix(inlineItems - later))
+        for list in byKind.dropFirst() { rows += list.prefix(inlineItems - rows.count) }
+        return rows
+    }
+    static let inlineReserved = 3
+
+    private struct InlineAsked: Equatable {
+        let listing: Int
+        let ref: Int
+    }
+
+    /// The confirmation the menu shows for `row`: what is sent, from which item, to which site.
+    private static func inlineQuestion(row: Row, kind: SafariFillKind, origin: String) -> [String: SafariJSON] {
+        let host = URL(string: origin)?.host() ?? origin
+        let what = kind.sensitiveName ?? "card"
+        let text = kind == .card
+            ? "Fill the card “\(row.title)” into \(host)? The site can read the card number once filled."
+            : "Fill the \(what) from “\(row.title)” into \(host)? The site can read it once filled."
+        return ["status": .string("confirm"), "text": .string(text), "button": .string(kind == .card ? "Fill card" : "Fill \(what)")]
+    }
+
     private static let inlineHTTP = "This page is not encrypted (HTTP). Use VaultPass’s toolbar button to fill it."
 
-    private func inlineList(_ kind: SafariFillKind, tab: SafariTabID) async -> [String: SafariJSON] {
+    /// Lists `kinds` in that order, each through its own listing grant, at most `inlineItems` rows in all.
+    private func inlineList(_ kinds: [SafariFillKind], tab: SafariTabID) async -> [String: SafariJSON] {
+        guard let first = kinds.first else { return Self.inlineInvalid }
         guard let info = await dependencies.channel.info(of: tab), let origin = info.origin else { return Self.inlineProblem("VaultPass cannot read this page.") }
         guard origin.hasPrefix("https:") else { return Self.inlineProblem(Self.inlineHTTP) }
-        let target = Target(tab: tab, kind: kind, topOrigin: origin, frameOrigin: origin, confirmHTTP: false)
         // In parallel with the list: whether the page offers its own passkey sign-in.
-        async let reading = passkeyReading(tab: tab, origin: origin)
-        let reply: [String: SafariJSON]
-        do {
-            let resolved = await resolveContext(tab: tab, origin: origin)
-            reply = try await dependencies.app.request(request("summaries", target, extra: Self.contextField(resolved.resolution),
-                                                               privateWindow: info.isPrivate))
-        } catch {
-            _ = await reading
-            logger.error("Inline list failed: \(String(describing: type(of: error)), privacy: .public)")
-            return ["status": .string("unavailable")]
+        async let reading = kinds.contains(.login) ? passkeyReading(tab: tab, origin: origin) : false
+        var listed: [Row] = []
+        var byKind: [[Row]] = []
+        let resolved = await resolveContext(tab: tab, origin: origin)
+        for kind in kinds {
+            let target = Target(tab: tab, kind: kind, topOrigin: origin, frameOrigin: origin, confirmHTTP: false)
+            let reply: [String: SafariJSON]
+            do {
+                reply = try await dependencies.app.request(request("summaries", target, extra: Self.contextField(resolved.resolution),
+                                                                   privateWindow: info.isPrivate))
+            } catch {
+                _ = await reading
+                logger.error("Inline list failed: \(String(describing: type(of: error)), privacy: .public)")
+                return ["status": .string("unavailable")]
+            }
+            switch reply["status"]?.string ?? "" {
+            case "ok": break
+            case "locked":
+                _ = await reading
+                return ["status": .string("locked")]
+            case let status:
+                _ = await reading
+                return ["status": .string("unavailable"), "text": .string(Self.statusText(status))]
+            }
+            let rows = (reply["items"]?.array ?? []).compactMap { Self.row($0, kind: kind, first: true) }
+            listed += rows
+            // "Sign in with" rows press a button on the page, which the popover explains first.
+            byKind.append(rows.filter { $0.signIn == nil })
         }
         let offersPasskey = await reading
-        switch reply["status"]?.string ?? "" {
-        case "ok": break
-        case "locked": return ["status": .string("locked")]
-        case let status: return ["status": .string("unavailable"), "text": .string(Self.statusText(status))]
-        }
-        // "Sign in with" rows press a button on the page, which the popover explains first.
-        let listed = (reply["items"]?.array ?? []).compactMap { Self.row($0, kind: kind, first: true) }
-        let rows = listed.filter { $0.signIn == nil }
-        inlineSignInRows = listed.count - rows.count
-        inlineRows = Array(rows.prefix(Self.inlineItems))
-        inlineTarget = target
+        inlineSignInRows = listed.count - byKind.reduce(0) { $0 + $1.count }
+        inlineRows = Self.inlineShare(byKind)
+        inlineEmailOnly = kinds.count > 1
+        // The listing's page; each row fills as its own kind (`inlineFill`).
+        inlineTarget = Target(tab: tab, kind: first, topOrigin: origin, frameOrigin: origin, confirmHTTP: false)
+        inlineAsked = nil
         inlinePrivate = info.isPrivate
         inlineListing &+= 1
         inlinePasskeyListing = nil
@@ -1321,14 +1379,24 @@ final class SafariPopoverModel {
         return answer
     }
 
-    private func inlineFill(ref: Int, listing: Int, tab: SafariTabID) async -> [String: SafariJSON] {
-        guard !inlineBusy, listing == inlineListing, inlineRows.indices.contains(ref), let target = inlineTarget, target.tab == tab,
+    private func inlineFill(ref: Int, listing: Int, tab: SafariTabID, confirmed: Bool = false) async -> [String: SafariJSON] {
+        guard !inlineBusy, listing == inlineListing, inlineRows.indices.contains(ref), let listed = inlineTarget, listed.tab == tab,
               !inlineRows[ref].used else { return Self.inlineProblem("This list is out of date. Open it again.") }
+        let row = inlineRows[ref]
+        let target = Target(tab: listed.tab, kind: row.kind, topOrigin: listed.topOrigin, frameOrigin: listed.frameOrigin, confirmHTTP: false)
+        if Self.inlineConfirms(row.kind) {
+            // Only a confirmation this menu showed for this row counts; anything else shows it (again).
+            let asked = InlineAsked(listing: listing, ref: ref)
+            guard confirmed, inlineAsked == asked else {
+                inlineAsked = asked
+                return Self.inlineQuestion(row: row, kind: row.kind, origin: target.topOrigin)
+            }
+            inlineAsked = nil
+        }
         inlineBusy = true
         defer { inlineBusy = false }
         // One grant, one fill, as in the popover.
         inlineRows[ref].used = true
-        let row = inlineRows[ref]
         do {
             try await verify(target)
             var extra: [String: SafariJSON] = ["itemID": .string(row.itemID), "requestID": .string(row.requestID), "renew": .bool(true)]
@@ -1346,8 +1414,16 @@ final class SafariPopoverModel {
             if reply["signIn"] != nil { return Self.inlineProblem("This login signs in through another account. Use VaultPass’s toolbar button.") }
             var values: [String: String] = [:]
             for (key, value) in reply["fields"]?.object ?? [:] { if let text = value.string { values[key] = text } }
+            if inlineEmailOnly && row.kind == .identity {
+                values = values.filter { $0.key == "email" }
+                if values.isEmpty { return Self.inlineProblem("“\(row.title)” has no e-mail address.") }
+            }
             // A fresh reading: the page changed at least by the focus that opened the menu.
             let top = try await topSnapshot(tab: target.tab, origin: target.topOrigin)
+            // Card fields in a frame: the popover asks which frame; the menu fills the top page only.
+            if target.kind == .card && !Self.hasCardFields(top) {
+                throw FillProblem(text: "This card form is in an embedded frame. Use VaultPass’s toolbar button to fill it.")
+            }
             let sent = try await send(values, to: top, target: target, session: session)
             if target.kind == .login && !inlinePrivate { dependencies.recordUse(row.itemID) }
             await afterLoginFill(itemID: row.itemID, target: target, sent: sent)

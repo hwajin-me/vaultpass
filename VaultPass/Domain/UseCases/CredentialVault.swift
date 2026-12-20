@@ -17,6 +17,13 @@ nonisolated struct CredentialListScope: Sendable, Equatable {
     var oneTimeCodes = false
     /// Every login: required for passkey registration, whose exclusion list must be complete.
     var includesAll = false
+    /// Also lists the other logins with only their name, username and addresses, so the picker's
+    /// search finds a login saved without this site or app. Their passwords are decrypted only
+    /// when the user picks one and confirms; codes and passkeys stay limited to the candidates.
+    var listsOthers = false
+    /// Also keeps the vault's cards and identities, still encrypted, for `formItems()` (Safari's
+    /// in-field menu on iPhone and iPad). Nothing of them is decrypted by the listing.
+    var formItems = false
 
     static let all = CredentialListScope(includesAll: true)
 }
@@ -29,6 +36,9 @@ protocol CredentialVault {
     /// The local account ID of the unlocked vault, for vault-context ranking; nil when locked.
     var unlockedAccountID: String? { get }
     func credential(record: String) async throws -> LoginContent
+    /// The cards and identities kept by a listing with `formItems`, decrypted now and whole:
+    /// callers use them for one answer and keep nothing.
+    func formItems() async throws -> [VaultItem]
     /// Rechecks the unlocked session (account, revocation, expiry) without decrypting
     /// any item, so one damaged record cannot lock out every other one. Locks on failure.
     func validate() async throws
@@ -113,13 +123,22 @@ extension LoginURI {
         if explicitHTTPS && requested.scheme != "https" { return nil }
         func port(_ url: URL) -> Int? { url.port ?? (url.scheme == "https" ? 443 : url.scheme == "http" ? 80 : nil) }
         let sameHost = LoginURIMatch(closeness: .exactHost, distance: 0, savedHost: savedHost)
+        // Without a port in either address, the scheme's default port does not tell them apart:
+        // a login saved as http:// (common after imports) matches the site's https:// page, as
+        // in Bitwarden. The reverse stays refused above (a saved https:// never fills http://).
+        func savedPort(_ saved: URL) -> Int? {
+            if let explicit = saved.port { return explicit }
+            if !uri.contains("://") { return requested.scheme == "http" ? 80 : 443 }
+            if requested.port == nil { return port(requested) }
+            return port(saved)
+        }
 
         switch matchType ?? .domain {
         case .host:
-            let savedPort = saved.port ?? (!uri.contains("://") ? (requested.scheme == "http" ? 80 : 443) : port(saved))
+            let savedPort = savedPort(saved)
             return savedHost == requestedHost && savedPort == port(requested) ? sameHost : nil
         case .domain:
-            let savedPort = saved.port ?? (!uri.contains("://") ? (requested.scheme == "http" ? 80 : 443) : port(saved))
+            let savedPort = savedPort(saved)
             guard savedPort == port(requested) else { return nil }
             if savedHost == requestedHost { return sameHost }
             // Never across a public suffix: both hosts must have the same registrable domain.
@@ -433,5 +452,22 @@ nonisolated enum OneTimeCodeFillPolicy {
     static func wait(before code: TOTPCode) -> Int? {
         guard code.period >= 10, code.secondsRemaining < minimumSecondsRemaining else { return nil }
         return code.secondsRemaining
+    }
+}
+
+/// Which AutoFill searches become recent searches (synced, encrypted, to the user's devices).
+nonisolated enum RecentSearchPolicy {
+    /// A pasted password or token is not a search worth keeping: a single word of 16 or more
+    /// characters mixing letters with digits or symbols is skipped, as is anything over 256.
+    static func isRememberable(_ term: String) -> Bool {
+        guard !term.isEmpty, term.count <= 256 else { return false }
+        guard term.count >= 16, !term.contains(where: \.isWhitespace) else { return true }
+        let classes = [term.contains(where: \.isLetter), term.contains(where: \.isNumber),
+                       term.contains { !$0.isLetter && !$0.isNumber }].filter { $0 }.count
+        // Long single words of plain letters ("authentication"), addresses and hosts stay.
+        if term.contains("://") || (term.contains(".") && !term.contains { "!@#$%^&*()_+=[]{}|;:'\",<>?`~".contains($0) }) {
+            return true
+        }
+        return classes < 2
     }
 }

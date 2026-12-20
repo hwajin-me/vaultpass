@@ -181,12 +181,14 @@ final class AttachmentRepositoryImpl: AttachmentTransferRepository {
         // Step 8: Patch the in-memory vault cache — only the originating account's: after a
         // switch the cache holds another account's vault, possibly with a same-ID cipher.
         try await requireSession(session)
-        let currentList = (try? await vaultRepository.itemDetail(id: cipherId))?.attachments ?? []
+        let currentList = await cachedAttachments(of: cipherId)
         // Again after the read, which suspends: a list read from one account's cache must not
         // be written into the next account's.
         try await requireSession(session)
-        await vaultRepository.updateAttachments(currentList.filter { $0.id != newAttachment.id } + [newAttachment],
-                                                for: cipherId)
+        if let currentList {
+            await vaultRepository.updateAttachments(currentList.filter { $0.id != newAttachment.id } + [newAttachment],
+                                                    for: cipherId)
+        }
         return newAttachment
     }
 
@@ -215,8 +217,10 @@ final class AttachmentRepositoryImpl: AttachmentTransferRepository {
             } catch {
                 removed = false
             }
-            let current = (try? await vaultRepository.itemDetail(id: cipherId))?.attachments ?? []
-            await vaultRepository.updateAttachments(current.filter { $0.id != attachmentId }, for: cipherId)
+            // An unreadable item keeps its cached list (see `cachedAttachments(of:)`).
+            if let current = try? await vaultRepository.itemDetail(id: cipherId).attachments {
+                await vaultRepository.updateAttachments(current.filter { $0.id != attachmentId }, for: cipherId)
+            }
             return removed
         }.value
         logger.error("upload: blob upload failed for \(attachmentId, privacy: .public); rollback \(removed ? "succeeded" : "failed", privacy: .public)")
@@ -336,10 +340,11 @@ final class AttachmentRepositoryImpl: AttachmentTransferRepository {
         try await apiClient.deleteAttachment(cipherId: cipherId, attachmentId: attachmentId)
         // Deleted on the server; patch only the cache of the account that asked.
         try await requireSession(session)
-        let currentList = (try? await vaultRepository.itemDetail(id: cipherId))?.attachments ?? []
+        let currentList = await cachedAttachments(of: cipherId)
         try await requireSession(session)   // The read suspends too.
-        let updatedList = currentList.filter { $0.id != attachmentId }
-        await vaultRepository.updateAttachments(updatedList, for: cipherId)
+        if let currentList {
+            await vaultRepository.updateAttachments(currentList.filter { $0.id != attachmentId }, for: cipherId)
+        }
         logger.info("delete: removed \(attachmentId, privacy: .public) from cache")
     }
 
@@ -462,5 +467,19 @@ nonisolated enum AttachmentBlobCrypto {
         var attachmentKey = try crypto.decryptAttachmentKey(wrappedKey, cipherKey: keys)
         defer { attachmentKey.wipe() }
         return try EncryptedFileStream.decryptToMemory(blob, key: attachmentKey, acceptLegacyLayout: true)
+    }
+}
+
+extension AttachmentRepositoryImpl {
+    /// The item's cached attachment list; nil when the item cannot be read from the cache (for
+    /// example, partly decrypted). The caller then leaves the cache alone: patching an empty list
+    /// in would hide the item's other attachments until the next sync.
+    fileprivate func cachedAttachments(of cipherId: String) async -> [Attachment]? {
+        do {
+            return try await vaultRepository.itemDetail(id: cipherId).attachments
+        } catch {
+            logger.error("Attachment list not refreshed; the next sync updates it: \(String(describing: type(of: error)), privacy: .public)")
+            return nil
+        }
     }
 }

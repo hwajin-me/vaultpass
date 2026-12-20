@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+- "Show VaultPass in form fields" is now off by default (Settings > Safari on the Mac, Settings > Safari
+  Extension on iPhone and iPad), because a page can focus its own fields to make the icon appear. Turn it on
+  to keep using it; ⌘\ and the toolbar button work either way.
+- iPhone and iPad: with that setting on, Safari shows VaultPass's icon in sign-in fields; tap it, confirm
+  with Face ID and choose one of the site's logins. Safari asks which websites VaultPass may use.
+- The in-field menu now fills more than logins, on the Mac and on iPhone and iPad: cards, addresses and
+  other identity details (name, phone, birthday), e-mail-only fields (your logins and identities), and
+  passport, driver's licence, Social Security and resident registration (주민등록번호) numbers. A card or
+  an ID number fills only after a second choice in the menu that names the item and the site. Passkeys
+  stay as before: the Mac menu offers the site's passkey first; iPhone and iPad use the system passkey sheet.
+- The in-field menu tells sign-up forms from sign-in forms (by the submit button, the form and its
+  fields): on a sign-up it offers your identities for the e-mail and personal details and a new password,
+  never a saved login; on a sign-in, the site's logins. It also recognises fields by their labels and in
+  Korean, Japanese and German, and no longer shows a login icon in coupon, captcha, PIN, quantity or
+  "confirm e-mail" boxes.
+- iPhone and iPad: sign-ins that ask for the password on a second page work as on the Mac. After you fill
+  the user name, the next page's password box is filled with the same login (same site, within two
+  minutes, while Face ID's session is still open); otherwise that login is first in the list.
+- iPhone and iPad: the in-field menu stays above the keyboard and Safari's bars (above the field, or
+  scrolling, when there is little room), so its rows and the card or ID confirmation can be tapped; a
+  fill no longer fails when Safari drops the page's first answer; and a slow first question to VaultPass
+  no longer turns the menu off for the rest of the page (on the Mac too).
+- iPhone and iPad AutoFill settings explain the suggestions above the keyboard.
+- Fixed: AutoFill's search only ever looked through the logins saved for the site or app; the extension
+  now also lists the other logins (name, username and addresses only) so the search finds them. Their
+  password is read only after you pick one and confirm.
+- Logins saved as `http://` (common after an import) fill the site's `https://` page again; a login
+  saved as `https://` still never fills an `http://` page.
+- One-time code and passkey requests from apps match logins by the app's ID, as password requests do.
+- Passkeys: a site that sends no algorithm list can create one; a new login made for a passkey gets the
+  account name as its username; VoiceOver says "Add passkey to" instead of "Fill" while creating one.
+- Recent searches: AutoFill shows them as soon as it opens, records a search only once a login was
+  filled, and neither AutoFill nor the app keeps a search that looks like a pasted password or token.
+- Fixed: one unreadable history record from another device stopped this device's history until restart.
+- Fixed: adding or removing an attachment of a partly readable item hid its other attachments until the
+  next sync.
+- Signing out an account now waits for an AutoFill write in progress, so its offline copy cannot reappear.
+- A one-time code copied from an item's menu is dropped if the vault locks while it is being read.
 - AutoFill shares the app's recent searches: with "Sync encrypted activity history" on, the AutoFill
   search field suggests them, and a search that found the login you filled is added to them. The history
   stays encrypted with your vault key; the AutoFill extension reads the app's iCloud key-value store.

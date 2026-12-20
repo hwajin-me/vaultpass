@@ -12,10 +12,21 @@ nonisolated struct WebVaultRequest {
     let item: String?
     let session: String?
     let reply: [String: SafariJSON]?
+    /// What the in-field menu fills (`SafariFillRequest.kinds` but codes); logins when absent.
+    let kind: String
+    /// The in-field menu showed what goes where and the user chose it a second time.
+    let confirmed: Bool
+    /// "email": an identity chosen in an e-mail box fills its e-mail address only.
+    let field: String?
+    /// A sign-in's next step filled without a tap (background.js): only a login that would be
+    /// chosen on its own for this page (`isAutoSelectable`: not a sibling subdomain's).
+    let automatic: Bool
+    /// Cards and ID numbers: filled only with `confirmed` (SECURITY.md).
+    static let confirmedKinds: Set<String> = SafariFillRequest.sensitiveKinds.union(["card"])
     init?(_ raw: [String: Any]) {
         var budget = SafariJSON.Budget(nodes: 60000, characters: 1000000)
         guard let value = SafariJSON(foundation: raw, depth: 24, budget: &budget)?.object,
-              Set(value.keys).isSubset(of: ["action", "url", "tab", "item", "session", "reply"]),
+              Set(value.keys).isSubset(of: ["action", "url", "tab", "item", "session", "reply", "kind", "confirmed", "field", "automatic"]),
               let action = value["action"]?.string,
               ["unlock", "lock", "list", "fill", "code", "step", "cancel"].contains(action),
               let url = value["url"]?.string, url.utf8.count <= 2048,
@@ -23,6 +34,13 @@ nonisolated struct WebVaultRequest {
         if let item = value["item"], item.string == nil || item.string!.count > 128 { return nil }
         if let id = value["session"], id.string == nil || id.string!.count > 64 { return nil }
         if let reply = value["reply"], reply.object == nil { return nil }
+        if let kind = value["kind"], kind.string.map({ !SafariFillRequest.kinds.subtracting(["otp"]).contains($0) }) ?? true { return nil }
+        if let confirmed = value["confirmed"], confirmed.bool == nil { return nil }
+        kind = value["kind"]?.string ?? "login"; confirmed = value["confirmed"]?.bool == true
+        if let field = value["field"], field.string != "email" || kind != "identity" { return nil }
+        field = value["field"]?.string
+        if let automatic = value["automatic"], automatic.bool == nil || kind != "login" || action != "fill" { return nil }
+        automatic = value["automatic"]?.bool == true
         self.action = action; self.url = url; self.origin = origin; self.tab = tab
         item = value["item"]?.string; session = value["session"]?.string; reply = value["reply"]?.object
     }
@@ -42,6 +60,8 @@ nonisolated struct WebVaultRequest {
     private let unlockTimeout: Duration
     private let idleTimeout: Duration
     private let generateCode: @MainActor (String) async throws -> String
+    /// "Show VaultPass in form fields" (`SafariInlineMenuPreference`, off by default).
+    var inlineEnabled: @MainActor () -> Bool = { SafariInlineMenuPreference.isEnabled() }
     private var poisoned = false
     /// Locks still running. While one runs the session is poisoned by design, but the answer to a
     /// request it interrupted is "locked", not the "unavailable" that means a lock failed.
@@ -50,7 +70,13 @@ nonisolated struct WebVaultRequest {
     private enum CallError: Error { case timeout, locked }
     @MainActor private final class CallResult<T> { var value: Result<T, Error>? }
     init() {
-        let vault = OfflineCredentialVault()
+        let vault: any CredentialVault
+        #if DEBUG
+        // XCUITest seam (SafariFixture): compiled out of Release.
+        vault = SafariFixture.isActive() ? SafariFixtureVault() : OfflineCredentialVault()
+        #else
+        vault = OfflineCredentialVault()
+        #endif
         self.vault = vault; now = { Date() }; timeout = .seconds(20); unlockTimeout = .seconds(65); idleTimeout = .seconds(60)
         generateCode = Self.generateCode
     }
@@ -62,7 +88,11 @@ nonisolated struct WebVaultRequest {
     private var items: [VaultItem] = []
     private var lastUse = Date.distantPast
     private var idleTask: Task<Void, Never>?
-    private var pending: (id: String, item: String, code: Bool, origin: String, tab: Int, deadline: Date)?
+    private var pending: (id: String, item: String, code: Bool, origin: String, tab: Int, deadline: Date, kind: String, emailOnly: Bool)?
+    /// The card or ID number fill the in-field menu was asked to confirm (`formResponse`): only a
+    /// `confirmed` fill of that item, kind, tab and site, within `confirmWindow`, goes ahead.
+    private var asked: (item: String, kind: String, tab: Int, origin: String, deadline: Date)?
+    private static let confirmWindow: TimeInterval = 30
     private var busy = false
 
     private static func generateCode(_ seed: String) async throws -> String {
@@ -73,7 +103,7 @@ nonisolated struct WebVaultRequest {
         locksInFlight += 1; defer { locksInFlight -= 1 }
         generation += 1
         let version = generation
-        idleTask?.cancel(); idleTask = nil; items = []; pending = nil
+        idleTask?.cancel(); idleTask = nil; items = []; pending = nil; asked = nil
         lastUse = .distantPast
         do {
             // A superseded lock that finishes late must not lock again: a newer unlock may own the vault now.
@@ -143,13 +173,22 @@ nonisolated struct WebVaultRequest {
         }
     }
     func respond(_ raw: [String: Any]) async -> [String: Any] {
-        SafariWebResponse.jsonSafe(await response(raw))
+        let reply = SafariWebResponse.jsonSafe(await response(raw))
+        // The request's action and the reply's status only: never items, values or addresses.
+        Logger(subsystem: "com.vaultpass", category: "SafariWebVault")
+            .debug("\(raw["action"] as? String ?? "?", privacy: .public) → \(reply["status"] as? String ?? "?", privacy: .public)\((reply["enabled"] as? Bool).map { $0 ? "+" : "-" } ?? "", privacy: .public)")
+        return reply
     }
     private func response(_ raw: [String: Any]) async -> [String: Any] {
         // Lock needs no page: it must work from an internal Safari page or a plain-http tab too,
         // where the popup has no usable URL to send.
         if raw.count == 1, raw["action"] as? String == "lock" {
             return await lock(deadline: ContinuousClock.now.advanced(by: timeout)) ? ["status": "locked"] : SafariWebResponse.failure("internal")
+        }
+        // The in-field menu (inline.js) asks once per page whether the user turned it on in
+        // VaultPass's settings. Nothing about the vault or the page is read or returned.
+        if raw.count == 1, raw["action"] as? String == "inlineState" {
+            return ["status": "ok", "enabled": inlineEnabled()]
         }
         guard let r = WebVaultRequest(raw) else { return ["status": "invalid"] }
         let deadline = ContinuousClock.now.advanced(by: r.action == "unlock" ? unlockTimeout : timeout)
@@ -163,12 +202,17 @@ nonisolated struct WebVaultRequest {
                 guard await lock(deadline: deadline) else { return SafariWebResponse.failure("internal") }
                 // Build static dictionaries while the system presents biometric authentication.
                 Task(priority: .utility) { await SafariPageAnalysis.prepare() }
-                items = try await bounded(deadline: deadline) { try await self.vault.unlockWithBiometrics(scope: .all) }
+                items = try await bounded(deadline: deadline) {
+                    try await self.vault.unlockWithBiometrics(scope: CredentialListScope(includesAll: true, formItems: true))
+                }
                 touch()
             }
             let requestGeneration = generation
             guard now().timeIntervalSince(lastUse) < 60, !items.isEmpty else {
                 return await lock(deadline: deadline) ? ["status": "locked"] : SafariWebResponse.failure("internal")
+            }
+            if r.kind != "login" {
+                return try await formResponse(r, deadline: deadline, generation: requestGeneration)
             }
             // Account, app revocation and absolute expiry; fill and code recheck them around decryption.
             guard items.contains(where: { if case .login = $0.content { true } else { false } }) else {
@@ -195,11 +239,15 @@ nonisolated struct WebVaultRequest {
                       case .login(let login) = item.content, login.uris.contains(where: { $0.matches(service: r.url) }) else {
                     return ["status": "refused"]
                 }
+                // Without a tap, as the Mac's sign-in steps (`SafariAutomaticFill`): never into a sibling subdomain.
+                if r.automatic, LoginMatchRanking.rank([item], services: [r.url]).first?.reason.isAutoSelectable != true {
+                    return ["status": "refused"]
+                }
                 let idToken = UUID().uuidString
-                pending = (idToken, id, r.action == "code", r.origin, r.tab, now().addingTimeInterval(10))
+                pending = (idToken, id, r.action == "code", r.origin, r.tab, now().addingTimeInterval(10), "login", false)
                 return ["status": "step", "session": idToken, "name": "vaultpass.snapshot", "payload": [:]]
             }
-            guard r.action == "step", let p = pending else { return ["status": "expired"] }
+            guard r.action == "step", let p = pending, p.kind == "login" else { pending = nil; return ["status": "expired"] }
             pending = nil // one use, including malformed, expired or navigated replies
             guard p.id == r.session, p.tab == r.tab, p.origin == r.origin, p.deadline > now() else { return ["status": "expired"] }
             // Matched again on the page's address now: within one origin a page can change its
@@ -227,7 +275,11 @@ nonisolated struct WebVaultRequest {
             }
             let command = SafariFillCommand(document: snapshot.document, sequence: snapshot.sequence, assignments: assignments)
             guard requestGeneration == generation, !poisoned else { throw CallError.locked }
-            return ["status": "deliver", "name": "vaultpass.fill", "payload": command.payload.mapValues(\.foundation)]
+            // A sign-in's first step (the user name only, no password box yet): the in-field menu
+            // keeps the choice for the next step (background.js), as the Mac extension does.
+            let identifierStep = !p.code && !Self.asksForPassword(snapshot)
+            return ["status": "deliver", "name": "vaultpass.fill", "payload": command.payload.mapValues(\.foundation),
+                    "identifierStep": identifierStep]
         } catch CallError.locked {
             // A Lock interrupted this request: answer "locked" only once that lock has succeeded.
             await waitForLocks()
@@ -252,6 +304,81 @@ nonisolated struct WebVaultRequest {
         }
     }
     private static func sameOrigin(_ url: String, _ origin: String) -> Bool { WebVaultRequest.origin(url) == origin }
+
+    /// A visible, enabled current-password box (`SafariLoginStepPolicy.asksForPassword` on the Mac):
+    /// a hidden one kept for password managers on the user name step does not count.
+    static func asksForPassword(_ snapshot: SafariPageSnapshot) -> Bool {
+        SafariPageAnalysis.entries(snapshot).contains { entry in
+            entry.key == "current-password" && SafariPageAnalysis.usable(entry.field, viewport: snapshot.viewport)
+        }
+    }
+
+    /// Cards, identities and ID numbers for the in-field menu (inline.js through background.js).
+    /// The same session, origin, tab and one-use step as logins; the values are the Mac app's
+    /// (`SafariFillProjection.fields`). The vault decrypts these items for each answer and the
+    /// session keeps none of them. Cards and ID numbers need `confirmed` (SECURITY.md), and a card
+    /// fills only a page whose own top frame holds card fields (the menu runs in the top frame only).
+    private func formResponse(_ r: WebVaultRequest, deadline: ContinuousClock.Instant, generation requestGeneration: Int) async throws -> [String: Any] {
+        func readable() async throws -> [VaultItem] {
+            let forms = try await bounded(deadline: deadline) { try await self.vault.formItems() }
+            guard requestGeneration == generation, !poisoned else { throw CallError.locked }
+            touch()
+            return forms.filter { item in
+                guard SafariFillProjection.eligible(item, kind: r.kind, origin: r.url), !item.hasUnreadableFields else { return false }
+                // From an e-mail box only the address is filled: an identity without one is not offered.
+                return r.field != "email" || SafariFillProjection.fields(item, kind: r.kind)["email"]?.isEmpty == false
+            }
+        }
+        switch r.action {
+        case "list", "unlock":
+            let rows = try await readable()
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                .map { item -> [String: Any] in
+                    let summary = SafariFillProjection.summary(item)
+                    let detail = summary.last4.map { last4 in [summary.subtitle, "•••• \(last4)"].compactMap { $0 }.joined(separator: " ") }
+                    return ["id": item.id, "name": item.name, "username": detail ?? summary.subtitle ?? "", "matched": true, "refused": ""]
+                }
+            return ["status": "unlocked", "items": rows]
+        case "fill":
+            guard let id = r.item else { return ["status": "refused"] }
+            guard try await readable().contains(where: { $0.id == id }) else { return ["status": "refused"] }
+            if WebVaultRequest.confirmedKinds.contains(r.kind) {
+                // The first choice only asks; a confirmation counts for the question this session asked.
+                let previous = asked
+                asked = nil
+                guard r.confirmed, let previous, previous.item == id, previous.kind == r.kind, previous.tab == r.tab,
+                      previous.origin == r.origin, previous.deadline > now() else {
+                    asked = (id, r.kind, r.tab, r.origin, now().addingTimeInterval(Self.confirmWindow))
+                    return ["status": "confirm"]
+                }
+            }
+            let token = UUID().uuidString
+            pending = (token, id, false, r.origin, r.tab, now().addingTimeInterval(10), r.kind, r.field == "email")
+            return ["status": "step", "session": token, "name": "vaultpass.snapshot", "payload": [:]]
+        case "step":
+            guard let p = pending else { return ["status": "expired"] }
+            pending = nil // one use, as for logins
+            guard p.kind == r.kind, p.id == r.session, p.tab == r.tab, p.origin == r.origin, p.deadline > now(),
+                  let reply = r.reply, reply["status"]?.string == "ok", let json = reply["snapshot"]?.object,
+                  let snapshot = SafariPageSnapshot(json: json), Self.sameOrigin(snapshot.scriptOrigin, p.origin) else {
+                return ["status": "expired"]
+            }
+            guard let item = try await readable().first(where: { $0.id == p.item }) else { return ["status": "refused"] }
+            if p.kind == "card", !SafariPageAnalysis.entries(snapshot).contains(where: { $0.key?.hasPrefix("cc-") == true }) {
+                return ["status": "empty"]
+            }
+            var values = SafariFillProjection.fields(item, kind: p.kind)
+            if p.emailOnly { values = values.filter { $0.key == "email" } }
+            let plan = await SafariPageAnalysis.makePlan(values: values, snapshot: snapshot)
+            guard requestGeneration == generation, !poisoned else { throw CallError.locked }
+            guard !Task.isCancelled, ContinuousClock.now < deadline, p.deadline > now() else { return ["status": "expired"] }
+            guard case .fill(let assignments) = plan else { return ["status": "empty"] }
+            let command = SafariFillCommand(document: snapshot.document, sequence: snapshot.sequence, assignments: assignments)
+            return ["status": "deliver", "name": "vaultpass.fill", "payload": command.payload.mapValues(\.foundation)]
+        default:
+            return ["status": "invalid"]
+        }
+    }
 }
 
 

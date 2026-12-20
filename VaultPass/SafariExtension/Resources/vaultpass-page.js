@@ -1000,63 +1000,192 @@
         return {status: 'ok'};
     }
 
-    /* Inline menu: VaultPass's icon inside a focused sign-in, card or address field, and the
+    /* Inline menu: VaultPass's icon inside a focused sign-in, card, address or ID field, and the
        short list it opens. Top frame only: in frames VaultPass fills nothing but card fields, and
        only after the popover asked which frame.
-       Privacy: the list shows login names and user names, never a password or any other
+       Privacy: the list shows item names and user names, never a password or any other
        secret, and lives in a closed shadow root that the page's scripts cannot reach and its
        style sheets cannot restyle. Only the user opens it (a trusted click on the icon, or
        ⌥↓ in the field): a page that focuses a field by script gets the icon at most, and
        never a list. Filling goes the usual way: VaultPass checks the page and sends `vaultpass.fill`.
        Clickjacking: the host sits in the top layer, its inline style is re-set at every
        showing, changes to it are watched, and a choice counts only when nothing hides or
-       covers the list and it stood still for INLINE_SETTLE (`inlineSafe`). Cards and
-       addresses are never filled from here: their entry opens the popover.
+       covers the list and it stood still for INLINE_SETTLE (`inlineSafe`). Cards and ID numbers
+       (passport, licence, resident registration) fill only after a second choice in the menu that
+       names what goes to which site, held to the same checks; a card form in a frame goes to the popover.
        Cost: one focusin listener until a field is focused; then the first eligible focus
        asks VaultPass once whether the user turned the icon off. While the icon shows, scrolling
        or resizing costs one layout read and one style write per animation frame. pagehide
        removes everything. */
     const INLINE = {request: 'vaultpass.inline', answer: 'vaultpass.inlineAnswer', items: 8, text: 120};
-    // One-time code boxes get no icon: VaultPass fills codes from the popover, and an icon there
-    // would cover the digits.
-    const ONE_TIME = /one[-_ ]?time|otp|totp|2fa|mfa|verif|passcode|auth[-_ ]?code|sms[-_ ]?code|\bpin\b/i;
-    const SEARCH = /search|query|^q$|keyword|검색/i;
-    const LOGIN_WORDS = /user|login|log[-_ ]?in|e-?mail|account|sign[-_ ]?in|아이디|이메일/i;
-    const CARD_WORDS = /card|cc[-_ ]?(num|name|exp)|cvv|cvc|expir|카드/i;
-    const IDENTITY_WORDS = /(first|last|full|given|family|sur)[-_ ]?name|^name$|address|street|city|zip|postal|phone|country|주소|이름|전화/i;
-    const TEXTUAL = new Set(['text', 'email', 'tel', 'password', 'number', 'url']);
-    const IDENTITY_TOKENS = /^(name|given-name|family-name|additional-name|honorific-prefix|honorific-suffix|organization|street-address|address-line[123]|address-level[1-4]|country|country-name|postal-code|tel|tel-national)$/;
+    /* field-kind:start — the same text in vaultpass-page.js and the iOS inline.js
+       (Scripts/test-safari-inline.cjs compares them and runs both on its field table).
+       What a focused field would be filled with: 'login', 'email' (logins and identities: an
+       e-mail box with no password next to it), 'card', 'identity' or an ID number's token, and
+       whether it takes a new password (then the list offers one). Null: no icon.
+       Words are the field's name, id, placeholder, aria-label and label text. Order matters:
+       the site's own autocomplete tokens first, then ID numbers by name (a strong signal), then
+       fields that never get an icon (codes, search, coupons, PINs), then the weaker word lists. */
+    const FIELD_TYPES = new Set(['text', 'email', 'tel', 'password', 'number', 'date']);
+    // One-time codes (filled from the toolbar; an icon would cover the digits), search, coupons,
+    // gift and loyalty cards, quantities and PINs: no icon.
+    const FIELD_SKIP = /one[-_ ]?time|otp|totp|2fa|mfa|verif|passcode|auth[-_ ]?code|sms[-_ ]?code|인증|認証|captcha|search|query|keyword|^q$|검색|検索|coupon|promo|voucher|gift|loyalty|reward|qty|quantity|수량|쿠폰|(^|[^a-z])pin([^a-z]|$)|(ip|wallet|mac|btc|eth|crypto)[-_ ]?address/i;
+    const FIELD_LOGIN = /user|login|log[-_ ]?in|sign[-_ ]?in|(^|[^a-z])account(?!ing|ant|[-_ ]?(num|no|iban|routing))|(^|[\s_-])u?id(\s|$)|아이디|ユーザー|ログイン|benutzer/i;
+    const FIELD_EMAIL = /e-?mail|이메일|메일|メール|邮箱/i;
+    const FIELD_CARD = /card[-_ ]?(num|no|holder|name)|credit[-_ ]?card|(^|[^a-z])cc[-_ ]?(num|name|exp|csc|cvv)|cvv|cvc|(^|[^a-z])csc([^a-z]|$)|(^|[^a-z])expir|(^|[^a-z])exp[-_ ]?(month|year|mm|yy)([^a-z]|$)|카드\s*번호|카드\s*소유자|유효\s*기간|カード番号|有効期限|kartennummer/i;
+    const FIELD_IDENTITY = /(first|last|full|given|family|sur)[-_ ]?name|(^|\s)name(\s|$)|address|street|(^|[^a-z])city|(^|[^a-z])zip|postal|(^|[^a-z])(tele)?phone|mobile|country|company|organi[sz]ation|birth|(^|[^a-z])dob([^a-z]|$)|vorname|nachname|stra(ss|ß)e|(^|[^a-z])plz([^a-z]|$)|telefon|geburt|주소|우편|도로명|이름|성명|전화|휴대폰|핸드폰|연락처|생년월일|생일|회사|郵便|住所|電話|氏名|名前|生年月日|誕生日|会社/i;
+    // A second box asking to repeat what was typed: the page compares the two, no icon.
+    const FIELD_REPEAT = /confirm|retype|re-?enter|repeat|again|(^|[^a-z])re[-_ ]?(e?mail|pass|pw|phone)|확인|再入力/i;
+    const FIELD_PHONE = /phone|mobile|(^|[^a-z])tel([^a-z]|$)|전화|휴대폰|핸드폰|연락처|電話|携帯|手机|手機/i;
+    const FIELD_BIRTH = /birth|(^|[^a-z])dob([^a-z]|$)|geburt|생년|생일|生年|誕生|生日/i;
+    const FIELD_DOCUMENTS = [
+        [/주민\s*(등록)?\s*번호|주민등록|외국인\s*등록\s*번호|resident[-_ ]?(registration|reg)|(^|[^a-z])rrn|jumin/i, 'kr-rrn'],
+        [/個人番号|マイナンバー|(^|[^a-z])my[-_ ]?number|individual[-_ ]?number/i, 'jp-my-number'],
+        [/在留カード|residence[-_ ]?card|zairyu/i, 'jp-residence-card'],
+        [/passport(?![-_ ]?(exp|issu|date|country|nation|birth|photo|place|valid|until))|여권\s*번호|旅券番号|パスポート番号/i, 'passport-number'],
+        [/driv\w*[-_ ]?licen[cs]e(?![-_ ]?(state|region|country|class|exp|issu|photo|valid|until))|licen[cs]e[-_ ]?(number|num|no)(?![a-z])|운전\s*면허|면허\s*번호|運転免許|免許証/i, 'license-number'],
+        [/(^|[^a-z])ssn|social[-_ ]?security/i, 'ssn'],
+    ];
+    const FIELD_DOCUMENT_OTHER = /passport|licen[cs]e|여권|면허|旅券|免許|在留カード/i;
+    const FIELD_DOCUMENT_TOKENS = new Set(['passport-number', 'license-number', 'ssn', 'kr-rrn', 'jp-my-number', 'jp-residence-card']);
+    const FIELD_IDENTITY_TOKENS = /^(name|given-name|family-name|additional-name|honorific-prefix|honorific-suffix|organization|street-address|address-line[123]|address-level[1-4]|country|country-name|postal-code|tel|tel-national|bday|bday-day|bday-month|bday-year|sex)$/;
 
-    /* What a focused field would be filled with: 'login', 'card' or 'identity', and whether it
-       takes a new password (then the list offers one). Null: no icon. */
-    function inlineKind(el) {
-        if (!el || el.tagName !== 'INPUT' || el.disabled || el.readOnly || !TEXTUAL.has(el.type)) return null;
-        const tokens = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/).filter(Boolean);
-        const words = [el.name, el.id, el.getAttribute('placeholder'), el.getAttribute('aria-label')].filter(Boolean).join(' ');
-        if (tokens.includes('one-time-code')) return null;
-        if (el.type !== 'password' && ONE_TIME.test(words)) return null;
-        // autocomplete=off with a short numeric box: a code, however it is named.
-        const numeric = el.inputMode === 'numeric' || el.type === 'number' || /\\d|0-9/.test(el.pattern || '');
-        if (tokens.includes('off') && numeric && el.maxLength > 0 && el.maxLength <= 8) return null;
-        const role = (el.getAttribute('role') || '').toLowerCase();
-        if (role === 'searchbox' || role === 'combobox' || el.closest('[role=search],search') || SEARCH.test(words)) return null;
-        const scope = el.form || el.getRootNode();
-        if (el.type === 'password') {
-            if (tokens.includes('current-password')) return {kind: 'login', fresh: false};
-            const boxes = scope.querySelectorAll('input[type=password]').length;
-            return {kind: 'login', fresh: tokens.includes('new-password') || boxes >= 2};
+    function fieldWords(el) {
+        const labels = Array.from(el.labels || [], label => label.textContent || '').join(' ');
+        return [el.name, el.id, el.getAttribute('placeholder'), el.getAttribute('aria-label'), labels]
+            .filter(Boolean).join(' ').replace(/\s+/g, ' ').slice(0, 300);
+    }
+
+    /* The inputs of the field's form, those outside it that name it with form="…" included,
+       or of its document or shadow root when it has no form. */
+    function fieldInputs(el) {
+        if (el.form) return Array.from(el.form.elements || []).filter(input => input.tagName === 'INPUT');
+        // No form: the nearest ancestor that also holds a password box (a sign-in panel beside a
+        // sign-up panel stays apart), else the whole document or shadow root.
+        let scope = el.parentElement;
+        for (let depth = 0; scope && depth < 6; depth++, scope = scope.parentElement) {
+            if (scope.querySelector('input[type=password]')) return Array.from(scope.querySelectorAll('input'));
         }
+        return Array.from(el.getRootNode().querySelectorAll('input'));
+    }
+
+    /* The box a sign-in form's user name goes in, however it is named: the last text box
+       before the form's first password box. */
+    function fieldBeforePassword(el, inputs) {
+        const password = inputs.findIndex(input => input.type === 'password' && !(input.getClientRects && input.getClientRects().length === 0));
+        for (let i = password - 1; i >= 0; i--) {
+            const input = inputs[i];
+            // Hidden boxes (honeypots for bots) are not where a user name goes.
+            if (input.type === 'hidden' || input.disabled || (input.getClientRects && input.getClientRects().length === 0)) continue;
+            return input === el && ['text', 'email', 'tel', ''].includes(input.getAttribute('type') || '');
+        }
+        return false;
+    }
+
+    // What a form is for, from its own words. Sign-up: offer identities and a new password,
+    // never a saved login; sign-in: the site's logins.
+    const FIELD_SIGNUP = /sign[-_ ]?up|register(?!ed)|registration|(^|[^a-z])join(?!ed|\s+(the|our|in|us\s+(on|at)))|create[-_ ]?(an[-_ ]?|a[-_ ]?|new[-_ ]?|your[-_ ]?|my[-_ ]?)?(free[-_ ]?)?account|new[-_ ]?account|enrol|회원\s*가입|가입|계정\s*(만들기|생성)|新規登録|会員登録|アカウント(作成|登録)|注册/i;
+    const FIELD_ELSEWHERE = /(sign|log)[-_ ]?(in|up)\s+(with|using|via)|continue\s+with|(으로|로)\s*(로그인|시작|계속)|で(ログイン|続ける)/i;
+    const FIELD_SIGNIN = /(^|[^a-z])(sign[-_ ]?in|log[-_ ]?in|logon)|로그인|ログイン|登录|登入/i;
+
+    function fieldVisible(input) {
+        return !input.disabled && !(input.getClientRects && input.getClientRects().length === 0);
+    }
+
+    /* 'signup' or 'signin' (also a sign-in's first step, and the default): autocomplete tokens,
+       then the submit buttons' text, then the form's id, name, action and class, then the number
+       of password boxes and of personal-detail boxes. */
+    function fieldIntent(el, inputs, passwords) {
+        const tokens = inputs.flatMap(input => (input.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/));
+        // A new password (sign-up, or a change-password form's new and confirm boxes) first.
+        if (tokens.includes('new-password')) return 'signup';
+        if (tokens.includes('current-password')) return 'signin';
+        if (passwords >= 2) return 'signup';
+        const form = el.form;
+        if (form) {
+            // The form's own submit buttons only: a "Create account" or "Sign in" button beside them
+            // (type=button) usually leads to the other form, so it says nothing about this one.
+            const label = button => (button.textContent || button.value || button.getAttribute('aria-label') || button.getAttribute('alt') || '').slice(0, 80);
+            // "Sign in with Google" and the like sign in elsewhere: they say nothing about this form.
+            const submits = Array.from(form.querySelectorAll('button, input[type=submit], input[type=image]')).slice(0, 12)
+                .filter(button => button.type === 'submit' || button.type === 'image').map(label)
+                .filter(text => !FIELD_ELSEWHERE.test(text)).join(' ');
+            const signIn = FIELD_SIGNIN.test(submits), signUp = FIELD_SIGNUP.test(submits);
+            // Both ("Create account", "Sign in with Google"): the form's other signals decide.
+            if (signIn !== signUp) return signIn ? 'signin' : 'signup';
+            const attributes = [form.id, form.getAttribute('name'), form.getAttribute('action'), form.getAttribute('class')].filter(Boolean).join(' ');
+            if (FIELD_SIGNIN.test(attributes)) return 'signin';
+            if (FIELD_SIGNUP.test(attributes)) return 'signup';
+        }
+        const details = inputs.filter(input => input !== el && input.type !== 'password' && fieldVisible(input)
+                                               && FIELD_IDENTITY.test(fieldWords(input))).length;
+        return passwords === 1 && details >= 2 ? 'signup' : 'signin';
+    }
+
+    function fieldKind(el) {
+        if (!el || el.tagName !== 'INPUT' || el.disabled || el.readOnly) return null;
+        const type = (el.type || 'text').toLowerCase();
+        if (!FIELD_TYPES.has(type)) return null;
+        const tokens = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/).filter(Boolean);
+        if (tokens.includes('one-time-code')) return null;
+        const role = (el.getAttribute('role') || '').toLowerCase();
+        if (role === 'searchbox' || role === 'combobox' || el.closest('[role=search],search')) return null;
+        const inputs = fieldInputs(el);
+        // Shown, enabled password boxes only: a hidden second form must not make a sign-in look like a sign-up.
+        const passwords = inputs.filter(input => input.type === 'password' && fieldVisible(input)).length;
+        const login = fresh => ({kind: 'login', fresh});
+        // Card and ID number tokens first: such boxes are often type=password (a CVC, an SSN).
         if (tokens.some(t => t.startsWith('cc-'))) return {kind: 'card', fresh: false};
-        if (tokens.includes('username') || tokens.includes('webauthn')) return {kind: 'login', fresh: false};
-        const hasPassword = !!scope.querySelector('input[type=password]');
-        if (tokens.includes('email')) return {kind: hasPassword ? 'login' : 'identity', fresh: false};
-        if (tokens.some(t => IDENTITY_TOKENS.test(t))) return {kind: 'identity', fresh: false};
-        if (CARD_WORDS.test(words)) return {kind: 'card', fresh: false};
-        // An e-mail box alone is the first step of many sign-ins (the password comes next).
-        if (LOGIN_WORDS.test(words) || el.type === 'email' || hasPassword) return {kind: 'login', fresh: false};
-        if (IDENTITY_WORDS.test(words)) return {kind: 'identity', fresh: false};
+        const documentToken = tokens.find(t => FIELD_DOCUMENT_TOKENS.has(t));
+        if (documentToken) return {kind: documentToken, fresh: false};
+        if (type === 'password') {
+            if (tokens.includes('current-password')) return login(false);
+            // A sign-up's password box: VaultPass offers a new password there.
+            return login(tokens.includes('new-password') || fieldIntent(el, inputs, passwords) === 'signup');
+        }
+        const signUp = fieldIntent(el, inputs, passwords) === 'signup';
+        // A sign-up's user name is a new one: no saved login goes there.
+        if (tokens.includes('username') || tokens.includes('webauthn')) return signUp ? null : login(false);
+        const words = fieldWords(el);
+        const identity = {kind: 'identity', fresh: false};
+        // Birthday pickers only: no other kind fills a date.
+        if (type === 'date') return tokens.some(t => t.startsWith('bday')) || FIELD_BIRTH.test(words) ? identity : null;
+        const hasPassword = passwords > 0;
+        // The user name of a sign-in: the box before its only password box, a phone number or a
+        // box labelled "Name" included when it is the form's only text box. On a sign-up form
+        // (more boxes) a name or address there stays an identity.
+        const textBoxes = inputs.filter(input => ['text', 'email', 'tel', ''].includes(input.getAttribute('type') || '')
+                                                 && !(input.getClientRects && input.getClientRects().length === 0)).length;
+        const signInName = !signUp && passwords === 1 && fieldBeforePassword(el, inputs);
+        const loneSignIn = signInName && textBoxes === 1;
+        // A second box asking to repeat an address: the page compares the two, no icon. Not the
+        // user name of a sign-in, whatever its name says.
+        // The only text box of a sign-in is its user name, whatever its name says.
+        if (FIELD_REPEAT.test(words) && !loneSignIn) return null;
+        // E-mail: a sign-up's is the user's own (identities fill the form); a sign-in's is the user
+        // name; alone, either the first step of a sign-in or a form asking for an address.
+        const email = signUp ? identity : {kind: hasPassword ? 'login' : 'email', fresh: false};
+        if (tokens.includes('email')) return email;
+        if (loneSignIn && tokens.some(t => t.startsWith('tel'))) return login(false);
+        if (tokens.some(t => FIELD_IDENTITY_TOKENS.test(t))) return identity;
+        for (const [pattern, kind] of FIELD_DOCUMENTS) if (pattern.test(words)) return {kind, fresh: false};
+        // Other boxes about an ID document (its expiry, issuing state): VaultPass fills its number only.
+        if (FIELD_DOCUMENT_OTHER.test(words) && !loneSignIn) return null;
+        if (FIELD_SKIP.test(words)) return null;
+        // autocomplete=off on a short numeric box: a code, however it is named.
+        const numeric = el.inputMode === 'numeric' || type === 'number' || /\\d|0-9/.test(el.pattern || '');
+        if (tokens.includes('off') && numeric && el.maxLength > 0 && el.maxLength <= 8 && !FIELD_BIRTH.test(words)) return null;
+        // A lone sign-in box labelled just "Name" is the user name; "First name" or a card number is not.
+        const bareName = /^(name|이름|성명|名前)$/i.test(words.trim());
+        if (loneSignIn && !FIELD_CARD.test(words) && (!FIELD_IDENTITY.test(words) || FIELD_PHONE.test(words) || bareName)) return login(false);
+        if (type === 'email' || FIELD_EMAIL.test(words)) return email;
+        if (FIELD_LOGIN.test(words)) return signUp ? null : login(false);
+        if (FIELD_CARD.test(words)) return {kind: 'card', fresh: false};
+        if (signInName && !FIELD_IDENTITY.test(words)) return login(false);
+        if (FIELD_IDENTITY.test(words) || type === 'tel') return identity;
         return null;
     }
+    /* field-kind:end */
 
     /* The look of a macOS menu: a translucent material (blur and saturation, a hairline edge)
        in the scheme the user chose in VaultPass, or the system's; solid where the system asks for
@@ -1420,7 +1549,8 @@
         inlineStableSince = performance.now();
     }
 
-    const OPEN_VAULTPASS = {card: 'Open VaultPass to fill card…', identity: 'Open VaultPass to fill address…'};
+    const INLINE_EMPTY = {login: 'No saved items for this website', email: 'No saved logins or identities', card: 'No saved cards',
+                          identity: 'No saved identities'};
 
     /* `keyboard`: opened with ⌥↓, so the list takes the focus (its choices then need it). */
     function inlineOpen(keyboard) {
@@ -1432,13 +1562,6 @@
         inlineToTop();
         inlinePlace();
         inlineStableSince = performance.now();
-        // Cards and addresses are filled from the popover, VaultPass's own window, after it asks:
-        // the page gets no list of them and no way to have one filled from inside its own UI.
-        if (facts.kind !== 'login') {
-            inlineRow(OPEN_VAULTPASS[facts.kind], null, {action: 'popover'});
-            inlineSelect(0, keyboard);
-            return;
-        }
         inlineNote('Loading…');
         inlineAsk({action: 'list', kind: facts.kind, newPassword: facts.fresh}, answer => {
             if (field !== inlineField || !inlineUI || inlineUI.menu.style.display !== 'block') return;
@@ -1457,7 +1580,7 @@
                 // Only a name and a user name per item are read from the answer, whatever else it holds.
                 for (const item of items) if (item && typeof item.ref === 'number') inlineRow(item.title, item.subtitle, {action: 'fill', ref: item.ref}, null, item);
                 if (!inlineChoices.length) {
-                    inlineNote(answer.status === 'ok' ? 'No saved items for this website'
+                    inlineNote(answer.status === 'ok' ? (INLINE_EMPTY[facts.kind] || 'No saved IDs')
                                : typeof answer.text === 'string' ? answer.text : 'VaultPass is not available right now');
                     inlineRow('Open VaultPass', null, {action: 'unlock'});
                 }
@@ -1540,6 +1663,7 @@
         const choice = inlineChoices[index];
         if (!choice) return;
         const act = choice.act;
+        if (act.action === 'cancel') { inlineClose(); return; }
         if (act.action === 'unlock' || act.action === 'popover') {
             inlineReopenAfterUnlock = act.action === 'unlock';
             inlineAsk({action: act.action}, () => {});
@@ -1548,11 +1672,23 @@
         }
         const field = inlineField;
         const request = act.action === 'fill' ? {action: 'fill', ref: act.ref, listing: inlineListing}
+            : act.action === 'confirm' ? {action: 'fill', ref: act.ref, listing: inlineListing, confirmed: true}
             : act.action === 'passkey' ? {action: 'passkey', listing: inlineListing} : {action: 'generate'};
         inlineReset();
-        inlineNote({fill: 'Filling…', passkey: 'Signing in with a passkey…'}[act.action] || 'Making a password…');
+        inlineNote({fill: 'Filling…', confirm: 'Filling…', passkey: 'Signing in with a passkey…'}[act.action] || 'Making a password…');
         inlineAsk(request, answer => {
             if (field !== inlineField || !inlineUI) return;
+            if (answer.status === 'confirm') {
+                // A card or ID number: what goes where, and a second choice. The new rows wait out
+                // INLINE_SETTLE again, so the click that chose the item cannot also confirm it.
+                inlineReset();
+                inlineNote(typeof answer.text === 'string' ? answer.text : 'Fill this item?', true);
+                inlineRow(typeof answer.button === 'string' ? answer.button : 'Fill', null, {action: 'confirm', ref: act.ref});
+                inlineRow('Cancel', null, {action: 'cancel'});
+                // Cancel is preselected: a repeated Return cannot send the number.
+                inlineSelect(1, inlineUI.root.activeElement !== null);
+                return;
+            }
             if (answer.status === 'ok' && answer.codeCopied === true) {
                 // VaultPass copied the login's verification code: say so briefly (no code is shown).
                 inlineReset();
@@ -1601,7 +1737,7 @@
         if (inlineHost && el === inlineHost) return;
         if (el === inlineField) return;
         inlineHide();
-        const facts = inlineKind(el);
+        const facts = fieldKind(el);
         if (!facts || inlineState === 'off') return;
         // Unanswered for a while (VaultPass was busy, or this tab was not the active one): ask again.
         const unanswered = inlineState === 'asking' && Date.now() - inlineAskedAt > 5000;
@@ -1615,7 +1751,11 @@
             inlineState = 'asking';
             inlineAskedAt = Date.now();
             inlineAsk({action: 'state'}, answer => {
-                inlineState = answer.enabled === true ? 'on' : 'off';
+                // No setting in the answer (VaultPass did not answer): asked again at the next
+                // field, never turned off for the whole page. The listeners above are not added
+                // twice: the same function and phase register once.
+                if (typeof answer?.enabled !== 'boolean') { inlineState = 'unknown'; return; }
+                inlineState = answer.enabled ? 'on' : 'off';
                 inlineTheme = readTheme(answer);
                 // Still in the field that asked: it gets its icon now.
                 if (inlineState === 'on' && focusedNow() === el) { inlineField = el; inlineFacts = facts; inlineShow(); }

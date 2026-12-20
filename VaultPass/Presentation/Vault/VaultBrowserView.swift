@@ -678,6 +678,8 @@ struct VaultBrowserView: View {
             verificationExpiryTask?.cancel()
         }
         .onDisappear { menuCodeTask?.cancel(); viewModel.verifiedItemID = nil; viewModel.cancelVerification() }
+        // The browser can outlive a lock (menu bar mode): a code read before it must not be copied after.
+        .onReceive(NotificationCenter.default.publisher(for: .vaultDidLock)) { _ in menuCodeTask?.cancel(); menuCodeTask = nil }
         .environment(\.vaultReadOnly, viewModel.isReadOnly)
     }
 

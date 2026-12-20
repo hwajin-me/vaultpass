@@ -63,3 +63,13 @@ nonisolated struct PasskeyAssertionUseCase {
         return result
     }
 }
+
+/// The COSE algorithms (RFC 9053) this authenticator can create keys for.
+nonisolated enum PasskeyAlgorithms {
+    static let es256 = -7
+
+    /// An empty list is a request without pubKeyCredParams: WebAuthn then defaults to ES256 and RS256.
+    static func supportsES256(_ requested: [Int]) -> Bool {
+        requested.isEmpty || requested.contains(es256)
+    }
+}

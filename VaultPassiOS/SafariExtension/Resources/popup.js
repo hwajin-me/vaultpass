@@ -34,6 +34,20 @@ async function current() {
     return {tab: tab.id, url: tab.url, origin: url.origin};
 }
 /** Page-side calls get a deadline too: a bridge that never answers must not keep `working` set. */
+/** A message to the page's top frame, asked again when Safari answers at once with nothing (as
+    background.js `toPage`): the page's script is loaded, yet the answer sometimes goes missing. */
+async function toPage(tab, message) {
+    const epoch = lockEpoch;
+    for (let attempt = 0; ; attempt++) {
+        const reply = await bounded(browser.tabs.sendMessage(tab.tab, message, {frameId: 0}));
+        if (reply !== undefined && reply !== null || attempt >= 2) return reply;
+        await new Promise(resolve => setTimeout(resolve, 150));
+        // Locked or cancelled meanwhile, or another page now: nothing is sent again.
+        if (epoch !== lockEpoch) return undefined;
+        if ((await unchanged(tab)).url !== tab.url) throw Error('expired');
+    }
+}
+
 async function bounded(promise, ms = 10000) {
     let timer;
     try {
@@ -218,7 +232,7 @@ async function run(action, item) {
                 await bounded(browser.scripting.executeScript({target: {tabId: tab.tab, frameIds: [0]}, files: ['bridge.js', 'vaultpass-page.js']}));
                 if (epoch !== lockEpoch) return;
             }
-            const page = await bounded(browser.tabs.sendMessage(tab.tab, {name: reply.name, payload: reply.payload}, {frameId: 0}));
+            const page = await toPage(tab, {name: reply.name, payload: reply.payload});
             if (epoch !== lockEpoch) return;
             const checkedTab = await unchanged(tab);
             if (epoch !== lockEpoch) return;
@@ -230,7 +244,7 @@ async function run(action, item) {
                 const payload = reply.payload;
                 reply = null;
                 try {
-                    const result = await bounded(browser.tabs.sendMessage(tab.tab, {name: 'vaultpass.fill', payload}, {frameId: 0}));
+                    const result = await toPage(tab, {name: 'vaultpass.fill', payload});
                     if (epoch !== lockEpoch) return;
                     status(result?.status === 'ok' ? 'ok' : 'expired');
                 } finally { for (const key of Object.keys(payload)) delete payload[key]; }

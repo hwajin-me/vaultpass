@@ -14,7 +14,7 @@
             if (done) { waiting.delete(message.id); done(message); }
         }}
     };
-    browser.runtime.onMessage.addListener(message => {
+    const page = message => {
         if (!message || !['vaultpass.snapshot', 'vaultpass.fill'].includes(message.name)) return;
         return new Promise(resolve => {
             const id = crypto.randomUUID();
@@ -22,5 +22,9 @@
             waiting.set(id, result => { clearTimeout(timer); resolve(result); });
             for (const listener of listeners) listener({name: message.name, message: {...message.payload, id}});
         });
-    });
+    };
+    browser.runtime.onMessage.addListener(page);
+    // The same, for `browser.scripting.executeScript` (background.js `toPage`), which runs in this
+    // isolated world: never reachable from the page's own scripts.
+    Object.defineProperty(globalThis, '__vaultpassPage', {value: page});
 })();

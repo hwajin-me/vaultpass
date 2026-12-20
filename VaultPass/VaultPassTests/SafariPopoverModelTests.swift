@@ -841,15 +841,120 @@ final class SafariPopoverModelTests: XCTestCase {
         XCTAssertEqual(opened, 1)
     }
 
-    func testInlineMenuListsNothingOnPlainHTTPOrForDocuments() async {
+    func testInlineMenuListsNothingOnPlainHTTPOrForCodes() async {
         page = FakePage()
         page.info = SafariPageInfo(url: URL(string: "http://shop.test/login")!, isPrivate: false, isActive: true)
         let model = makeModel()
         let http = await inline(model, ["action": .string("list"), "kind": .string("login")])
         XCTAssertEqual(http["status"]?.string, "failed")
-        let passport = await inline(model, ["action": .string("list"), "kind": .string("passport-number")])
-        XCTAssertEqual(passport["status"]?.string, "invalid")
+        let address = await inline(model, ["action": .string("list"), "kind": .string("identity")])
+        XCTAssertEqual(address["status"]?.string, "failed", "No kind is listed on plain HTTP")
+        let code = await inline(model, ["action": .string("list"), "kind": .string("otp")])
+        XCTAssertEqual(code["status"]?.string, "invalid", "Codes are filled from the popover")
         XCTAssertEqual(app.actions, [])
+    }
+
+    /// A page with `autocomplete` fields of its own; the inline tests fill these.
+    private func formPage(_ tokens: [String]) {
+        page = FakePage()
+        var form = SignInPage(shop)
+        for token in tokens { form.field("text", autocomplete: token) }
+        page.content = form
+    }
+
+    private func inlineChoice(_ listed: [String: SafariJSON], ref: Int = 0, confirmed: Bool = false) throws -> [String: SafariJSON] {
+        var choice: [String: SafariJSON] = ["action": .string("fill"), "ref": .number(Double(ref)), "listing": try XCTUnwrap(listed["listing"])]
+        if confirmed { choice["confirmed"] = .bool(true) }
+        return choice
+    }
+
+    func testInlineMenuFillsAnAddressAtOnce() async throws {
+        formPage(["name", "address-line1", "email", "bday"])
+        app = FakeApp()
+        app.rowsByKind = ["identity": [["id": "home", "title": "Home", "requestID": "r1"]]]
+        app.fillExtras = ["fields": ["name": "Ann Lee", "address-line1": "1 Main St", "email": "ann@shop.test", "bday": "1990-01-02"]]
+        let model = makeModel()
+        let listed = await inline(model, ["action": .string("list"), "kind": .string("identity")])
+        XCTAssertEqual(listed["items"]?.array?.count, 1)
+        let filled = await inline(model, try inlineChoice(listed))
+        XCTAssertEqual(filled["status"]?.string, "ok")
+        XCTAssertEqual(app.kinds, ["identity", "identity"])
+        let values = page.fills.first?["assignments"]?.array?.compactMap { $0.object?["value"]?.string } ?? []
+        XCTAssertEqual(Set(values), ["Ann Lee", "1 Main St", "ann@shop.test", "1990-01-02"])
+        XCTAssertEqual(used, [], "Only logins record use")
+    }
+
+    func testInlineMenuAsksBeforeFillingADocumentNumber() async throws {
+        formPage(["passport-number"])
+        app = FakeApp()
+        app.rowsByKind = ["passport-number": [["id": "me", "title": "My Passport", "requestID": "r1"]]]
+        app.fillExtras = ["fields": ["passport-number": "M12345678"]]
+        let model = makeModel()
+        let listed = await inline(model, ["action": .string("list"), "kind": .string("passport-number")])
+        XCTAssertEqual(listed["status"]?.string, "ok")
+        let unasked = await inline(model, try inlineChoice(listed, confirmed: true))
+        XCTAssertEqual(unasked["status"]?.string, "confirm", "A confirmation the menu never showed does not count")
+        let asked = await inline(model, try inlineChoice(listed))
+        XCTAssertEqual(asked["status"]?.string, "confirm")
+        XCTAssertTrue(asked["text"]?.string?.contains("passport number") == true)
+        XCTAssertTrue(asked["text"]?.string?.contains("My Passport") == true)
+        XCTAssertEqual(asked["button"]?.string, "Fill passport number")
+        XCTAssertEqual(app.actions, ["summaries"], "Nothing is asked of VaultPass before the confirmation")
+        XCTAssertTrue(page.fills.isEmpty)
+        let filled = await inline(model, try inlineChoice(listed, confirmed: true))
+        XCTAssertEqual(filled["status"]?.string, "ok")
+        XCTAssertEqual(app.requests("fill").last?["confirmSensitive"] as? Bool, true)
+        XCTAssertEqual(page.fills.first?["assignments"]?.array?.first?.object?["value"]?.string, "M12345678")
+        let again = await inline(model, try inlineChoice(listed, confirmed: true))
+        XCTAssertEqual(again["status"]?.string, "failed", "A grant fills once")
+    }
+
+    func testInlineMenuAsksBeforeFillingACardAndOnlyInTheTopPage() async throws {
+        formPage(["cc-number", "cc-exp"])
+        app = FakeApp()
+        app.rowsByKind = ["card": [["id": "visa", "title": "Visa", "last4": "1111", "requestID": "r1"]]]
+        app.fillExtras = ["fields": ["cc-number": "4111111111111111", "cc-exp": "12/30"]]
+        let model = makeModel()
+        let listed = await inline(model, ["action": .string("list"), "kind": .string("card")])
+        let asked = await inline(model, try inlineChoice(listed))
+        XCTAssertEqual(asked["status"]?.string, "confirm")
+        XCTAssertEqual(asked["button"]?.string, "Fill card")
+        let filled = await inline(model, try inlineChoice(listed, confirmed: true))
+        XCTAssertEqual(filled["status"]?.string, "ok")
+        XCTAssertEqual(page.fills.count, 1)
+
+        // A card form in a frame: the popover asks which frame.
+        formPage(["email"])
+        let framed = makeModel()
+        let again = await inline(framed, ["action": .string("list"), "kind": .string("card")])
+        _ = await inline(framed, try inlineChoice(again))
+        let refused = await inline(framed, try inlineChoice(again, confirmed: true))
+        XCTAssertEqual(refused["status"]?.string, "failed")
+        XCTAssertTrue(page.fills.isEmpty)
+    }
+
+    func testInlineEmailFieldListsLoginsThenIdentities() async throws {
+        formPage(["email", "name"])
+        app = FakeApp()
+        app.rowsByKind = ["login": [["id": "a", "title": "Shop", "subtitle": "ann@shop.test", "requestID": "r1"]],
+                          "identity": [["id": "home", "title": "Home", "requestID": "r2"]]]
+        app.fillExtras = ["fields": ["email": "ann@home.test", "name": "Ann Lee"]]
+        let model = makeModel()
+        let listed = await inline(model, ["action": .string("list"), "kind": .string("email")])
+        XCTAssertEqual(listed["items"]?.array?.compactMap { $0.object?["title"]?.string }, ["Shop", "Home"])
+        XCTAssertEqual(app.kinds, ["login", "identity"])
+        let filled = await inline(model, try inlineChoice(listed, ref: 1))
+        XCTAssertEqual(filled["status"]?.string, "ok")
+        XCTAssertEqual(app.kinds.last, "identity", "The identity fills through its own grant")
+        let values = page.fills.first?["assignments"]?.array?.compactMap { $0.object?["value"]?.string }
+        XCTAssertEqual(values, ["ann@home.test"], "From an e-mail box an identity fills its address only")
+    }
+
+    func testInlineListKeepsRowsForEveryKind() {
+        let logins = Array(1...10), identities = [100, 101, 102, 103]
+        XCTAssertEqual(SafariPopoverModel.inlineShare([logins, identities]), [1, 2, 3, 4, 5, 100, 101, 102])
+        XCTAssertEqual(SafariPopoverModel.inlineShare([[1, 2], identities]), [1, 2, 100, 101, 102, 103])
+        XCTAssertEqual(SafariPopoverModel.inlineShare([logins]), Array(1...8))
     }
 
     func testInlineGeneratorFillsBothNewPasswordBoxesThenOffersSaving() async throws {

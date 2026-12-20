@@ -63,6 +63,23 @@ read-only.
   for that page's address; nothing is saved until you confirm. What remains: if
   a flaw in Safari itself let a page control its web content process, that page could ask for the
   names of, and fill, the logins saved for its own address (macOS), and read anything filled into it.
+- "Show VaultPass in form fields" (the icon and menu inside a focused field) is off by default on both
+  platforms: a page can focus its own fields by script, so it decides where the icon appears. Only a real
+  tap or click opens the list (names and user names of the logins saved for that site; names of cards,
+  with brand and last four digits, and of identities) or fills, and the list must stand still and
+  uncovered before a choice counts. A card or a passport, licence, Social Security or resident registration
+  number needs a second choice in the list, on a row that names the item and the site, after the list
+  stood still again; the extension refuses such a fill without it. The menu fills the top page only: a
+  card form in an embedded frame is filled from the toolbar button. On iPhone and iPad the extension
+  decrypts cards and identities only to answer the menu and keeps none of them. For a sign-in whose password
+  is asked on a second page, the iPhone and iPad extension keeps the chosen login's ID (no secret) for that
+  tab for two minutes, in memory; the next page's password is filled only on the same site, after the
+  native side matched the login to the new address again, and only while the Face ID session is open: it
+  never prompts for Face ID without a tap. On iPhone and iPad turning it on also needs
+  website access in Safari's extension settings: the extension's content script then runs on the HTTPS
+  pages you allow, does nothing until a field it can fill is focused, and asks the extension's background
+  script, which reads the tab's address from Safari itself (never from the page) and fills through the
+  same checked path as the popup.
 - Login data is never filled over plain HTTP (except on this Mac) or into embedded frames. Card data in a
   payment frame, and passport, licence or social security numbers, need an explicit confirmation each time.
 - Items that require the master password again are never filled automatically.

@@ -11,6 +11,10 @@ struct VaultPassMobileApp: App {
     @Environment(\.scenePhase) private var phase
 
     init() {
+        #if DEBUG
+        // The Safari extension's test vault for XCUITest (SafariFixture); cleared on any other launch.
+        SafariFixture.apply()
+        #endif
         let container = AppContainer()
         let root = RootViewModel(container: container)
         _container = StateObject(wrappedValue: container)

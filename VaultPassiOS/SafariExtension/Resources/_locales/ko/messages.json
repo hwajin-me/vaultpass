@@ -97,5 +97,56 @@
   },
   "nativeConnection": {
     "message": "Safari에서 VaultPass에 연결하지 못했습니다. 앱을 연 뒤 다시 시도하세요."
+  },
+  "inlineButton": {
+    "message": "VaultPass로 채우기"
+  },
+  "inlineLoading": {
+    "message": "VaultPass 여는 중…"
+  },
+  "inlineEmpty": {
+    "message": "이 사이트의 VaultPass 로그인이 없습니다"
+  },
+  "inlineOff": {
+    "message": "VaultPass 설정에서 꺼져 있습니다"
+  },
+  "inlineFailed": {
+    "message": "VaultPass가 이 페이지를 채우지 못했습니다. Safari의 VaultPass 버튼을 사용해 보세요."
+  },
+  "inlineEmptyItems": {
+    "message": "이 입력란에 맞는 VaultPass 항목이 없습니다"
+  },
+  "inlineConfirmCard": {
+    "message": "카드 “{item}”을(를) {site}에 채울까요? 채우면 사이트가 카드 번호를 읽을 수 있습니다."
+  },
+  "inlineConfirmNumber": {
+    "message": "“{item}”의 {kind}을(를) {site}에 채울까요? 채우면 사이트가 번호를 읽을 수 있습니다."
+  },
+  "inlineConfirmFill": {
+    "message": "채우기"
+  },
+  "inlineCancel": {
+    "message": "취소"
+  },
+  "kindNumber": {
+    "message": "신분증 번호"
+  },
+  "kindPassport": {
+    "message": "여권번호"
+  },
+  "kindLicense": {
+    "message": "운전면허 번호"
+  },
+  "kindSSN": {
+    "message": "사회보장번호"
+  },
+  "kindKRResident": {
+    "message": "주민등록번호"
+  },
+  "kindJPMyNumber": {
+    "message": "마이넘버"
+  },
+  "kindJPResidence": {
+    "message": "재류카드 번호"
   }
 }

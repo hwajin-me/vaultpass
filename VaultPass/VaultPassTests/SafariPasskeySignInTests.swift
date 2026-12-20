@@ -376,4 +376,13 @@ final class SafariPasskeyAutoSignInTests: XCTestCase {
         XCTAssertTrue(SafariPasskeyAutoSignInPreference.isEnabled(in: store))
         XCTAssertFalse(SafariPasskeyAutoSignInPreference.isEnabled(in: nil), "Unreadable means off")
     }
+
+    /// The in-field icon and menu let a page's own fields trigger VaultPass, so they are opt-in.
+    func testFormFieldMenuIsOffUntilTheUserTurnsItOn() {
+        let store = AppDefaults.ephemeral()
+        XCTAssertFalse(SafariInlineMenuPreference.isEnabled(in: store))
+        SafariInlineMenuPreference.setEnabled(true, in: store)
+        XCTAssertTrue(SafariInlineMenuPreference.isEnabled(in: store))
+        XCTAssertFalse(SafariInlineMenuPreference.isEnabled(in: nil), "Unreadable means off")
+    }
 }

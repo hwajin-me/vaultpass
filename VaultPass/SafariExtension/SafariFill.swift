@@ -208,21 +208,26 @@ nonisolated enum PasskeyRelyingParty {
 
 nonisolated enum SafariFillProjection {
     static func eligible(_ item: VaultItem, request: SafariFillRequest) -> Bool {
+        eligible(item, kind: request.kind, origin: request.origin)
+    }
+
+    /// Whether `item` can fill a `kind` form (`SafariFillRequest.kinds`) on `origin`.
+    static func eligible(_ item: VaultItem, kind: String, origin: String) -> Bool {
         guard item.reprompt == 0, !item.isDeleted else { return false }
         switch item.content {
-        case .card: return request.kind == "card"
+        case .card: return kind == "card"
         case .identity(let identity):
-            switch request.kind {
+            switch kind {
             case "identity": return true
             // Listing an item that cannot supply the requested document would only fail at fill time.
-            case _ where SafariFillRequest.sensitiveKinds.contains(request.kind):
-                return documentNumber(item, identity: identity, kind: request.kind) != nil
+            case _ where SafariFillRequest.sensitiveKinds.contains(kind):
+                return documentNumber(item, identity: identity, kind: kind) != nil
             default: return false
             }
         case .login(let login):
-            guard ["login", "otp"].contains(request.kind),
-                  login.uris.contains(where: { $0.matches(service: request.origin) }) else { return false }
-            return request.kind == "login" || hasCode(login)
+            guard ["login", "otp"].contains(kind),
+                  login.uris.contains(where: { $0.matches(service: origin) }) else { return false }
+            return kind == "login" || hasCode(login)
         default: return false
         }
     }
