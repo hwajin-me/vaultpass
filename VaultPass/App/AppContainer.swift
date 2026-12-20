@@ -297,7 +297,9 @@ final class AppContainer: ObservableObject {
         self.refreshAutoFillRanks = {
             await credentialIdentities.preferencesChanged { try await vault.allItems() }
         }
-        self.faviconLoader   = stores.network.map { FaviconLoader(session: $0) } ?? FaviconLoader()
+        // A fixture run keeps icons in memory only: nothing of it may outlive the process.
+        let iconDisk = isolated ? nil : FaviconDiskCache.defaultDirectory().map { FaviconDiskCache(keychain: keychain, directory: $0) }
+        self.faviconLoader   = stores.network.map { FaviconLoader(session: $0) } ?? FaviconLoader(disk: iconDisk)
         self.vaultKeyCache   = keyCache
         self.orgKeyCache     = orgKeyCache
         self.securityPrompts = prompts

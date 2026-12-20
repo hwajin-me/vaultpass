@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- "Set Up Passkey…" shows for every login without a passkey that has a website, not only where VaultPass
+  already knew of a passkey for the site. It now works: with VaultPass turned on in AutoFill & Passwords
+  it opens the login's website, where the site's own "add a passkey" asks VaultPass to save it;
+  otherwise it opens VaultPass's entry in AutoFill & Passwords.
+- List icons are kept in an encrypted cache on disk (AES-GCM, key in the Keychain, file names that do not
+  reveal the site), so they show right after unlock instead of downloading again on every launch; iPhone
+  and iPad also load every list icon in the background after unlock and sync. Sign-out deletes the cache.
+- API key and JWT custom fields stay masked even when another app saved them as plain text.
+- A decoded JWT shows "Expired" once it has expired, not only when the item was opened.
+- Format checks no longer accept a value with a trailing line break (for example a pasted MAC address).
+- iPhone and iPad Codes: a new code redraws only its own row, and pulling down Control Center or a Face ID
+  prompt no longer blanks every code and regenerates them all.
+- iPhone and iPad Safari in-field menu: it no longer measures the page on every frame while a field has
+  focus (battery on heavy pages); a failure or confirm menu no longer stays on the page after you leave
+  the field; a list that arrives late no longer appears under another field; fields inside web
+  components keep their icon; a request that never answers stops after 90 seconds; a list that cannot
+  open says so instead of "could not fill"; a fill no longer fails while another tap in the tab waits on
+  Face ID, or for 10 seconds after the page reloaded mid-fill.
 - iPhone and iPad Safari: the VaultPass sheet is redesigned as a compact native list (system colours in
   light and dark, no gradient): tap a login to fill it; logins with a one-time code have a small Code
   button.

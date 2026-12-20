@@ -423,6 +423,28 @@ protocol LoginLinkOpening {
     func open(_ value: String) -> String?
 }
 
+/// Where a login's passkey is created. A passkey is made by the website, on any site that
+/// offers one; VaultPass only has to be the system's AutoFill provider to be asked to save it.
+/// So no list of passkey sites decides the offer: every login without a passkey that has a
+/// website gets it.
+nonisolated enum PasskeySetupOffer {
+    /// The website to create the passkey on, or nil when the login gets no offer.
+    static func website(for login: LoginContent) -> String? {
+        guard login.passkeys.isEmpty else { return nil }
+        return login.uris.lazy.map(\.uri).first { LoginLink.classify($0) == .web }
+    }
+}
+
+/// The system side of setting up a passkey, injected by the App layer.
+@MainActor
+protocol PasskeySetupOpening {
+    /// True when the system lists VaultPass as an AutoFill provider (so it is offered to save
+    /// a new passkey).
+    func isProviderEnabled() async -> Bool
+    /// Opens the system setting that turns VaultPass on as a provider.
+    func openProviderSettings() async
+}
+
 /// Serializes teardown with the next unlock so delayed cleanup cannot revoke a
 /// newly established session. Owned by the main-actor picker, never persisted.
 @MainActor

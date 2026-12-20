@@ -207,7 +207,7 @@ final class CustomFieldFormatTests: XCTestCase {
         for mac in ["00:1A:2b:3C:4d:5E", "00-1A-2B-3C-4D-5E", "001a.2b3c.4d5e", "001A2B3C4D5E"] {
             XCTAssertTrue(CustomFieldFormat.isMACAddress(mac), mac)
         }
-        for bad in ["00:1A-2B:3C:4D:5E", "00:1A:2B:3C:4D", "00:1A:2B:3C:4D:5G", "001A2B3C4D5"] {
+        for bad in ["00:1A-2B:3C:4D:5E", "00:1A:2B:3C:4D", "00:1A:2B:3C:4D:5G", "001A2B3C4D5", "00:1A:2B:3C:4D:5E\n"] {
             XCTAssertFalse(CustomFieldFormat.isMACAddress(bad), bad)
         }
     }

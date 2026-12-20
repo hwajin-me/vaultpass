@@ -1,0 +1,26 @@
+import XCTest
+@testable import VaultPass
+
+/// "Set Up Passkey…": offered on every website, not only on sites known to support passkeys.
+final class PasskeySetupOfferTests: XCTestCase {
+    private func login(_ uris: [String], passkey: Bool = false) -> LoginContent {
+        LoginContent(username: "ann", password: "p", uris: uris.map { LoginURI(uri: $0, matchType: nil) },
+                     totp: nil, notes: nil, customFields: [],
+                     passkeys: passkey ? [PasskeySummary(rpId: "example.com", userName: nil, creationDate: nil)] : [])
+    }
+
+    func testAnyWebsiteGetsTheOffer() {
+        XCTAssertEqual(PasskeySetupOffer.website(for: login(["https://news.example.net/login"])), "https://news.example.net/login")
+        XCTAssertEqual(PasskeySetupOffer.website(for: login(["example.org"])), "example.org", "a bare host is a website")
+    }
+
+    func testTheFirstWebsiteIsUsedNotAnAppLink() {
+        XCTAssertEqual(PasskeySetupOffer.website(for: login(["androidapp://com.example", "https://example.com"])), "https://example.com")
+    }
+
+    func testNoOfferWithAPasskeyOrWithoutAWebsite() {
+        XCTAssertNil(PasskeySetupOffer.website(for: login(["https://example.com"], passkey: true)))
+        XCTAssertNil(PasskeySetupOffer.website(for: login([])))
+        XCTAssertNil(PasskeySetupOffer.website(for: login(["iosapp://com.example"])))
+    }
+}

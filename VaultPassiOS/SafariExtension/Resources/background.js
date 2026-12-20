@@ -270,6 +270,14 @@ async function handle(message, sender) {
         step.pages += 1;
         return {pending: !!stepFor(at)};
     }
+    // A page's answer is serialised by its single-use ticket, not by `busy`: an icon tap waiting
+    // on Face ID in this tab must not turn away the answer a running fill depends on.
+    if (message.op === 'page') {
+        if (typeof message.ticket !== 'string' || message.ticket.length > 64) return {status: 'invalid'};
+        // Turning the setting off takes effect at once, mid-fill too.
+        if (!(await enabled())) { questions.delete(at.tab); steps.delete(at.tab); return {status: 'off'}; }
+        return await answered(at, message);
+    }
     if (busy.has(at.tab)) return {status: 'busy'};
     busy.add(at.tab);
     try {
@@ -279,7 +287,6 @@ async function handle(message, sender) {
         // One fill at a time per tab: a second would replace the first one's question.
         if ((message.op === 'step' || message.op === 'fill') && waiting(at.tab)) return {status: 'busy'};
         if (message.op === 'step') return await nextStep(at);
-        if (message.op === 'page' && typeof message.ticket === 'string' && message.ticket.length <= 64) return await answered(at, message);
         if (message.op === 'fill' && typeof message.item === 'string' && message.item.length <= 128 && KINDS.has(message.kind)) {
             const field = message.field === 'email' && message.kind === 'identity' ? 'email' : undefined;
             return await fill(at, message.item, message.kind, message.confirmed === true, field);
@@ -294,4 +301,9 @@ browser.runtime.onMessage.addListener((message, sender) => {
     return handle(message, sender).catch(() => ({status: 'failed'}));
 });
 browser.tabs.onRemoved?.addListener(tab => { steps.delete(tab); questions.delete(tab); });
-browser.tabs.onUpdated?.addListener((tabId, change) => navigated(tabId, change?.url));
+browser.tabs.onUpdated?.addListener((tabId, change) => {
+    // A new document cannot answer the old one's question: without this the next fill in the
+    // tab is turned away as busy until the question expires.
+    if (change?.status === 'loading') questions.delete(tabId);
+    navigated(tabId, change?.url);
+});

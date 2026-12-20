@@ -103,7 +103,10 @@ struct CustomFieldsSection: View {
         if kind == .oneTimePassword, let codeGenerator, !codeGate.isLocked, codeGate.hiddenReason == nil {
             OneTimeCodePreview(seed: raw, generator: codeGenerator)
         } else {
-        switch field.type {
+        // A kind that is stored hidden (API key, JWT) stays masked even when another client
+        // saved the field as plain text: the value is still a secret.
+        let shownType: CustomFieldType = field.type == .text && kind.storageType == .hidden ? .hidden : field.type
+        switch shownType {
         case .text:
             FieldRowView(
                 label:  labelWithBadge,
@@ -287,19 +290,23 @@ private struct DecodedValueDisclosure: View {
     let kind: CustomFieldKind
     let value: String
     @State private var expanded = false
-    /// Decoded once per value, not on every render (Base64 filter, JSON parse and pretty-print).
-    @State private var decodedText: String?
+    /// Decoded once per kind and value, not on every render (Base64 filter, JSON parse and
+    /// pretty-print). Dates stay as dates so "Expired" is decided when the text is shown.
+    @State private var decoded: Decoded?
     @Environment(\.scenePhase) private var phase
+
+    private struct Decoded { var text: String; var issued: Date?; var expiry: Date? }
+    private struct Key: Equatable { var kind: CustomFieldKind; var value: String }
 
     var body: some View {
         VStack(spacing: Spacing.none) { disclosure }
-            .onChange(of: value, initial: true) { decodedText = decoded }
+            .onChange(of: Key(kind: kind, value: value), initial: true) { decoded = decode() }
     }
 
     @ViewBuilder private var disclosure: some View {
-        if let decoded = decodedText {
+        if let decoded {
             DisclosureGroup(isExpanded: $expanded) {
-                Text(decoded)
+                Text(Self.text(decoded, now: Date()))
                     .font(Typography.fieldValue.monospaced())
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -316,22 +323,25 @@ private struct DecodedValueDisclosure: View {
     // The signature is never checked (see `CustomFieldFormat.jwt`); the title says so.
     private var title: String { kind == .jwt ? "Decoded Token (signature not verified)" : "Decoded Text" }
 
-    private var decoded: String? {
+    private func decode() -> Decoded? {
         switch kind {
         case .base64:
-            return CustomFieldFormat.base64Text(value)
+            return CustomFieldFormat.base64Text(value).map { Decoded(text: $0) }
         case .jwt:
             guard let token = CustomFieldFormat.jwt(value) else { return nil }
-            var lines = ["Header", token.header, "", "Payload", token.payload]
-            var dates: [String] = []
-            if let issued = token.issuedAt { dates.append("Issued " + issued.formatted(date: .abbreviated, time: .shortened)) }
-            if let expiry = token.expiry {
-                dates.append((expiry < Date() ? "Expired " : "Expires ") + expiry.formatted(date: .abbreviated, time: .shortened))
-            }
-            if !dates.isEmpty { lines += [""] + dates }
-            return lines.joined(separator: "\n")
+            let text = ["Header", token.header, "", "Payload", token.payload].joined(separator: "\n")
+            return Decoded(text: text, issued: token.issuedAt, expiry: token.expiry)
         default:
             return nil
         }
+    }
+
+    private static func text(_ decoded: Decoded, now: Date) -> String {
+        var dates: [String] = []
+        if let issued = decoded.issued { dates.append("Issued " + issued.formatted(date: .abbreviated, time: .shortened)) }
+        if let expiry = decoded.expiry {
+            dates.append((expiry < now ? "Expired " : "Expires ") + expiry.formatted(date: .abbreviated, time: .shortened))
+        }
+        return dates.isEmpty ? decoded.text : decoded.text + "\n\n" + dates.joined(separator: "\n")
     }
 }

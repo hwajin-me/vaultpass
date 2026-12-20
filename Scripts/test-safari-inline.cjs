@@ -61,6 +61,7 @@ async function signInSteps() {
         if (message.action === 'unlock') { locked = false; return {status: 'unlocked', items: [
             {id: 'a', name: 'A', username: 'ann', matched: true, refused: ''},
             {id: 'b', name: 'B', username: 'bob', matched: true, refused: ''}]}; }
+        if (message.action === 'list' && native.hold) return native.hold.then(() => ({status: 'locked'}));
         return null;
     };
     const ask = async (bg, op, extra = {}) => bg.converse(await bg.ask(Object.assign({type: 'vaultpass.inline', op}, extra), top));
@@ -100,6 +101,24 @@ async function signInSteps() {
     const none = await bg.ask({type: 'vaultpass.inline', op: 'fill', item: 'a', kind: 'login'}, top);
     assert.equal((await bg.ask({type: 'vaultpass.inline', op: 'page', ticket: none.ticket, reply: null}, top)).status, 'failed');
     assert.equal(bg.sent.filter(m => m.action === 'step').length, steps);
+    // An icon tap in the same tab waiting on Face ID does not turn away the page's answers.
+    {
+        let release;
+        native.hold = new Promise(resolve => { release = resolve; });
+        const filling = await bg.ask({type: 'vaultpass.inline', op: 'fill', item: 'a', kind: 'login'}, top);
+        const opening = bg.ask({type: 'vaultpass.inline', op: 'open', kind: 'login'}, top);
+        assert.equal((await bg.converse(filling)).status, 'ok', 'the fill finishes while the list waits');
+        native.hold = null; release(); await opening;
+    }
+    // The tab loaded a new document mid-fill: its next fill is not kept waiting by the old question.
+    {
+        const left = await bg.ask({type: 'vaultpass.inline', op: 'fill', item: 'a', kind: 'login'}, top);
+        assert.equal(left.status, 'page');
+        bg.browser.updated(7, {status: 'loading'});
+        const next = await bg.ask({type: 'vaultpass.inline', op: 'fill', item: 'a', kind: 'login'}, top);
+        assert.equal(next.status, 'page', 'a new document asks afresh');
+        assert.equal((await bg.converse(next)).status, 'ok');
+    }
     // The page refused the values (a box replaced meanwhile): not filled.
     bg.page.fill = {status: 'stale'};
     assert.equal((await ask(bg, 'fill', {item: 'a', kind: 'login'})).status, 'failed');

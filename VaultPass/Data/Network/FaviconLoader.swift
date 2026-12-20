@@ -47,6 +47,8 @@ actor FaviconLoader {
     // MARK: - Dependencies
 
     private let session: URLSession
+    /// Encrypted icons from earlier launches (see `FaviconDiskCache`); nil keeps memory only.
+    private let disk: FaviconDiskCache?
     private var iconsBase: URL?
     private let gate = FaviconFetchGate(limit: 6, queueLimit: 48)
     private let logger = Logger(subsystem: "com.vaultpass", category: "FaviconLoader")
@@ -54,7 +56,7 @@ actor FaviconLoader {
     // MARK: - In-memory cache
 
     /// Thread-safe (NSCache), so `cachedFavicon` can answer synchronously while a row is drawn.
-    /// Memory only: a disk copy would list the user's sites outside the encrypted vault.
+    /// A disk copy, when there is one, is encrypted and opaque (`FaviconDiskCache`).
     nonisolated(unsafe) private let cache = NSCache<NSString, PlatformImage>()
     /// Rows for the same domain share one request.
     private var inFlight: [String: Task<Outcome, Never>] = [:]
@@ -78,9 +80,10 @@ actor FaviconLoader {
     /// - Parameters:
     ///   - iconsBase: Icon service to use from the start; normally nil until `setServer`.
     ///   - session:   Tests pass a stubbed session.
-    init(iconsBase: URL? = nil, session: URLSession = FaviconLoader.defaultSession) {
+    init(iconsBase: URL? = nil, session: URLSession = FaviconLoader.defaultSession, disk: FaviconDiskCache? = nil) {
         self.iconsBase = iconsBase
         self.session = session
+        self.disk = disk
         // Room for a large vault's icons (thumbnails of a few KB each), so a prefetched list
         // scrolls from memory instead of reloading what was evicted.
         cache.countLimit = 4096
@@ -109,8 +112,12 @@ actor FaviconLoader {
     func setServer(_ environment: ServerEnvironment?) {
         let base = environment.flatMap(Self.iconsBase(for:))
         guard base != iconsBase else { return }
+        let previous = iconsBase
         iconsBase = base
         clearCache()
+        // The first server of this launch keeps the saved icons (they are bound to their server
+        // anyway); another server or sign-out deletes them.
+        if previous != nil || base == nil { disk?.clear() }
     }
 
     // MARK: - Public API
@@ -158,6 +165,14 @@ actor FaviconLoader {
             let outcome = await task.value
             return requestGeneration == generation ? Self.image(of: outcome) : nil
         }
+        // An icon saved by an earlier launch: no download, and no wait for a fast flick.
+        if let disk, let base = iconsBase,
+           let thumbnail = await Self.diskThumbnail(disk, host: host, server: base.absoluteString) {
+            guard requestGeneration == generation else { return nil }
+            let image = PlatformImage(retinaImage: thumbnail)
+            cache.setObject(image, forKey: key, cost: thumbnail.bytesPerRow * thumbnail.height)
+            return image
+        }
         // A recycled row should not start a download during a fast flick. Memory hits
         // and shared downloads above are immediate. Recheck the cache after suspension.
         if deferMiss {
@@ -197,7 +212,14 @@ actor FaviconLoader {
     }
     #endif
 
-    /// Clears the in-memory cache (e.g. on sign-out or low-memory warning).
+    /// Deletes the encrypted disk copy too (sign-out).
+    func clearSavedIcons() {
+        clearCache()
+        disk?.clear()
+    }
+
+    /// Clears the in-memory cache (lock, low memory). The encrypted disk copy stays, so the
+    /// next unlock shows icons without downloading them again.
     func clearCache() {
         generation += 1
         inFlight.values.forEach { $0.cancel() }
@@ -232,6 +254,13 @@ actor FaviconLoader {
             // Only wraps the already decoded bitmap (no decoding here); views draw it on main.
             let image = PlatformImage(retinaImage: thumbnail)
             cache.setObject(image, forKey: host as NSString, cost: thumbnail.bytesPerRow * thumbnail.height)
+            if let disk {
+                let server = base.absoluteString
+                Task.detached(priority: .utility) {
+                    guard let png = Self.pngData(thumbnail) else { return }
+                    await self.save(png, to: disk, host: host, server: server, generation: requestGeneration)
+                }
+            }
             return .image(image)
         } catch {
             if Task.isCancelled { return .skipped }
@@ -285,6 +314,26 @@ actor FaviconLoader {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true
         ] as CFDictionary)
+    }
+
+    /// Not after sign-out or a server change meanwhile: that would leave a site on disk.
+    private func save(_ png: Data, to disk: FaviconDiskCache, host: String, server: String, generation saved: Int) {
+        guard saved == generation else { return }
+        disk.write(png, host: host, server: server)
+    }
+
+    @concurrent private static func diskThumbnail(_ disk: FaviconDiskCache, host: String, server: String) async -> CGImage? {
+        guard let png = disk.read(host: host, server: server) else { return nil }
+        return thumbnail(png)
+    }
+
+    /// PNG of an already decoded thumbnail, for the disk cache.
+    nonisolated static func pngData(_ image: CGImage) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return data as Data
     }
 
     private static func image(of outcome: Outcome) -> PlatformImage? {

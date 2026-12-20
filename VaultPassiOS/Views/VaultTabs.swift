@@ -28,6 +28,16 @@ struct VaultTabs: View {
                 vault.observeSyncSources(settings: settings)
                 await vault.refreshAccessMode()
             }
+            // Icons load in the background after unlock and each sync (from the encrypted disk
+            // copy when there is one), so list rows show them in their first frame instead of a
+            // letter tile. Only public website hosts; nothing secret is sent.
+            .task(id: vault.itemsRevision) {
+                let items = vault.metadataItems
+                let hosts = await Task.detached(priority: .utility) {
+                    items.lazy.filter { !$0.isDeleted }.compactMap { ItemListRow(item: $0, orgName: nil).host }
+                }.value
+                await coordinator.container.faviconLoader.prefetch(hosts)
+            }
             #if DEBUG && targetEnvironment(simulator)
             // Profile the seeded list without XCTest polling the accessibility tree.
             .task {

@@ -113,6 +113,9 @@
   "inlineOff": {
     "message": "Turned off in VaultPass settings"
   },
+  "inlineOpenFailed": {
+    "message": "VaultPass could not open. Try the VaultPass button in Safari."
+  },
   "inlineFailed": {
     "message": "VaultPass could not fill this page. Try the VaultPass button in Safari."
   },

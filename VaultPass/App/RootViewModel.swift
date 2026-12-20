@@ -14,6 +14,8 @@ import os.log
 protocol RootViewModelDependencies: AnyObject {
     func loadInitialAccount() async -> Account?
     func clearSessionImages() async
+    /// Sign-out only: deletes what outlives a lock, such as the encrypted icon cache.
+    func clearSavedImages() async
     /// Reloads the Apple Passwords sync status; does nothing when the sync was never used.
     func refreshAppleSync() async
     /// Forgets every Apple Passwords sync link (sign-out).
@@ -53,6 +55,7 @@ extension RootViewModelDependencies {
     func clearAppleSync(forAccountID id: String) async throws {}
     func loadInitialAccount() async -> Account? { authRepo.storedAccount() }
     func clearSessionImages() async {}
+    func clearSavedImages() async {}
 }
 
 #if os(macOS) // The iOS container conforms in its own file.
@@ -63,6 +66,8 @@ extension AppContainer: RootViewModelDependencies {
         URLCache.shared.removeAllCachedResponses()
         credentialExchange.locked()
     }
+    /// Sign-out: the encrypted icon cache goes too (a lock keeps it).
+    func clearSavedImages() async { await faviconLoader.clearSavedIcons() }
     func refreshAppleSync() async { await credentialExchange.appleSync?.refresh() }
     func clearAppleSync() async throws { try await appleSyncStore.clearAll() }
     func clearAppleSync(forAccountID id: String) async throws {
@@ -552,6 +557,7 @@ final class RootViewModel: ObservableObject {
             await container.refreshAppleSync()
             await container.vaultRepo.clearVault()
             await container.clearSessionImages()
+            await container.clearSavedImages()
             await container.vaultKeyCache.clear()
             await container.orgKeyCache.clear()
             guard generation == shutdownGeneration else { return }

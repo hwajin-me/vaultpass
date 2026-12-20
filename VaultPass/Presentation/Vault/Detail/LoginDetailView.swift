@@ -24,7 +24,9 @@ struct LoginDetailView: View {
     @Environment(\.vaultReadOnly) private var readOnly
     @Environment(\.itemEditBlockedReason) private var editBlockedReason
     @Environment(\.secretGate) private var gate
-    @Environment(\.openURL) private var openURL
+    @Environment(\.loginLinkOpener) private var linkOpener
+    @Environment(\.passkeySetup) private var passkeySetup
+    @State private var passkeySetupNote: String?
     @State private var pendingRemoval: Data?
     @State private var removalError: String?
     @State private var removing = false
@@ -49,19 +51,12 @@ struct LoginDetailView: View {
     /// The sections to show: `ItemDetailView` asks for one at a time, between its own sections.
     var parts: [DetailPart]? = nil
 
+    /// Every login without a passkey that has a website (`PasskeySetupOffer`): a site's passkey
+    /// support is not known in advance, and another login's passkey for the same site says
+    /// nothing about this account.
     static func computePasskeyOffer(item: VaultItem, relatedItems: [VaultItem]) -> Bool {
         guard case .login(let login) = item.content else { return false }
-        guard login.passkeys.isEmpty else { return false }
-        // A marker is evidence of an external credential, not locally usable key material.
-        if login.customFields.contains(where: { $0.name.localizedCaseInsensitiveContains("passkey") }) { return false }
-        let hosts = login.uris.compactMap { URL(string: $0.uri)?.host?.lowercased() }
-        return !relatedItems.contains { other in
-            guard other.id != item.id, !other.isDeleted, case .login(let candidate) = other.content else { return false }
-            return candidate.passkeys.contains { passkey in
-                guard let rp = passkey.rpId?.lowercased(), !rp.isEmpty else { return false }
-                return hosts.contains { $0 == rp || $0.hasSuffix("." + rp) }
-            }
-        }
+        return PasskeySetupOffer.website(for: login) != nil
     }
 
     struct PasskeyOfferKey: Equatable {
@@ -232,22 +227,47 @@ struct LoginDetailView: View {
         .accessibilityLabel("Passkey for \(passkey.rpId ?? "unknown website")")
     }
 
-    /// A website creates the passkey; this opens the setting that lets VaultPass store it.
+    /// A website creates the passkey, on any site that offers one. With VaultPass already the
+    /// AutoFill provider this opens the login's website, where the site's own "add a passkey"
+    /// asks VaultPass to save it; otherwise it opens the setting that turns VaultPass on.
     private var passkeySetupRow: some View {
-        Button {
-            if let url = URL(string: "x-apple.systempreferences:com.apple.Passwords-Settings.extension") { openURL(url) }
-        } label: {
-            Label("Set Up Passkey…", systemImage: "person.badge.key")
-                .detailActionTarget()
+        VStack(alignment: .leading, spacing: Spacing.fieldLabelGap) {
+            Button {
+                Task { await setUpPasskey() }
+            } label: {
+                Label("Set Up Passkey…", systemImage: "person.badge.key")
+                    .detailActionTarget()
+            }
+            // A row action inside a content card: an accent row, like Settings, not a glass
+            // control (glass is for the layer floating above content, and grey glass read as disabled).
+            .accentLinkButton()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help("Opens the website to create a passkey there; VaultPass saves it. Turns on VaultPass in AutoFill & Passwords first if needed.")
+            .accessibilityLabel("Set up a passkey on the website")
+            .font(Typography.fieldValue)
+            if let passkeySetupNote {
+                Text(passkeySetupNote)
+                    .font(Typography.utility)
+                    .secondaryText()
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        // A row action inside a content card: an accent row, like Settings, not a glass
-        // control (glass is for the layer floating above content, and grey glass read as disabled).
-        .accentLinkButton()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .help("Turn on VaultPass in AutoFill & Passwords settings, then create the passkey on the website")
-        .accessibilityLabel("Set up a passkey in AutoFill & Passwords settings")
-        .font(Typography.fieldValue)
         .padding(.vertical, Spacing.formRowVertical)
+    }
+
+    private func setUpPasskey() async {
+        guard let passkeySetup else { return }
+        guard await passkeySetup.isProviderEnabled() else {
+            passkeySetupNote = "Turn on VaultPass in AutoFill & Passwords, then choose Set Up Passkey again."
+            await passkeySetup.openProviderSettings()
+            return
+        }
+        guard let website = PasskeySetupOffer.website(for: login) else { return }
+        if let problem = linkOpener?.open(website) {
+            passkeySetupNote = problem
+        } else {
+            passkeySetupNote = "On the website, sign in and add a passkey in its security settings. VaultPass offers to save it."
+        }
     }
 }
 
@@ -267,5 +287,20 @@ nonisolated enum URIMatchLabel {
 
     static func detail(_ match: URIMatchType) -> String {
         match == .never ? "Match: Never (not offered by AutoFill)" : "Match: \(title(match))"
+    }
+}
+
+// MARK: - Injection
+
+nonisolated private struct PasskeySetupKey: EnvironmentKey {
+    // Computed, so no shared stored default has to be Sendable.
+    static var defaultValue: (any PasskeySetupOpening)? { nil }
+}
+
+extension EnvironmentValues {
+    /// The system side of "Set Up Passkey…"; injected by the App layer (Data-layer implementation).
+    var passkeySetup: (any PasskeySetupOpening)? {
+        get { self[PasskeySetupKey.self] }
+        set { self[PasskeySetupKey.self] = newValue }
     }
 }

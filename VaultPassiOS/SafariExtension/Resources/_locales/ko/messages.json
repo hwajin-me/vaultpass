@@ -113,6 +113,9 @@
   "inlineOff": {
     "message": "VaultPass 설정에서 꺼져 있습니다"
   },
+  "inlineOpenFailed": {
+    "message": "VaultPass를 열지 못했습니다. Safari의 VaultPass 버튼을 사용해 보세요."
+  },
   "inlineFailed": {
     "message": "VaultPass가 이 페이지를 채우지 못했습니다. Safari의 VaultPass 버튼을 사용해 보세요."
   },

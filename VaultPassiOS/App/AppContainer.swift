@@ -19,7 +19,7 @@ final class AppContainer: ObservableObject {
     let itemHistory: any ItemHistoryRepository
     let usernameGeneration: UsernameGeneration
     let refreshAutoFillRanks: () async -> Void
-    let faviconLoader = FaviconLoader()
+    let faviconLoader: FaviconLoader
     let metadataIconLoader = MetadataIconLoader()
     let vaultKeyCache: VaultKeyCache
     let orgKeyCache: OrgKeyCache
@@ -164,6 +164,9 @@ final class AppContainer: ObservableObject {
         apiClient = api
         self.crypto = crypto
         self.keychain = keychain
+        // A fixture run keeps icons in memory only: nothing of it may outlive the process.
+        faviconLoader = FaviconLoader(disk: isolated ? nil : FaviconDiskCache.defaultDirectory()
+            .map { FaviconDiskCache(keychain: keychain, directory: $0) })
         vaultStore = vault
         itemHistory = history
         refreshAutoFillRanks = { await identities.preferencesChanged { try await vault.allItems() } }
@@ -300,6 +303,9 @@ extension AppContainer: RootViewModelDependencies {
         await faviconLoader.clearCache()
         URLCache.shared.removeAllCachedResponses()
     }
+
+    /// Sign-out: the encrypted icon cache goes too (a lock keeps it).
+    func clearSavedImages() async { await faviconLoader.clearSavedIcons() }
 
     func makeLoginViewModel() -> LoginViewModel {
         let model = LoginViewModel(loginUseCase: loginUseCase)

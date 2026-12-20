@@ -425,7 +425,7 @@ private struct CodesList: View {
                         ForEach(section.rows) { row in
                             VStack(alignment: .leading, spacing: Spacing.headerGap) {
                                 NavigationLink(value: VaultRoute.item(row.id)) { ItemRow(row: row, loader: coordinator.container.faviconLoader).equatable() }
-                                CodeValue(row: row, vault: vault, codes: session.codes)
+                                CodeValue(row: row, vault: vault, codes: session.codes, slot: session.codes.slot(for: row.id))
                             }
                             .onAppear { session.visibility.update(row.id, visible: true) }
                             .onDisappear { session.visibility.update(row.id, visible: false) }
@@ -462,7 +462,13 @@ private struct CodeTracking: View {
                 guard !Task.isCancelled else { return }
                 codes.setVisible(phase == .active, items: items)
             }
-            .onChange(of: phase) { _, phase in codes.setVisible(phase == .active, items: items) }
+            // `.inactive` (Control Center, a Face ID prompt) keeps the codes: clearing them there
+            // blanked every row and regenerated them all on return. The privacy cover and
+            // auto-lock already protect a backgrounded app.
+            .onChange(of: phase) { _, phase in
+                guard phase != .inactive else { return }
+                codes.setVisible(phase == .active, items: items)
+            }
             .onDisappear { visibility.reset(); codes.stop() }
     }
 }
@@ -470,17 +476,19 @@ private struct CodeTracking: View {
 private struct CodeValue: View {
     let row: ItemListRow
     let vault: VaultBrowserViewModel
-    @ObservedObject var codes: TOTPCodesViewModel
+    /// Not observed: a new code for another row must not redraw this one. `slot` is.
+    let codes: TOTPCodesViewModel
+    let slot: TOTPCodeSlot
 
     var body: some View {
         if !row.permissions.viewSecrets {
             Label(ItemPermissions.hiddenSecretsReason, systemImage: "eye.slash").font(.footnote).foregroundStyle(.secondary)
         } else if row.item.reprompt != 0 {
             Label("Open the item and verify to see its code", systemImage: "lock").font(.footnote).foregroundStyle(.secondary)
-        } else if codes.states[row.id] == .unavailable {
+        } else if slot.state == .unavailable {
             Label("Code unavailable. Edit the login to enter its setup key again.", systemImage: "exclamationmark.triangle")
                 .font(.footnote).foregroundStyle(.secondary)
-        } else if let state = codes.states[row.id] {
+        } else if let state = slot.state {
             TOTPCodeRowView(itemId: row.id, name: row.name, state: state, showsName: false, showsCountdown: true,
                             currentCopyValue: { await codes.currentCopyValue(for: row.id) },
                             onCopy: { vault.copy($0, label: VaultMenuAction.code.copiedLabel, itemID: row.id) })

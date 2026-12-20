@@ -1,0 +1,102 @@
+import XCTest
+@testable import VaultPass
+
+/// The encrypted icon cache: icons survive a relaunch, files name no site, and sign-out
+/// leaves nothing behind.
+final class FaviconDiskCacheTests: XCTestCase {
+    private var directory: URL!
+    private let keychain = EphemeralKeychain()
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("icons-" + UUID().uuidString, isDirectory: true)
+    }
+
+    override func tearDownWithError() throws {
+        if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
+    }
+
+    private func makeCache() -> FaviconDiskCache { FaviconDiskCache(keychain: keychain, directory: directory) }
+    private let png = Data("a small icon".utf8)
+    private let server = "https://vault.example.org/icons"
+
+    func testAnIconSurvivesANewInstance() {
+        makeCache().write(png, host: "github.com", server: server)
+        XCTAssertEqual(makeCache().read(host: "github.com", server: server), png, "a relaunch reads the saved icon")
+    }
+
+    func testFilesNameNoSiteAndHoldNoPlainIcon() throws {
+        makeCache().write(png, host: "github.com", server: server)
+        let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        XCTAssertEqual(files.count, 1)
+        XCTAssertFalse(files[0].contains("github"), "the file name must not reveal the site")
+        let stored = try Data(contentsOf: directory.appendingPathComponent(files[0]))
+        XCTAssertNil(stored.range(of: png), "the icon is stored sealed")
+    }
+
+    func testAnIconBelongsToItsServerAndHost() {
+        let cache = makeCache()
+        cache.write(png, host: "github.com", server: server)
+        XCTAssertNil(cache.read(host: "github.com", server: "https://other.example/icons"))
+        XCTAssertNil(cache.read(host: "gitlab.com", server: server))
+    }
+
+    func testClearRemovesEveryFileAndTheKey() throws {
+        let cache = makeCache()
+        cache.write(png, host: "github.com", server: server)
+        cache.clear()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        XCTAssertThrowsError(try keychain.read(key: FaviconDiskCache.keychainKey))
+        XCTAssertNil(makeCache().read(host: "github.com", server: server))
+    }
+
+    func testAnExpiredIconIsDropped() {
+        let cache = makeCache()
+        cache.write(png, host: "github.com", server: server)
+        XCTAssertNil(cache.read(host: "github.com", server: server, now: Date().addingTimeInterval(FaviconDiskCache.lifetime + 60)))
+        XCTAssertNil(cache.read(host: "github.com", server: server), "and its file is gone")
+    }
+
+    func testNothingIsReadBeforeAKeyExists() {
+        XCTAssertNil(makeCache().read(host: "github.com", server: server))
+        XCTAssertThrowsError(try keychain.read(key: FaviconDiskCache.keychainKey), "reading creates no key")
+    }
+}
+
+/// When the loader keeps or deletes the saved icons.
+final class FaviconLoaderDiskLifecycleTests: XCTestCase {
+    private let server = ServerEnvironment(base: URL(string: "https://vault.example.org")!)
+
+    private func makeDisk() -> (FaviconDiskCache, URL) {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("icons-" + UUID().uuidString, isDirectory: true)
+        return (FaviconDiskCache(keychain: EphemeralKeychain(), directory: directory), directory)
+    }
+
+    private func seed(_ disk: FaviconDiskCache) -> String {
+        let base = FaviconLoader.iconsBase(for: server)!.absoluteString
+        disk.write(Data("icon".utf8), host: "github.com", server: base)
+        return base
+    }
+
+    func testTheFirstServerOfALaunchAndALockKeepTheSavedIcons() async {
+        let (disk, directory) = makeDisk()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let base = seed(disk)
+        let loader = FaviconLoader(disk: disk)
+        await loader.setServer(server)
+        await loader.clearCache()
+        XCTAssertNotNil(disk.read(host: "github.com", server: base), "a launch and a lock keep the icons")
+    }
+
+    func testSignOutAndAnotherServerDeleteThem() async {
+        let (disk, directory) = makeDisk()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var base = seed(disk)
+        let loader = FaviconLoader(disk: disk)
+        await loader.setServer(server)
+        await loader.setServer(ServerEnvironment(base: URL(string: "https://other.example.org")!))
+        XCTAssertNil(disk.read(host: "github.com", server: base), "another server deletes them")
+        base = seed(disk)
+        await loader.clearSavedIcons()
+        XCTAssertNil(disk.read(host: "github.com", server: base), "sign-out deletes them")
+    }
+}

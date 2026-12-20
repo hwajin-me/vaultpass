@@ -38,10 +38,19 @@
     let host = null, ui = null, guard = null;
     let shownAt = 0, trusted = false, frame = 0, working = false;
 
+    // Longer than any Face ID wait background.js allows: an answer that never comes (iOS ended
+    // the extension's worker) must not leave "Opening VaultPass…" and a dead icon behind.
+    const ASK_LIMIT = 90000;
     function ask(op, extra = {}) {
-        return browser.runtime.sendMessage(Object.assign({type: 'vaultpass.inline', op}, extra))
+        let timer = 0;
+        const late = new Promise(resolve => { timer = setTimeout(() => resolve({status: 'failed'}), ASK_LIMIT); });
+        const answer = browser.runtime.sendMessage(Object.assign({type: 'vaultpass.inline', op}, extra))
             .then(reply => reply && typeof reply === 'object' ? reply : {status: 'failed'}, () => ({status: 'failed'}));
+        return Promise.race([answer, late]).finally(() => clearTimeout(timer));
     }
+
+    /** Still the focused element of its own document or shadow root. */
+    function hasFocus(el) { return !!el?.isConnected && el.getRootNode().activeElement === el; }
 
     /* A fill asks the page twice, through this script (background.js `answered`): for its
        snapshot, then to fill the values VaultPass planned for it. The page script that answers
@@ -331,10 +340,45 @@
         ui.menu.style.top = top;
     }
 
+    // Placement runs every frame only for a short burst after something moved (scroll, resize,
+    // the keyboard, the field or list changing size), then a slow tick catches a page that moves
+    // the field without any event. A loop on every frame for as long as a field had focus cost
+    // battery on heavy pages and forced layout each frame.
+    let burstUntil = 0, tick = 0, sized = null, listening = false;
+    const BURST = 600, TICK = 300;
+    function nudge() { if (field) follow(); }
     function follow() {
-        cancelAnimationFrame(frame);
-        const step = () => { place(); if (host?.isConnected) frame = requestAnimationFrame(step); };
+        burstUntil = performance.now() + BURST;
+        if (frame) return;
+        const step = () => {
+            frame = 0;
+            place();
+            if (field && host?.isConnected && performance.now() < burstUntil) frame = requestAnimationFrame(step);
+        };
         frame = requestAnimationFrame(step);
+    }
+    function track(el) {
+        if (!listening) {
+            listening = true;
+            addEventListener('scroll', nudge, {capture: true, passive: true});
+            addEventListener('resize', nudge, {passive: true});
+            window.visualViewport?.addEventListener('scroll', nudge, {passive: true});
+            window.visualViewport?.addEventListener('resize', nudge, {passive: true});
+        }
+        sized?.disconnect();
+        if (typeof ResizeObserver === 'function') {
+            sized = new ResizeObserver(nudge);
+            sized.observe(el);
+            if (ui) sized.observe(ui.menu);
+        }
+        clearInterval(tick);
+        tick = setInterval(() => { if (field && host?.isConnected) place(); }, TICK);
+        follow();
+    }
+    function untrack() {
+        cancelAnimationFrame(frame); frame = 0;
+        clearInterval(tick); tick = 0;
+        sized?.disconnect(); sized = null;
     }
 
     function show(el) {
@@ -350,11 +394,11 @@
         guard?.disconnect();
         guard = new MutationObserver(() => { trusted = false; });
         guard.observe(host, {attributes: true});
-        follow();
+        track(el);
     }
 
     function hide() {
-        cancelAnimationFrame(frame);
+        untrack();
         guard?.disconnect(); guard = null;
         if (host?.isConnected) { try { host.hidePopover?.(); } catch {} host.remove(); }
         if (ui) { ui.menu.hidden = true; ui.menu.replaceChildren(); }
@@ -400,9 +444,11 @@
         if (working || !field) return;
         working = true;
         note(text('inlineLoading', 'Opening VaultPass…'));
+        const asked = field, askedKind = kind;
         try {
             const reply = await ask('open', {kind});
-            if (!field) return;
+            // Another field took focus meanwhile: these rows were for the one asked about.
+            if (!field || field !== asked) return;
             if (reply.status === 'ok' && Array.isArray(reply.items)) {
                 const rows = reply.items.map(row => {
                     const li = document.createElement('li');
@@ -435,9 +481,9 @@
                 shownAt = performance.now();
                 trusted = true;
             } else {
-                note(reply.status === 'empty' ? (kind === 'login' ? text('inlineEmpty', 'No VaultPass logins for this site') : text('inlineEmptyItems', 'Nothing saved in VaultPass fits this field'))
+                note(reply.status === 'empty' ? (askedKind === 'login' ? text('inlineEmpty', 'No VaultPass logins for this site') : text('inlineEmptyItems', 'Nothing saved in VaultPass fits this field'))
                     : reply.status === 'off' ? text('inlineOff', 'Turned off in VaultPass settings')
-                    : text('inlineFailed', 'VaultPass could not open. Try the VaultPass button in Safari.'));
+                    : text('inlineOpenFailed', 'VaultPass could not open. Try the VaultPass button in Safari.'));
             }
         } finally { working = false; }
     }
@@ -477,13 +523,15 @@
                                                                       : {item: row.id, kind: row.kind, confirmed}));
             // A card or ID number: VaultPass asks first, then the second tap confirms (`confirmChoice`).
             // Asked again too when a confirmation came too late (VaultPass forgets it after 30 s).
-            if (reply.status === 'confirm' && target?.isConnected) {
+            // Only back on the field the user is still in: a menu for a field they left would
+            // float over the page with nothing left to close it.
+            if (reply.status === 'confirm' && hasFocus(target)) {
                 show(target);
                 confirmChoice(row);
                 ui.menu.hidden = false;
                 return;
             }
-            if (reply.status !== 'ok' && target?.isConnected) {
+            if (reply.status !== 'ok' && hasFocus(target)) {
                 show(target);
                 note(text('inlineFailed', 'VaultPass could not fill this page. Try the VaultPass button in Safari.'));
             }
@@ -579,7 +627,7 @@
     document.addEventListener('focusin', focused, true);
     document.addEventListener('focusout', event => {
         const to = event.relatedTarget;
-        if (field && event.composedPath()[0] === field && to !== host) setTimeout(() => { if (document.activeElement !== field) hide(); }, 150);
+        if (field && event.composedPath()[0] === field && to !== host) setTimeout(() => { if (!hasFocus(field)) hide(); }, 150);
     }, true);
     window.addEventListener('pagehide', () => {
         hide(); state = 'unknown';

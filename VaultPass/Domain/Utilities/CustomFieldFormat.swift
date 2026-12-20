@@ -111,7 +111,7 @@ nonisolated enum CustomFieldFormat {
     /// throughout), Cisco `001a.2b3c.4d5e`, and bare `001A2B3C4D5E`.
     static func isMACAddress(_ value: String) -> Bool {
         let hex = "[0-9A-Fa-f]"
-        return ["^\(hex){2}([:-])\(hex){2}(\\1\(hex){2}){4}$", "^\(hex){4}\\.\(hex){4}\\.\(hex){4}$", "^\(hex){12}$"]
+        return ["^\(hex){2}([:-])\(hex){2}(\\1\(hex){2}){4}\\z", "^\(hex){4}\\.\(hex){4}\\.\(hex){4}\\z", "^\(hex){12}\\z"]
             .contains { value.range(of: $0, options: .regularExpression) != nil }
     }
 
@@ -122,7 +122,7 @@ nonisolated enum CustomFieldFormat {
     /// single typos and transpositions, and the table changes as countries join.
     static func isValidIBAN(_ value: String) -> Bool {
         let compact = compactIBAN(value)
-        guard compact.range(of: "^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$", options: .regularExpression) != nil else { return false }
+        guard compact.range(of: "^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}\\z", options: .regularExpression) != nil else { return false }
         var remainder = 0
         for character in compact.dropFirst(4) + compact.prefix(4) {
             // Letters stand for the two-digit numbers 10 (A) ... 35 (Z); the regex above
@@ -228,7 +228,7 @@ nonisolated enum CustomFieldFormat {
     /// integer digits are read as milliseconds: as seconds they would be past the year 5000,
     /// while JavaScript and Java write milliseconds. Dates beyond year 9999 are rejected.
     static func unixDate(_ value: String) -> Date? {
-        guard value.range(of: "^-?[0-9]{1,16}([.][0-9]+)?$", options: .regularExpression) != nil,
+        guard value.range(of: "^-?[0-9]{1,16}([.][0-9]+)?\\z", options: .regularExpression) != nil,
               var seconds = Double(value) else { return nil }
         let integerDigits = value.drop { $0 == "-" }.prefix { $0 != "." }.count
         if integerDigits >= 13 { seconds /= 1000 }
@@ -248,7 +248,7 @@ nonisolated enum CustomFieldFormat {
 
     /// Built once: the editor checks the value on every keystroke.
     private static let japaneseDatePattern = try? NSRegularExpression(
-        pattern: "^(明治|大正|昭和|平成|令和|[MTSHRmtshr])\\s*(元|[0-9]{1,2})\\s*(?:年|[./-])\\s*([0-9]{1,2})\\s*(?:月|[./-])\\s*([0-9]{1,2})\\s*日?$")
+        pattern: "^(明治|大正|昭和|平成|令和|[MTSHRmtshr])\\s*(元|[0-9]{1,2})\\s*(?:年|[./-])\\s*([0-9]{1,2})\\s*(?:月|[./-])\\s*([0-9]{1,2})\\s*日?\\z")
 
     /// The ISO `yyyy-MM-dd` form of a date typed as ISO or in a Japanese era
     /// (`令和6年5月1日`, `令和元年5月1日`, `R6.5.1`, `H31/4/30`); nil when it is neither, or when
@@ -289,9 +289,16 @@ nonisolated enum CustomFieldFormat {
         return formatter.string(from: date)
     }
 
-    private static func isoDate(_ value: String) -> Date? {
+    /// Built once: parsing runs on every keystroke and render. `DateFormatter` is thread-safe
+    /// for formatting and parsing, and this one is never mutated after creation.
+    nonisolated(unsafe) private static let isoDateFormatter: DateFormatter = {
         let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0); formatter.dateFormat = "yyyy-MM-dd"; formatter.isLenient = false
+        return formatter
+    }()
+
+    private static func isoDate(_ value: String) -> Date? {
+        let formatter = isoDateFormatter
         guard let date = formatter.date(from: value), formatter.string(from: date) == value else { return nil }
         return date
     }
@@ -332,9 +339,9 @@ nonisolated enum CustomFieldFormat {
     /// The provider a key's prefix points to, or nil when no known prefix matches.
     static func apiKeyProvider(_ value: String) -> String? {
         // Short prefixes that are also ordinary words need the full key shape as well.
-        if value.range(of: "^AKIA[A-Z0-9]{16}$", options: .regularExpression) != nil { return "AWS access key" }
-        if value.range(of: "^ASIA[A-Z0-9]{16}$", options: .regularExpression) != nil { return "AWS temporary access key" }
-        if value.range(of: "^SK[0-9a-fA-F]{32}$", options: .regularExpression) != nil { return "Twilio API key" }
+        if value.range(of: "^AKIA[A-Z0-9]{16}\\z", options: .regularExpression) != nil { return "AWS access key" }
+        if value.range(of: "^ASIA[A-Z0-9]{16}\\z", options: .regularExpression) != nil { return "AWS temporary access key" }
+        if value.range(of: "^SK[0-9a-fA-F]{32}\\z", options: .regularExpression) != nil { return "Twilio API key" }
         return apiKeyPrefixes.first { value.hasPrefix($0.prefix) && value.count > $0.prefix.count }?.provider
     }
 }
