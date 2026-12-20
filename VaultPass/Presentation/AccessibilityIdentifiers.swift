@@ -211,6 +211,7 @@ nonisolated enum AccessibilityID {
         static let includeNumberToggle = "generator.toggle.includeNumber"
         static let preview             = "generator.preview"
         static let refreshButton       = "generator.button.refresh"
+        static let revealToggle        = "generator.toggle.reveal"
         static let copyButton          = "generator.button.copy"
         static let useButton           = "generator.button.use"
         static let triggerButton       = "generator.button.trigger"

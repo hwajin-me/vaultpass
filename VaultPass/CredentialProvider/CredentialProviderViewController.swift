@@ -744,28 +744,22 @@ fileprivate struct CredentialPickerView: View {
                                 if let create { Button("Create New Login", action: create) }
                             }
                         }
-                        ForEach(model.ranked) { entry in
-                        let item = entry.item
-                        Button {
-                            // A login saved elsewhere is filled only after the user confirms it.
-                            if entry.reason.isUnmatched { unmatched = item } else { fill(item, false) }
-                        } label: {
-                            VStack(alignment: .leading) {
-                                HStack(spacing: Spacing.headerGap) {
-                                    Text(item.name).font(Typography.listTitle)
-                                    if item.isFavorite {
-                                        Image(systemName: "star.fill").font(Typography.listSubtitle)
-                                            .foregroundStyle(.yellow).accessibilityHidden(true)
-                                    }
-                                }
-                                Text(detail(entry)).font(Typography.listSubtitle).foregroundStyle(.secondary)
-                            }
+                        // Logins saved for this site first; the rest (found by search) under their own header.
+                        let suggested = model.ranked.filter { !$0.reason.isUnmatched }
+                        let others = model.ranked.filter { $0.reason.isUnmatched }
+                        if !suggested.isEmpty {
+                            Section("Suggested") { ForEach(suggested) { loginRow($0) } }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(model.registersPasskey ? "Add passkey to" : "Fill") \(item.name)\(item.isFavorite ? ", favorite" : ""), \(detail(entry))")
+                        if !others.isEmpty {
+                            Section("Other Logins") { ForEach(others) { loginRow($0) } }
                         }
                     }
+                    #if os(iOS)
+                    // At the top, where the eye already is: a bottom search bar left the sheet empty.
+                    .searchable(text: $model.search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search logins")
+                    #else
                     .searchable(text: $model.search, prompt: "Search logins")
+                    #endif
                     .searchSuggestions {
                         if model.search.isEmpty && !model.recentSearches.isEmpty {
                             Section("Recent Searches") {
@@ -811,7 +805,11 @@ fileprivate struct CredentialPickerView: View {
                     unlockPanel
                 }
             }
-            .navigationTitle("VaultPass AutoFill")
+            .navigationTitle("VaultPass")
+            #if os(iOS)
+            // Inline: a large title took a fifth of a sheet that shows a handful of rows.
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
                     .disabled(confirmation != nil && model.unlocked && model.busy) }
@@ -823,6 +821,36 @@ fileprivate struct CredentialPickerView: View {
         // Settings > Appearance as published by the app; one picker per request.
         .sharedInterfaceAppearance(reloadingOn: 0)
         .onDisappear { model.clear() }
+    }
+
+    private func loginRow(_ entry: LoginMatchRanking.Ranked) -> some View {
+        let item = entry.item
+        return Button {
+            // A login saved elsewhere is filled only after the user confirms it.
+            if entry.reason.isUnmatched { unmatched = item } else { fill(item, false) }
+        } label: {
+            HStack(spacing: Spacing.itemRowGap) {
+                Image(systemName: "key.fill")
+                    .font(Typography.listSubtitle)
+                    .foregroundStyle(.tint)
+                    .frame(width: Spacing.itemRowIconSize, height: Spacing.itemRowIconSize)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: Spacing.itemRowTextGap) {
+                    HStack(spacing: Spacing.headerGap) {
+                        Text(item.name).font(Typography.listTitle).lineLimit(1)
+                        if item.isFavorite {
+                            Image(systemName: "star.fill").font(Typography.listSubtitle)
+                                .foregroundStyle(.yellow).accessibilityHidden(true)
+                        }
+                    }
+                    Text(detail(entry)).font(Typography.listSubtitle).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: Spacing.none)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(model.registersPasskey ? "Add passkey to" : "Fill") \(item.name)\(item.isFavorite ? ", favorite" : ""), \(detail(entry))")
     }
 
     /// Locked: Touch ID or Face ID first, asked for as the sheet opens; the master password

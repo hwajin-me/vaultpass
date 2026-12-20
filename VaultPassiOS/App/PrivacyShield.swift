@@ -10,6 +10,10 @@ import UIKit
 /// - The auto-lock check runs before the cover goes away, so an expired vault never flashes.
 @MainActor
 final class PrivacyShield {
+    /// Settings > Passwords and Secrets > "Show VaultPass in the app switcher" (this device only,
+    /// off by default). On, the app switcher's snapshot shows the vault as it was left.
+    nonisolated static let showsContentKey = "privacy.showInAppSwitcher"
+
     /// Whether there is something to hide (an open vault).
     var isNeeded: () -> Bool = { false }
     /// Runs the auto-lock check; true when it locked the vault.
@@ -48,7 +52,9 @@ final class PrivacyShield {
     }
 
     private func reveal(_ scene: UIWindowScene?) {
-        guard let scene, windows[ObjectIdentifier(scene)] != nil else { return }
+        guard let scene else { return }
+        // Also without a cover (the app switcher opt-out): a vault that locks on return must
+        // still close its sheets, or a revealed password could stay above the lock screen.
         if beforeReveal() {
             // Open sheets belong to the vault that was just locked.
             for window in scene.windows { window.rootViewController?.dismiss(animated: false) }

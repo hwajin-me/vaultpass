@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- iPhone and iPad Safari: the VaultPass sheet is redesigned as a compact native list (system colours in
+  light and dark, no gradient): tap a login to fill it; logins with a one-time code have a small Code
+  button.
+- iPhone and iPad AutoFill: the login picker has an inline title, the search field at the top, and
+  suggested logins listed apart from the other logins.
+- iPhone and iPad: one-time code rings show the seconds left, as on the Mac.
+- iPhone and iPad: Settings > Passwords and Secrets > "Show VaultPass in the app switcher" (off by default)
+  shows the open vault in the app switcher instead of a cover. Sign-in screens stay covered.
+- The password generator shows the result first, large and colour-coded (digits blue, symbols orange),
+  with a coloured strength bar, a Password/Passphrase switch and the options grouped in a card. The value
+  shows every character at any text size, and a new value gets the full time before it hides again.
+- Codes list: a refresh no longer re-applies an unchanged selection, which could scroll the list back to
+  the selected code.
 - A login's "Sign in with" now shows in its Credentials card under the username and password, with the
   provider's logo, its name and the account, as 1Password shows it. This covers VaultPass's own link to
   another login and "sign in with" sections imported from 1Password, which no longer show as a separate

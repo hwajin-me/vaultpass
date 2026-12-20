@@ -23,6 +23,9 @@
   "fill": {
     "message": "로그인 입력"
   },
+  "codeShort": {
+    "message": "코드"
+  },
   "code": {
     "message": "일회용 코드 입력"
   },

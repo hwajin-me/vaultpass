@@ -23,6 +23,9 @@
   "fill": {
     "message": "Fill login"
   },
+  "codeShort": {
+    "message": "Code"
+  },
   "code": {
     "message": "Fill one-time code"
   },

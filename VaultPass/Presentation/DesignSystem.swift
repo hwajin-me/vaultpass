@@ -68,6 +68,8 @@ enum Typography {
 
     /// Status banner text (e.g. "This item is in Trash.") — slightly larger than utility/caption.
     static var bannerText: Font { InterfaceAppearance.font(.callout, points: 12) }
+    /// The password generator's result: large and fixed-width, so each character is distinct.
+    static var generatedValue: Font { InterfaceAppearance.font(.title3, points: 17, design: .monospaced) }
     /// The floating "Copied …" capsule: a step above banner text so it reads at a glance.
     static var copyNotice: Font { InterfaceAppearance.font(.body, points: 14, weight: .medium) }
 

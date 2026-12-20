@@ -160,6 +160,7 @@ private struct SecuritySettings: View {
     @ObservedObject var settings: SettingsSyncViewModel
     @State private var hasBiometrics = false
     @State private var neverLocks = false
+    @AppStorage(PrivacyShield.showsContentKey, store: AppDefaults.store) private var showsInAppSwitcher = false
 
     private var maximum: Int? { OrganizationPolicyState.shared.effective.maximumVaultTimeoutMinutes }
 
@@ -210,8 +211,11 @@ private struct SecuritySettings: View {
                         Text(SettingsDurationFormatter.string(seconds: $0)).tag($0)
                     }
                 }
+                Toggle("Show VaultPass in the app switcher", isOn: $showsInAppSwitcher)
             } header: { Text("Passwords and Secrets") } footer: {
-                Text("Items that ask for the master password again always stay hidden until you confirm it.")
+                Text(showsInAppSwitcher
+                     ? "The app switcher shows VaultPass as you left it, including any revealed passwords, and iOS keeps that picture on this device. Items that ask for the master password again always stay hidden until you confirm it."
+                     : "The app switcher shows a cover instead of your vault. Items that ask for the master password again always stay hidden until you confirm it.")
             }
             Section {
                 Toggle("Clear copied secrets", isOn: settings.binding(\.clearClipboardAutomatically))

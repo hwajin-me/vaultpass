@@ -150,23 +150,26 @@ function scanPage(query, focusIndex) {
     }
     $('more').hidden = matches.length <= limit;
     for (const row of matches.slice(list.children.length, limit)) {
+        // One compact row per login: the row itself fills; a small trailing button fills the
+        // one-time code when the login has one. Refused and other-site rows are not buttons.
         const item = element('li');
         list.append(item);
-        item.append(element('p', 'name', row.name));
         const username = query ? searchIndex.get(row).username : row.username;
-        if (username) item.append(element('p', 'detail', username));
-        if (row.refused || !row.matched) {
-            item.append(element('p', 'detail', text(row.refused || 'otherSite')));
-            continue;
+        const fillable = !row.refused && row.matched;
+        const main = element(fillable ? 'button' : 'div', 'row');
+        main.append(element('span', 'name', row.name));
+        const detail = fillable ? username : [username, text(row.refused || 'otherSite')].filter(Boolean).join(' · ');
+        if (detail) main.append(element('span', 'detail', detail));
+        item.append(main);
+        if (!fillable) { item.classList.add('inert'); continue; }
+        main.setAttribute('aria-label', `${text('fill')}: ${row.name}`);
+        main.addEventListener('click', () => run('fill', row.id));
+        if (row.code !== false) {
+            const code = element('button', 'code', text('codeShort'));
+            code.setAttribute('aria-label', `${text('code')}: ${row.name}`);
+            code.addEventListener('click', () => run('code', row.id));
+            item.append(code);
         }
-        const actions = element('div', 'actions');
-        for (const action of ['fill', 'code']) {
-            const button = element('button', '', text(action));
-            button.setAttribute('aria-label', `${text(action)}: ${row.name}`);
-            button.addEventListener('click', () => run(action, row.id));
-            actions.append(button);
-        }
-        item.append(actions);
     }
     if (focusIndex >= 0 && list.children[focusIndex]) {
         const next = list.children[focusIndex];

@@ -20,46 +20,38 @@ struct PasswordGeneratorView: View {
         visibleByDefault: AppDefaults.store.bool(forKey: SecretVisibility.defaultsKey))
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.rowHorizontal) {
+        VStack(alignment: .leading, spacing: Spacing.pageMargin) {
+            // The result first, large, as 1Password and Apple Passwords show it; the options
+            // that shape it follow.
+            previewCard
 
-            // Mode picker
             Picker("Mode", selection: $viewModel.mode) {
                 Text("Password").tag(PasswordGeneratorConfig.Mode.password)
                 Text("Passphrase").tag(PasswordGeneratorConfig.Mode.passphrase)
             }
-            .pickerStyle(.radioGroup)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityLabel("Mode")
             .accessibilityIdentifier(AccessibilityID.Generator.modePicker)
             // Says why some controls cannot go lower or be turned off.
             if let notice = viewModel.policyNotice {
                 InlineNotice(message: notice)
             }
 
-            Divider()
-
-            // Mode-specific controls
-            switch viewModel.mode {
-            case .password:
-                passwordControls
-            case .passphrase:
-                passphraseControls
+            VStack(alignment: .leading, spacing: Spacing.rowHorizontal) {
+                switch viewModel.mode {
+                case .password: passwordControls
+                case .passphrase: passphraseControls
+                }
             }
+            .padding(Spacing.rowHorizontal)
+            .modifier(CardBackground())
 
-            Divider()
-
-            // Preview area
-            previewArea
-            LabeledContent("Strength estimate", value: viewModel.strengthLabel)
-            ProgressView(value: viewModel.strengthFraction)
-                .accessibilityLabel("Estimated strength")
-                .accessibilityValue(viewModel.strengthLabel)
-
-            Divider()
-
-            // Action row
             actionRow
         }
         .onExitCommand { dismiss() }
-        .task(id: revealed) {
+        // Restarts on a new value too, so each value gets the full reveal window.
+        .task(id: RevealKey(revealed: revealed, value: viewModel.generatedValue)) {
             guard revealed,
                   let delay = SecretVisibility.autoHideDelay(visibleByDefault: visibleByDefault, timeout: revealTimeout)
             else { return }
@@ -91,6 +83,7 @@ struct PasswordGeneratorView: View {
             .accessibilityIdentifier(AccessibilityID.Generator.lengthSlider)
             Stepper("Length: \(viewModel.length) characters", value: $viewModel.length,
                     in: viewModel.minimumLength...PasswordGenerator.lengthRange.upperBound)
+            Divider()
 
             NativeToggle(title: "Uppercase (A–Z)", isOn: $viewModel.includeUppercase)
                 .disabled(isLastEnabledSet(\.includeUppercase) || viewModel.policy?.useUppercase == true)
@@ -119,6 +112,7 @@ struct PasswordGeneratorView: View {
             Stepper("Words: \(viewModel.wordCount)", value: $viewModel.wordCount,
                     in: viewModel.minimumWordCount...PasswordGenerator.wordCountRange.upperBound)
                 .accessibilityIdentifier(AccessibilityID.Generator.wordCountStepper)
+            Divider()
             LabeledContent("Separator") {
                 TextField("Separator", text: $viewModel.separator, prompt: Text("-"))
                     .labelsHidden()
@@ -137,37 +131,52 @@ struct PasswordGeneratorView: View {
 
     // MARK: - Preview
 
-    @ViewBuilder
-    private var previewArea: some View {
-        HStack {
-            if let error = viewModel.errorMessage {
-                InlineNotice(message: error, isError: true)
-            } else {
-                Text(revealed ? viewModel.generatedValue : "••••••••••••")
-                    .font(Typography.fieldValue.monospaced())
-                    .lineLimit(3)
-                    .privacySensitive()
-                    .accessibilityIdentifier(AccessibilityID.Generator.preview)
+    /// The generated value, colour-coded like 1Password (digits and symbols stand out from
+    /// letters, so a value read aloud or typed by hand is easier to check), with its strength.
+    private var previewCard: some View {
+        VStack(alignment: .leading, spacing: Spacing.rowHorizontal) {
+            HStack(alignment: .top, spacing: Spacing.headerGap) {
+                if let error = viewModel.errorMessage {
+                    InlineNotice(message: error, isError: true)
+                } else {
+                    Text(revealed ? GeneratedValueStyle.styled(viewModel.generatedValue) : AttributedString("••••••••••••"))
+                        .font(Typography.generatedValue)
+                        // Grows to show every character: the value must stay checkable by eye.
+                        .fixedSize(horizontal: false, vertical: true)
+                        .modifier(GeneratedValueSelection(revealed: revealed))
+                        .privacySensitive()
+                        .frame(maxWidth: .infinity, minHeight: ControlMetrics.generatorPreviewMinHeight, alignment: .leading)
+                        .accessibilityIdentifier(AccessibilityID.Generator.preview)
+                }
+                Toggle("Reveal generated value", systemImage: revealed ? "eye.slash" : "eye", isOn: $revealed)
+                    .toggleStyle(.button)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help(revealed ? "Hide" : "Show")
+                    .accessibilityIdentifier(AccessibilityID.Generator.revealToggle)
+                Button {
+                    viewModel.generate()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.borderless)
+                .help("Generate new")
+                .accessibilityLabel("Generate new password")
+                .accessibilityIdentifier(AccessibilityID.Generator.refreshButton)
             }
-            Spacer()
-            Toggle("Reveal generated value", systemImage: revealed ? "eye.slash" : "eye", isOn: $revealed)
-                .toggleStyle(.button)
-                #if os(macOS)
-                .labelStyle(.titleOnly)
-                #else
-                .labelStyle(.iconOnly)
-                #endif
-            Button {
-                viewModel.generate()
-            } label: {
-                Image(systemName: "arrow.clockwise")
+            VStack(alignment: .leading, spacing: Spacing.small) {
+                ProgressView(value: viewModel.strengthFraction)
+                    .tint(GeneratedValueStyle.strengthColor(viewModel.strengthFraction))
+                    .accessibilityLabel("Estimated strength")
+                    .accessibilityValue(viewModel.strengthLabel)
+                Text(viewModel.strengthLabel)
+                    .font(Typography.fieldLabel)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
-            .buttonStyle(.bordered)
-            .help("Generate new")
-            .accessibilityLabel("Generate new password")
-            .accessibilityIdentifier(AccessibilityID.Generator.refreshButton)
         }
-        .frame(minHeight: ControlMetrics.generatorPreviewMinHeight)
+        .padding(Spacing.rowHorizontal)
+        .modifier(CardBackground())
     }
 
     // MARK: - Actions
@@ -177,7 +186,7 @@ struct PasswordGeneratorView: View {
         Group {
             // Touch targets of at least 44 points on iOS.
             HStack {
-                Button("Copy") {
+                Button("Copy", systemImage: "doc.on.doc") {
                     viewModel.copyToClipboard()
                 }
                 .disabled(viewModel.errorMessage != nil)
@@ -232,5 +241,43 @@ extension EnvironmentValues {
     var randomnessProvider: (any RandomnessProvider)? {
         get { self[RandomnessProviderKey.self] }
         set { self[RandomnessProviderKey.self] = newValue }
+    }
+}
+
+// MARK: - Value styling
+
+/// Colours of the generated value and its strength. Letters keep the text colour; digits and
+/// symbols get the two accent colours 1Password uses, so 0/O and l/1 are easier to tell apart.
+enum GeneratedValueStyle {
+    static func styled(_ value: String) -> AttributedString {
+        var result = AttributedString()
+        for character in value {
+            var piece = AttributedString(String(character))
+            if character.isNumber { piece.foregroundColor = .blue }
+            else if !character.isLetter && !character.isWhitespace { piece.foregroundColor = .orange }
+            result.append(piece)
+        }
+        return result
+    }
+
+    /// Red, orange, then green as the estimate rises (same thresholds as `strengthLabel`).
+    static func strengthColor(_ fraction: Double) -> Color {
+        let bits = fraction * 128
+        return bits < 40 ? .red : bits < 60 ? .orange : bits < 80 ? .mint : .green
+    }
+}
+
+/// What restarts the auto-hide timer: revealing, or a new value while revealed.
+private struct RevealKey: Equatable {
+    let revealed: Bool
+    let value: String
+}
+
+/// Selectable only while revealed, so the bullets never go to the clipboard. The two branches
+/// have different types, hence a modifier rather than a ternary.
+private struct GeneratedValueSelection: ViewModifier {
+    let revealed: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if revealed { content.textSelection(.enabled) } else { content.textSelection(.disabled) }
     }
 }

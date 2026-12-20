@@ -27,12 +27,20 @@ struct CountdownRingView: View {
     private func ring(at date: Date) -> some View {
         let length = Double(max(1, period))
         let left = length - date.timeIntervalSince1970.truncatingRemainder(dividingBy: length)
+        let expiring = left <= Double(TOTPCode.warningSeconds)
         return ZStack {
             Circle().stroke(.quaternary, lineWidth: 3)
             Circle().trim(from: 0, to: left / length)
-                .stroke(left <= Double(TOTPCode.warningSeconds) ? Color.red : AccentStyle.text,
+                .stroke(expiring ? Color.red : AccentStyle.text,
                         style: StrokeStyle(lineWidth: 3, lineCap: .round))
                 .rotationEffect(.degrees(-90))
+            // The seconds left, as on the Mac; bold in the last seconds so the cue is not color alone.
+            Text("\(Int(left.rounded(.up)))")
+                .font(Typography.utility.monospacedDigit().weight(expiring ? .bold : .regular))
+                .foregroundStyle(expiring ? Color.red : Color.secondary)
+                .minimumScaleFactor(0.5)
+                .lineLimit(1)
+                .padding(3)
         }
         .accessibilityHidden(true)
     }

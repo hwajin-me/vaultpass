@@ -228,7 +228,9 @@ nonisolated struct WebVaultRequest {
                     guard case .login(let login) = item.content else { return nil }
                     // Reuse only this listing's ranking. Fill still checks the current URL independently.
                     let matched = ranked.reason.match != nil
+                    // `code`: the popup offers "Fill Code" only for logins that have one.
                     return ["id": item.id, "name": item.name, "username": login.username ?? "", "matched": matched,
+                            "code": item.hasTOTPSeed,
                             "refused": item.reprompt != 0 ? "reprompt" : item.hasUnreadableFields ? "unreadable" : ""]
                 }
                 return ["status": "unlocked", "items": rows]
