@@ -395,6 +395,12 @@ function fieldKinds() {
     assert.equal(bg.ask({type: 'other', op: 'open'}, top), undefined);
     assert.equal(bg.sent.length, 0);
 
+    // A document Safari no longer shows (mid-navigation) cannot ask for the new site's values.
+    bg = load({items: [{id: 'a', name: 'A'}]});
+    assert.equal((await bg.ask({type: 'vaultpass.inline', op: 'open', kind: 'login'}, {...top, url: 'https://old.test/login'})).status, 'failed');
+    assert.equal((await bg.ask({type: 'vaultpass.inline', op: 'fill', item: 'a', kind: 'login'}, {...top, url: 'https://old.test/login'})).status, 'failed');
+    assert.notEqual((await bg.ask({type: 'vaultpass.inline', op: 'open', kind: 'login'}, {...top, url: 'https://example.com/other'})).status, 'failed');
+
     // The setting: VaultPass's own answer only; no answer is a failure the page asks again.
     bg = load({enabled: false});
     assert.deepEqual({...await bg.ask({type: 'vaultpass.inline', op: 'state'}, top)}, {status: 'ok', enabled: false});

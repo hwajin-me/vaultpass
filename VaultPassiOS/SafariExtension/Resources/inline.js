@@ -49,17 +49,21 @@
        Not a message from the extension to the tab: Safari on iPhone drops those while this
        script's own question waits, so such a fill always failed there. */
     async function converse(reply) {
-        for (let turn = 0; reply.status === 'page' && turn < 2; turn++) {
-            let answer = null;
-            try {
-                const page = globalThis.__vaultpassPage;
-                answer = typeof page === 'function' ? await page({name: reply.name, payload: reply.payload}) : null;
-            } catch { answer = null; }
-            // The values are in the page now (or nowhere): this script keeps no copy.
-            if (reply.payload && typeof reply.payload === 'object') for (const key of Object.keys(reply.payload)) delete reply.payload[key];
-            reply = await ask('page', {ticket: reply.ticket, reply: answer && typeof answer === 'object' ? answer : null});
-        }
-        return reply.status === 'page' ? {status: 'failed'} : reply;
+        // The values are in the page now (or nowhere): this script keeps no copy, on every path.
+        const wipe = value => { if (value && typeof value === 'object') for (const key of Object.keys(value)) delete value[key]; };
+        try {
+            for (let turn = 0; reply.status === 'page' && turn < 2; turn++) {
+                let answer = null;
+                const payload = reply.payload;
+                try {
+                    const page = globalThis.__vaultpassPage;
+                    answer = typeof page === 'function' ? await page({name: reply.name, payload}) : null;
+                } catch { answer = null; }
+                finally { wipe(payload); }
+                reply = await ask('page', {ticket: reply.ticket, reply: answer && typeof answer === 'object' ? answer : null});
+            }
+            return reply.status === 'page' ? {status: 'failed'} : reply;
+        } finally { if (reply?.status === 'page') wipe(reply.payload); }
     }
 
     /* field-kind:start — the same text in vaultpass-page.js and the iOS inline.js

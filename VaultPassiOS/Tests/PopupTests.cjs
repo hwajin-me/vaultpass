@@ -85,7 +85,7 @@ test('paging a 10,000-login search only visits the next page', async () => {
     ui.more.click();
     assert.equal(ui.items.children.length, 100);
     assert.ok(reads <= 50, 'at most one username read per new row');
-    assert.equal(ui.items.children[99].children[1].textContent, 'fixture');
+    assert.equal(ui.items.children[99].children[0].children[1].textContent, 'fixture');
 });
 
 test('a search entered before the initial listing arrives is preserved', async () => {
@@ -99,7 +99,7 @@ test('a search entered before the initial listing arrives is preserved', async (
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(ui.search.value, 'Example 50');
     assert.equal(ui.items.children.length, 1);
-    assert.equal(ui.items.children[0].children[0].textContent, 'Example 50');
+    assert.equal(ui.items.children[0].children[0].children[0].textContent, 'Example 50');
 });
 
 test('a locked response clears a query entered during loading', async () => {
@@ -162,14 +162,14 @@ test('unlock after locking does not wait for a superseded fill', async () => {
         if (action === 'lock') return {status: 'locked'};
         return {items: [{id: '1', name: action, matched: true}]};
     }}});
-    const fill = ui.items.children[0].children.at(-1).children[0].click();
+    const fill = ui.items.children[0].children[0].click();
     await new Promise(resolve => setImmediate(resolve));
     await ui.lock.click();
     await ui.unlock.click();
     finish({status: 'locked'});
     await fill;
     assert.deepEqual(calls, ['list', 'fill', 'lock', 'unlock']);
-    assert.equal(ui.items.children[0].children[0].textContent, 'unlock');
+    assert.equal(ui.items.children[0].children[0].children[0].textContent, 'unlock');
 });
 
 async function waitForScan(ui) {
@@ -200,7 +200,7 @@ test('refining a large search reuses normalized names until lock', async () => {
     ui.search.value = 'example 9875';
     ui.search.input();
     await waitForScan(ui);
-    assert.equal(ui.items.children[0].children[0].textContent, 'Example 9875');
+    assert.equal(ui.items.children[0].children[0].children[0].textContent, 'Example 9875');
     assert.equal(reads, 0);
     await ui.lock.click();
     items[9876].name = 'Renamed';
@@ -208,7 +208,7 @@ test('refining a large search reuses normalized names until lock', async () => {
     ui.search.value = 'renamed';
     ui.search.input();
     await waitForScan(ui);
-    assert.equal(ui.items.children[0].children[0].textContent, 'Renamed');
+    assert.equal(ui.items.children[0].children[0].children[0].textContent, 'Renamed');
 });
 
 test('a busy reply keeps the current page and action buttons mounted', async () => {
@@ -217,7 +217,7 @@ test('a busy reply keeps the current page and action buttons mounted', async () 
         action === 'list' ? {items} : {status: 'busy'}}});
     ui.more.click();
     const row = ui.items.children[50];
-    await row.children.at(-1).children[0].click();
+    await row.children[0].click();
     assert.equal(ui.status.textContent, 'busy');
     assert.equal(ui.items.children.length, 75);
     assert.equal(ui.items.children[50], row);

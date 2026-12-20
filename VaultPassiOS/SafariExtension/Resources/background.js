@@ -194,13 +194,24 @@ async function fill(at, item, kind, confirmed, field, automatic = false) {
 
 /** The page's answer to a fill's question (`question`): the snapshot goes to the native plan, whose
     values the page is then asked to fill; the fill's own answer ends it. */
+/** Largest page answer passed to VaultPass (characters of JSON). */
+const MAX_PAGE_REPLY = 256 * 1024;
+
+/** A question this tab has not answered yet, and still may. */
+function waiting(tab) {
+    const job = questions.get(tab);
+    return !!job && Date.now() - job.asked <= PAGE_LIFETIME;
+}
+
 async function answered(at, message) {
     const job = questions.get(at.tab);
     // One answer per ticket, in time, from the site VaultPass asked (Safari's address of the tab now).
     if (!job || job.ticket !== message.ticket) return {status: 'failed'};
     questions.delete(at.tab);
     if (Date.now() - job.asked > PAGE_LIFETIME || at.origin !== job.at.origin) return {status: 'failed'};
-    const reply = message.reply && typeof message.reply === 'object' && !Array.isArray(message.reply) ? message.reply : null;
+    let reply = message.reply && typeof message.reply === 'object' && !Array.isArray(message.reply) ? message.reply : null;
+    // The page builds the snapshot from its own DOM: a bloated one is refused, not forwarded.
+    try { if (reply && JSON.stringify(reply).length > MAX_PAGE_REPLY) reply = null; } catch { reply = null; }
     if (job.stage === 'snapshot') {
         if (!reply) return {status: 'failed'};
         const field = job.field ? {field: job.field} : {};
@@ -243,6 +254,13 @@ async function handle(message, sender) {
         return reply.status === 'ok' ? {status: 'ok', enabled: reply.enabled === true} : {status: 'failed'};
     }
     const at = await page(sender.tab.id);
+    // The document that asked must be the one Safari shows: during a navigation an old page's
+    // script can still ask, and must never receive the new site's values.
+    if (['fill', 'step', 'page', 'open'].includes(message.op) && typeof sender.url === 'string') {
+        let origin = null;
+        try { origin = new URL(sender.url).origin; } catch { origin = null; }
+        if (origin !== at.origin) return {status: 'failed'};
+    }
     // Asked by every page load: answered from memory, without the native side, unless a step waits.
     if (message.op === 'pending') {
         const step = stepFor(at);
@@ -258,6 +276,8 @@ async function handle(message, sender) {
         // Rechecked for every action: turning the setting off takes effect at once.
         if (!(await enabled())) { steps.delete(at.tab); return {status: 'off'}; }
         if (message.op === 'open' && Object.hasOwn(LISTS, message.kind)) return await open(at, message.kind);
+        // One fill at a time per tab: a second would replace the first one's question.
+        if ((message.op === 'step' || message.op === 'fill') && waiting(at.tab)) return {status: 'busy'};
         if (message.op === 'step') return await nextStep(at);
         if (message.op === 'page' && typeof message.ticket === 'string' && message.ticket.length <= 64) return await answered(at, message);
         if (message.op === 'fill' && typeof message.item === 'string' && message.item.length <= 128 && KINDS.has(message.kind)) {
