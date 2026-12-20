@@ -25,11 +25,11 @@ final class VaultBrowserViewModelSyncStatusTests: XCTestCase {
             isOrganization: false, reason: "unsupportedCipherType(99)", failedFieldNames: [])
         for issue in [partial, unsupported] {
             sut.recordSyncResult(SyncResult(decryptionFailures: [issue], syncedAt: Date(), totalCiphers: 1, failedDecryptionCount: 0))
-            XCTAssertTrue(sut.hasSyncIssues)
+            XCTAssertFalse(sut.syncAlerts.isEmpty)
             XCTAssertEqual(sut.decryptionFailures, [issue])
             XCTAssertEqual(sut.unsupportedCipherCount, issue == unsupported ? 1 : 0)
             sut.clear()
-            XCTAssertFalse(sut.hasSyncIssues)
+            XCTAssertTrue(sut.syncAlerts.isEmpty)
             XCTAssertTrue(sut.decryptionFailures.isEmpty)
             XCTAssertEqual(sut.unsupportedCipherCount, 0)
         }
@@ -178,12 +178,12 @@ final class VaultBrowserViewModelSyncStatusTests: XCTestCase {
         XCTAssertFalse(sut.isReadOnly)
         XCTAssertEqual(sut.lastSyncedAt, date)
         XCTAssertEqual(sut.pendingPasskeyIssues, [issue])
-        XCTAssertTrue(sut.hasSyncIssues)
+        XCTAssertFalse(sut.syncAlerts.isEmpty)
         sut.discardSyncIssueAction = { _ in }
         await sut.discardSyncIssue(issue.id)
         XCTAssertTrue(sut.pendingPasskeyIssues.isEmpty)
         sut.recordSyncResult(SyncResult(syncedAt: date, totalCiphers: 3, failedDecryptionCount: 0))
-        XCTAssertFalse(sut.hasSyncIssues)
+        XCTAssertTrue(sut.syncAlerts.isEmpty)
     }
 
     func testSearchDebounceKeepsLatestQuery() async throws {

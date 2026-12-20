@@ -535,6 +535,80 @@ final class VaultJourneyTests: XCTestCase {
         shoot("generator")
     }
 
+    /// Sync problems live in Settings: the tab carries a badge, Home no banner.
+    func testSyncProblemIsBadgedAndExplainedInSettings() {
+        launch("--ui-test-vault", "--ui-test-sync-problem")
+        let settings = app.tabBars.buttons["Settings"]
+        expect(settings, "Settings tab")
+        shoot("sync-problem-home")
+        settings.tap()
+        let attention = app.descendants(matching: .any)["settings.syncAttention"].firstMatch
+        expect(attention, "Attention row")
+        shoot("sync-problem-settings")
+        attention.tap()
+        expect(app.staticTexts["Needs Attention"], "Problems section")
+        XCTAssertTrue(app.buttons["Reconnect"].exists)
+        XCTAssertTrue(app.buttons["Discard…"].exists)
+        shoot("sync-problem-details")
+    }
+
+    func testLinkedSignInLayoutFolderIconAndNeverLock() {
+        launch("--ui-test-vault", "--ui-test-sign-in-link")
+        let work = app.staticTexts["Work"].firstMatch
+        if !work.waitForExistence(timeout: 5) || !work.isHittable { app.swipeUp() }
+        expect(work, "Folder row")
+        work.press(forDuration: 1)
+        app.buttons["Change Icon…"].tap()
+        expect(app.navigationBars["Icon for Work"], "Icon picker")
+        shoot("folder-icon-picker")
+        app.buttons["briefcase"].firstMatch.tap()
+        expect(work, "Folder row again")
+        shoot("folder-icon-chosen")
+
+        app.tabBars.buttons["Items"].tap()
+        let item = app.staticTexts["Gamma No Seed"].firstMatch
+        expect(item, "Item with a linked sign-in")
+        item.tap()
+        let linked = app.buttons["item.signInAccount"].firstMatch
+        expect(linked, "Linked login")
+        XCTAssertTrue(linked.label.contains("Alpha Bank") && linked.label.contains("user-alpha"), linked.label)
+        shoot("linked-sign-in")
+        let change = app.buttons["item.changeOrder"].firstMatch
+        if !change.isHittable { app.swipeUp() }
+        change.tap()
+        expect(app.staticTexts["Credentials"].firstMatch, "Sections")
+        shoot("change-order")
+        let first = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Sign in with'")).matching(NSPredicate(format: "label BEGINSWITH 'Reorder'")).firstMatch
+        let handle = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder Credentials'")).firstMatch
+        expect(handle, "Reorder control")
+        handle.press(forDuration: 0.6, thenDragTo: first)
+        app.buttons["Done"].tap()
+        app.swipeDown()
+        let credentials = app.staticTexts["user-gamma"].firstMatch
+        expect(credentials, "Own credentials")
+        XCTAssertLessThan(credentials.frame.minY, linked.frame.minY, "The moved section comes first")
+        shoot("order-changed")
+        if !change.isHittable { app.swipeUp() }
+        change.tap()
+        let reset = app.buttons["Use Standard Order"]
+        for _ in 0..<3 where !reset.isHittable { app.swipeUp() }
+        reset.tap()
+        XCTAssertFalse(reset.isEnabled)
+        app.buttons["Done"].tap()
+        app.swipeDown()
+
+        app.tabBars.buttons["Settings"].tap()
+        app.staticTexts["Security"].firstMatch.tap()
+        let never = app.switches["settings.neverLock"].firstMatch
+        if !never.waitForExistence(timeout: 3) || !never.isHittable { app.swipeUp() }
+        never.switches.firstMatch.tap()
+        expect(app.alerts["Never lock this vault?"], "Confirmation")
+        shoot("never-lock-confirmation")
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertEqual(never.value as? String, "0")
+        shoot("never-lock-settings")
+    }
+
     func testHistorySyncIsSeparateAndOptIn() {
         launch("--ui-test-vault")
         let settings = app.tabBars.buttons["Settings"]

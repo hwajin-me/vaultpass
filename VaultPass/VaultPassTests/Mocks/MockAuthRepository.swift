@@ -109,6 +109,19 @@ final class MockAuthRepository: AuthRepository {
     var enableBiometricUnlockError: Error?
     var unlockWithBiometricsError: Error?
 
+    // MARK: - Never lock
+
+    var neverLockEnabled = false
+    var canUnlockAutomatically = false
+    var unlockAutomaticallyResult: Result<Account, Error> = .failure(AuthError.biometricItemNotFound)
+    private(set) var unlockAutomaticallyCount = 0
+    private(set) var pauseAutomaticUnlockCount = 0
+    func pauseAutomaticUnlock() throws { pauseAutomaticUnlockCount += 1; canUnlockAutomatically = false }
+    func unlockAutomatically() async throws -> Account {
+        unlockAutomaticallyCount += 1
+        return try unlockAutomaticallyResult.get()
+    }
+
     var deviceBiometricCapable: Bool { stubbedDeviceBiometricCapable }
     var biometricUnlockAvailable: Bool { stubbedBiometricUnlockAvailable }
 

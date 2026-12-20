@@ -117,6 +117,10 @@ struct ItemDetailView: View {
 
     private var compactHeight: Bool { paneSize.height < ControlMetrics.mainWindowMinHeight }
 
+    @State private var arrangesLayout = false
+    @State private var offersPasskeySetup = false
+    @Environment(\.isReviewDemo) private var isReviewDemo
+
     var body: some View {
         if let item {
             Form {
@@ -140,14 +144,9 @@ struct ItemDetailView: View {
                             Button("Verify…") { onVerify?(item, {}) }
                         }
                     }
-                    signInSection(for: item)
-                    relatedItemsSection(for: item)
-                    typeDetailView(for: item)
-                    if let attachmentError { InlineNotice(message: attachmentError, isError: true) }
-                    attachmentsSection(for: item)
-                    ItemHistorySection(item: item, hasChangeHistory: itemHistory != nil,
-                                       onShowPasswordHistory: { openPasswordHistory(for: item) },
-                                       onShowChangeHistory: { openHistory(for: item) })
+                    ForEach(DetailLayout.parts(for: item.displayType, in: ItemArrangement.shared.orders), id: \.self) { part in
+                        section(part, for: item)
+                    }
 
                     // A section footer, not a row: page metadata under the last card, not a card
                     // of its own.
@@ -184,6 +183,11 @@ struct ItemDetailView: View {
             #endif
             .onGeometryChange(for: CGSize.self) { $0.size } action: { paneSize = $0 }
             .onChange(of: item.id) { _, _ in iconError = nil }
+            .task(id: LoginDetailView.PasskeyOfferKey(item: item, revision: itemsRevision)) {
+                offersPasskeySetup = !isReviewDemo
+                    && LoginDetailView.computePasskeyOffer(item: item, relatedItems: metadataItems)
+            }
+            .sheet(isPresented: $arrangesLayout) { DetailLayoutSheet(type: item.displayType) }
             .onDisappear {
                 iconError = nil
             }
@@ -334,6 +338,7 @@ struct ItemDetailView: View {
         return ItemLabelKind.labels(
             for: item, typeName: type.0, typeSymbol: type.1,
             folderName: item.folderId.flatMap { id in folders.first { $0.id == id }?.name },
+            folderSymbol: item.folderId.map(ItemArrangement.shared.folderSymbol),
             organizationName: item.organizationId.flatMap { id in organizations.first { $0.id == id }?.name },
             collectionNames: collections.filter { item.collectionIds.contains($0.id) }.map(\.name),
             permissions: permissions(for: item))
@@ -369,6 +374,13 @@ struct ItemDetailView: View {
             .lineLimit(1)
             .accessibilityElement(children: .combine)
             Spacer(minLength: Spacing.headerGap)
+            if ItemArrangement.shared.canEdit {
+                Button("Change Order…", systemImage: "arrow.up.arrow.down") { arrangesLayout = true }
+                    .buttonStyle(.borderless)
+                    .font(Typography.utility)
+                    .help("Change the order of the sections and fields")
+                    .accessibilityIdentifier(AccessibilityID.Settings.changeOrder)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -544,11 +556,10 @@ struct ItemDetailView: View {
                     if let target = metadataIndex.itemsByID[targetID],
                        case .login(let login) = target.content,
                        (try? metadata.resolveSignInChain(itemID: item.id, metadata: metadataIndex.metadata)) != nil {
-                        HStack {
-                            if let icon = (metadataIndex.metadata[target.id] ?? target.itemMetadata).icon {
-                                ItemMetadataIcon(icon: icon, load: loadMetadataIcon, item: target)
-                            }
-                            Label(target.name, systemImage: "key.fill").font(Typography.fieldValue)
+                        // The account is shown only where the fields below may be shown, too.
+                        SignInAccountRow(target: target, account: target.reprompt == 0 ? login.username : nil,
+                                         faviconLoader: faviconLoader, loadMetadataIcon: loadMetadataIcon) {
+                            onSelectRelated?(target)
                         }
                         if target.reprompt == 0 {
                             // The linked item's own rules apply, not this item's: an organization
@@ -565,20 +576,23 @@ struct ItemDetailView: View {
                         } else {
                             Text("Open this item to verify access before copying credentials.").font(Typography.utility)
                         }
-                        HStack {
-                            Button("Open \(target.name)") { onSelectRelated?(target) }
-                            if let website = SignInProviders.website(of: target) {
-                                Link("Open Website", destination: website)
-                            }
+                        if let website = SignInProviders.website(of: target) {
+                            Link("Open Website", destination: website)
                         }
                     } else {
                         Label("Linked login is missing or contains a cycle.", systemImage: "exclamationmark.triangle")
                             .font(Typography.bannerText)
                     }
                 } else {
-                    if let url = SignInProviders.website(for: provider) {
-                        Link("Sign in with \(provider)", destination: url)
-                    } else { Text("Sign in with \(provider)").font(Typography.fieldValue) }
+                    let url = SignInProviders.website(for: provider)
+                    HStack(spacing: Spacing.itemRowGap) {
+                        if let host = url?.host() {
+                            FaviconView(domain: host, itemType: .login, loader: faviconLoader, size: ControlMetrics.signInLogo)
+                                .accessibilityHidden(true)
+                        }
+                        if let url { Link("Sign in with \(provider)", destination: url) }
+                        else { Text("Sign in with \(provider)").font(Typography.fieldValue) }
+                    }
                 }
             }
         }
@@ -593,17 +607,34 @@ struct ItemDetailView: View {
     }
 
     @ViewBuilder
-    private func typeDetailView(for item: VaultItem) -> some View {
+    private func section(_ part: DetailPart, for item: VaultItem) -> some View {
+        switch part {
+        case .signIn: signInSection(for: item)
+        case .related: relatedItemsSection(for: item)
+        case .attachments:
+            if let attachmentError { InlineNotice(message: attachmentError, isError: true) }
+            attachmentsSection(for: item)
+        case .history:
+            ItemHistorySection(item: item, hasChangeHistory: itemHistory != nil,
+                               onShowPasswordHistory: { openPasswordHistory(for: item) },
+                               onShowChangeHistory: { openHistory(for: item) })
+        default: typeDetailView(for: item, part: part)
+        }
+    }
+
+    @ViewBuilder
+    private func typeDetailView(for item: VaultItem, part: DetailPart) -> some View {
         switch item.content {
-        case .login(let l):      LoginDetailView(passkeyAlias: passkeyAlias, renamePasskeyAlias: renamePasskeyAlias, item: item, login: l, onCopy: onCopy, makeCodesViewModel: makeCodesViewModel, relatedItems: metadataItems, itemsRevision: itemsRevision, removePasskey: { credentialID in
+        case .login(let l):      LoginDetailView(passkeyAlias: passkeyAlias, renamePasskeyAlias: renamePasskeyAlias, item: item, login: l, onCopy: onCopy, makeCodesViewModel: makeCodesViewModel,
+            removePasskey: { credentialID in
             guard let useCase = makeEditViewModel(item).removePasskeyUseCase else { throw PasskeyError.invalidRequest }
             try await useCase.execute(itemId: item.id, credentialId: credentialID)
             onAttachmentsChanged?()
-        })
-        case .card(let c):       CardDetailView(item: item, card: c, onCopy: onCopy)
-        case .identity(let i):   IdentityDetailView(item: item, identity: i, onCopy: onCopy)
-        case .secureNote(let n): SecureNoteDetailView(item: item, secureNote: n, onCopy: onCopy)
-        case .sshKey(let k):     SSHKeyDetailView(item: item, sshKey: k, onCopy: onCopy)
+        }, offersPasskeySetup: offersPasskeySetup, parts: [part])
+        case .card(let c):       CardDetailView(item: item, card: c, onCopy: onCopy, parts: [part])
+        case .identity(let i):   IdentityDetailView(item: item, identity: i, onCopy: onCopy, parts: [part])
+        case .secureNote(let n): SecureNoteDetailView(item: item, secureNote: n, onCopy: onCopy, parts: [part])
+        case .sshKey(let k):     SSHKeyDetailView(item: item, sshKey: k, onCopy: onCopy, parts: [part])
         }
     }
 }

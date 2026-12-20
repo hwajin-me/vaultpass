@@ -132,11 +132,13 @@ extension AuthRepositoryImpl {
     /// stay on purpose: they protect the next sign-in to the same account.
     private static let accountEntrySuffixes = ["accessToken", "refreshToken", "encUserKey", "kdfParams",
                                                "email", "name", "serverEnvironment", "biometricUnlock", "avatarColor",
-                                               AuthRepositoryImpl.passwordUnlockEntry]
+                                               AuthRepositoryImpl.passwordUnlockEntry,
+                                               AuthRepositoryImpl.neverLockEntry, AuthRepositoryImpl.neverLockKeyEntry]
 
     /// Deletes one account's entries and its place in the account list; returns the first failure.
     private func removeAccountEntries(_ userId: String, updatingList: Bool = true) -> Error? {
         var failure: Error?
+        if neverLockState?.userId == userId { neverLockState = nil }
         for suffix in Self.accountEntrySuffixes {
             do { try keychain.delete(key: KeychainKey.user(userId, suffix)) }
             catch KeychainError.itemNotFound { continue }

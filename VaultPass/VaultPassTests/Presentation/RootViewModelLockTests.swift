@@ -49,6 +49,33 @@ final class RootViewModelLockTests: XCTestCase {
         try await waitUntil { if case .vault = self.sut.screen { return false }; return true }
     }
 
+    // MARK: - Never lock
+
+    func testNeverLockIgnoresSystemEventsButNotALockByHand() async throws {
+        mockAuth.stubbedStoredAccount = stubAccount
+        mockAuth.neverLockEnabled = true
+        mockAuth.canUnlockAutomatically = true
+        sut.screen = .vault
+        for event in [SystemLockEvent.sleep, .screensaver, .screenLock, .userSwitch] { sut.lock(on: event) }
+        guard case .vault = sut.screen else { return XCTFail("A system event locked the vault") }
+
+        sut.lockVault()
+        try await waitUntil { self.sut.unlockVM != nil }
+        guard case .unlock = sut.screen else { return XCTFail("Expected the unlock screen") }
+        XCTAssertGreaterThan(mockAuth.pauseAutomaticUnlockCount, 0)
+        XCTAssertEqual(mockAuth.unlockAutomaticallyCount, 0, "A lock by hand must not open again by itself")
+    }
+
+    func testOrganizationTimeoutPolicyWinsOverNeverLock() {
+        mockAuth.neverLockEnabled = true
+        XCTAssertTrue(sut.neverLocks)
+        var policies = EffectivePolicies.none
+        policies.maximumVaultTimeoutMinutes = 15
+        OrganizationPolicyState.shared.update(policies)
+        defer { OrganizationPolicyState.shared.clear() }
+        XCTAssertFalse(sut.neverLocks)
+    }
+
     func testRepeatedLockKeepsSafariBlockedUntilVaultReopens() async throws {
         mockAuth.stubbedStoredAccount = stubAccount
         sut.screen = .vault

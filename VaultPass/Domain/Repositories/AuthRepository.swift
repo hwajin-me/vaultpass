@@ -113,11 +113,40 @@ protocol AuthRepository: AnyObject {
     /// - Returns: The unlocked `Account`.
     /// - Throws: `AuthError.biometricInvalidated` if biometric enrollment changed.
     func unlockWithBiometrics() async throws -> Account
+
+    // MARK: Never lock
+
+    /// "Never lock" is on for the active account on this device.
+    var neverLockEnabled: Bool { get }
+
+    /// The vault can open now without a prompt. False after a lock by hand, until the next unlock.
+    var canUnlockAutomatically: Bool { get }
+
+    /// Keeps the vault key on this device so nothing asks for it again, or deletes it.
+    /// Turning it on requires an unlocked vault.
+    func setNeverLock(_ enabled: Bool) async throws
+
+    /// Opens the vault with the kept key.
+    func unlockAutomatically() async throws -> Account
+
+    /// Deletes the kept key because the user locked the vault; the choice itself stays on.
+    func pauseAutomaticUnlock() throws
+
+    /// Keeps the key again after an unlock. Does nothing when "Never lock" is off.
+    func resumeAutomaticUnlock() async throws
 }
 
 extension AuthRepository {
     /// Test doubles and repositories without the interval never pause Touch ID.
     var biometricPausedForPassword: Bool { false }
+
+    /// Fixtures without "Never lock" always need an unlock.
+    var neverLockEnabled: Bool { false }
+    var canUnlockAutomatically: Bool { false }
+    func setNeverLock(_ enabled: Bool) async throws { throw AuthError.biometricUnavailable }
+    func unlockAutomatically() async throws -> Account { throw AuthError.biometricItemNotFound }
+    func pauseAutomaticUnlock() throws {}
+    func resumeAutomaticUnlock() async throws {}
 }
 
 // MARK: - Supporting types

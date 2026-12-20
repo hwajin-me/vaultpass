@@ -12,6 +12,8 @@ struct IdentityDetailView: View {
     let item:     VaultItem
     let identity: IdentityContent
     let onCopy:   (String) -> Void
+    /// The sections to show: `ItemDetailView` asks for one at a time, between its own sections.
+    var parts: [DetailPart]? = nil
 
     // MARK: - Section presence helpers
 
@@ -45,15 +47,17 @@ struct IdentityDetailView: View {
     }
 
     var body: some View {
-        Group {
-
+        ForEach(parts ?? DetailLayout.parts(for: .identity, in: ItemArrangement.shared.orders), id: \.self) { part in
+            switch part {
+            case .template:
                 if let template = item.template {
                     TemplateDetailSection(template: template, fields: identity.customFields, itemID: item.id, onCopy: onCopy,
                                           revision: item.revisionDate)
                 }
+            case .main:
                 if hasPersonalInfo {
                     ItemDetailSection("Name") {
-                        fieldRows([
+                        fieldRows(.main, [
                             ("Title",       identity.title),
                             ("First Name",  identity.firstName),
                             ("Middle Name", identity.middleName),
@@ -62,27 +66,27 @@ struct IdentityDetailView: View {
                         ])
                     }
                 }
-
+            case .identification:
                 if hasIDNumbers {
                     ItemDetailSection("Identification") {
-                        fieldRows([
+                        fieldRows(.identification, [
                             ("SSN",             identity.ssn),
                             ("Passport Number", identity.passportNumber),
                             ("License Number",  identity.licenseNumber),
                         ])
                     }
                 }
-
+            case .contact:
                 if hasContact {
                     ItemDetailSection("Contact") {
-                        fieldRows([
+                        fieldRows(.contact, [
                             ("Email",    identity.email),
                             ("Phone",    identity.phone),
                             ("Username", identity.username),
                         ])
                     }
                 }
-
+            case .address:
                 if hasAddress {
                     ItemDetailSection("Address") {
                         FieldRowView(label: "Formatted Address", value: identity.formattedAddress, itemId: item.id, isMultiLine: true, url: mapsURL, onCopy: onCopy)
@@ -92,7 +96,7 @@ struct IdentityDetailView: View {
                                        cacheKey: AddressLocationCache.key(itemID: item.id, revision: item.revisionDate,
                                                                           field: "identityAddress",
                                                                           address: identity.postalAddress.mapsQuery()))
-                        fieldRows([
+                        fieldRows(.address, [
                             ("Address 1",    identity.address1),
                             ("Address 2",    identity.address2),
                             ("Address 3",    identity.address3),
@@ -103,30 +107,33 @@ struct IdentityDetailView: View {
                         ])
                     }
                 }
-
+            case .notes:
                 if let notes = identity.notes, !notes.isEmpty {
                     ItemDetailSection("Notes") {
                         FieldRowView(label: "Notes", value: notes, itemId: item.id, isMultiLine: true, showsLabel: false, isSecret: true, onCopy: onCopy)
                     }
                 }
-
+            case .wifi:
                 // Wi-Fi details kept in custom fields (the Router / Wi-Fi template shows its own).
                 if item.template != .router, let network = WiFiNetwork(customFields: identity.customFields) {
                     WiFiNetworkSection(network: network, itemID: item.id)
                 }
-
+            case .custom:
                 // Ungrouped fields, then one section per custom field section.
                 CustomFieldGroupSections(fields: identity.customFields, itemId: item.id, content: item.content, onCopy: onCopy)
+            default: EmptyView()
             }
+        }
     }
 
     // MARK: - Private helpers
 
     /// Renders a sequence of optional field rows with dividers between present fields.
     @ViewBuilder
-    private func fieldRows(_ pairs: [(String, String?)]) -> some View {
+    private func fieldRows(_ part: DetailPart, _ pairs: [(String, String?)]) -> some View {
         // Filter to only present values first so dividers are placed correctly.
-        let present = pairs.filter { $0.1 != nil }
+        let order = DetailLayout.fields(for: .identity, in: part, orders: ItemArrangement.shared.orders)
+        let present = order.compactMap { name in pairs.first { $0.0 == name && $0.1 != nil } }
         ForEach(present.indices, id: \.self) { index in
             let (label, value) = present[index]
             if label == "Country", let raw = value {

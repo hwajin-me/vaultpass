@@ -93,6 +93,8 @@ final class UnlockViewModel: ObservableObject {
     /// Tracks whether the last biometric attempt failed with invalidation,
     /// so the enrollment prompt can show the re-enroll copy.
     private var lastBiometricInvalidated = false
+    /// One failed automatic unlock falls back to the normal prompts instead of looping.
+    private var automaticUnlockFailed = false
 
     // MARK: - Biometric context (LAAuthenticationView re-arming)
 
@@ -197,19 +199,30 @@ final class UnlockViewModel: ObservableObject {
         startBiometricAttempt(embedded: false) { [auth] _ in try await auth.unlockWithBiometrics() }
     }
 
+    /// "Never lock": opens the vault without asking. Returns false when the user must unlock.
+    /// Called as soon as the unlock screen's model exists, so it also works without a window.
+    @discardableResult
+    func unlockAutomaticallyIfAllowed() -> Bool {
+        guard !invalidated, !automaticUnlockFailed, !unlockInProgress, biometricTask == nil,
+              auth.canUnlockAutomatically else { return false }
+        startBiometricAttempt(embedded: false, automatic: true) { [auth] _ in try await auth.unlockAutomatically() }
+        return true
+    }
+
     /// Triggers biometric unlock via the embedded `LAAuthenticationView` path.
     /// Called from `.task(id: biometricContextVersion)` in `UnlockView` so the
     /// `LAAuthenticationView` is guaranteed to be in the window before
     /// `evaluatePolicy` is called — no system modal appears.
     func triggerEmbeddedBiometricIfAvailable() {
-        guard biometricUnlockAvailable, let provider = embeddedBiometric else { return }
+        guard !unlockAutomaticallyIfAllowed(),
+              biometricUnlockAvailable, let provider = embeddedBiometric else { return }
         startBiometricAttempt(embedded: true) { context in try await provider.unlockWithBiometrics(context: context) }
     }
 
     /// Triggers biometric unlock if available; no-op otherwise.
     /// Kept for use when `embeddedBiometric` is nil (test/legacy path).
     func triggerBiometricUnlockIfAvailable() {
-        guard biometricUnlockAvailable else { return }
+        guard !unlockAutomaticallyIfAllowed(), biometricUnlockAvailable else { return }
         unlockWithBiometrics()
     }
 
@@ -288,6 +301,7 @@ final class UnlockViewModel: ObservableObject {
     /// cancelled, or its context is invalidated by password entry or lock.
     private func startBiometricAttempt(
         embedded: Bool,
+        automatic: Bool = false,
         _ evaluate: @escaping @MainActor (LAContext) async throws -> Account
     ) {
         guard !invalidated, !unlockInProgress, biometricTask == nil else { return }
@@ -310,11 +324,19 @@ final class UnlockViewModel: ObservableObject {
                 errorMessage = nil
                 flowState = .loading
                 password = ""
-                await checkEnrollmentOrSync()
+                // Offering Touch ID makes no sense when nothing asks for an unlock.
+                if automatic { await performSync() } else { await checkEnrollmentOrSync() }
                 return false
             } catch {
                 guard !invalidated, attempt == biometricAttempt else { return false }
                 biometricTask = nil
+                if automatic {
+                    logger.error("Opening without a prompt failed: \(error.localizedDescription, privacy: .public)")
+                    automaticUnlockFailed = true
+                    // The normal unlock screen takes over, with Touch ID if it is set up.
+                    if embeddedBiometric != nil { rearmBiometrics() } else { triggerBiometricUnlockIfAvailable() }
+                    return false
+                }
                 handleBiometricFailure(error, embedded: embedded)
                 return false
             }

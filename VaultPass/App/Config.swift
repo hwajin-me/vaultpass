@@ -12,6 +12,8 @@ extension Notification.Name {
     /// or biometric). `BiometricUnlockToggleViewModel` subscribes to clear a stale
     /// vault-locked disabled state on the Settings biometric toggle — see #67.
     static let vaultDidUnlock = Notification.Name("com.vaultpass.vaultDidUnlock")
+    /// Posted when "Never lock" is turned on or off, so automatic locking stops or starts.
+    static let neverLockDidChange = Notification.Name("com.vaultpass.neverLockDidChange")
 }
 
 // MARK: - App config

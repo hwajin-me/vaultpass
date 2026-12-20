@@ -6,7 +6,7 @@ import SwiftUI
 /// the same words and symbols.
 nonisolated enum ItemLabelKind: Hashable {
     case type(String, symbol: String)
-    case folder(String)
+    case folder(String, symbol: String = FolderIcons.standard)
     case collection(String)
     case organization(String)
     case favorite
@@ -20,7 +20,7 @@ nonisolated enum ItemLabelKind: Hashable {
     var title: String {
         switch self {
         case .type(let name, _): name
-        case .folder(let name), .collection(let name), .organization(let name): name
+        case .folder(let name, _), .collection(let name), .organization(let name): name
         case .favorite: "Favorite"
         case .reprompt: "Re-prompt"
         case .passkey: "Passkey"
@@ -34,7 +34,7 @@ nonisolated enum ItemLabelKind: Hashable {
     var symbol: String {
         switch self {
         case .type(_, let symbol): symbol
-        case .folder: "folder"
+        case .folder(_, let symbol): symbol
         case .collection: "square.stack"
         case .organization: "person.2"
         case .favorite: "star.fill"
@@ -51,7 +51,7 @@ nonisolated enum ItemLabelKind: Hashable {
     var explanation: String {
         switch self {
         case .type(let name, _): "Type: \(name)"
-        case .folder(let name): "In folder \(name)"
+        case .folder(let name, _): "In folder \(name)"
         case .collection(let name): "In collection \(name)"
         case .organization(let name): "Shared in \(name)"
         case .favorite: "Favorite"
@@ -87,13 +87,14 @@ nonisolated enum ItemLabelKind: Hashable {
 
     /// Labels for the detail header, in a fixed order: what it is, where it lives, what it has.
     static func labels(for item: VaultItem, typeName: String, typeSymbol: String, folderName: String?,
+                       folderSymbol: String? = nil,
                        organizationName: String?, collectionNames: [String],
                        permissions: ItemPermissions) -> [ItemLabelKind] {
         var labels: [ItemLabelKind] = [.type(typeName, symbol: typeSymbol)]
         if item.isFavorite { labels.append(.favorite) }
         if let organizationName { labels.append(.organization(organizationName)) }
         labels += collectionNames.map(ItemLabelKind.collection)
-        if let folderName { labels.append(.folder(folderName)) }
+        if let folderName { labels.append(.folder(folderName, symbol: folderSymbol ?? FolderIcons.standard)) }
         if item.reprompt != 0 { labels.append(.reprompt) }
         if case .login(let login) = item.content, !login.passkeys.isEmpty { labels.append(.passkey) }
         if item.hasTOTPSeed { labels.append(.oneTimeCode) }

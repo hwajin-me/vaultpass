@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- New in Settings > Security: Never lock keeps the vault open on this device, also after a restart. It is
+  off by default and asks first; locking by hand still works, and an organization's timeout policy wins.
+- "Sign in with" shows the linked login with its logo, name and account; choosing it opens that login.
+- The sections of an item, and the fields in them, can be put in your own order per item type: Change
+  Order… under an item, or Settings > Appearance.
+- Folders can have their own icon: Change Icon… in a folder's menu. Icons and orders sync with your settings.
 - VaultPass can be chosen in System Settings > AutoFill & Passwords > Set Up Codes In: opening a
   setup link (`otpauth:`) asks which login gets the code, or creates one. Nothing is saved, and no
   existing code is replaced, before you confirm.
@@ -19,6 +25,10 @@
 - Safari extension hardening: simulated submit, click and key events no longer count as a login you
   submitted; on iPhone and iPad the login is matched to the page's address again right before filling,
   and the page script no longer keeps a submitted password or takes ⌘\ from the page.
+- Sync problems are in one place, Settings > Sync: offline, failed sync, refused changes, unreadable items,
+  iCloud settings and Apple Passwords conflicts, each with what you can do. A red badge on Settings
+  (the tab on iPhone and iPad, the gear in the Mac sidebar) says there is something to look at;
+  the banners on Home and above the item list are gone.
 - The lock and sign-in screens use fields and buttons of one size and shape; Try Demo is also on
   the lock screen, in the Help menu and in Settings on iPhone and iPad. Smaller gaps above an item's title and between list groups.
 

@@ -24,7 +24,10 @@ struct VaultTabs: View {
             .environment(\.vaultCanShare, !vault.organizations.isEmpty)
             .environment(\.vaultCanArchive, vault.isArchiveAvailable)
             .environment(\.openVaultPassSettings, OpenVaultPassSettings { coordinator.tab = .settings })
-            .task { await vault.refreshAccessMode() }
+            .task {
+                vault.observeSyncSources(settings: settings)
+                await vault.refreshAccessMode()
+            }
             #if DEBUG && targetEnvironment(simulator)
             // Profile the seeded list without XCTest polling the accessibility tree.
             .task {
@@ -69,6 +72,8 @@ struct VaultTabs: View {
             Tab("Settings", systemImage: "gearshape", value: VaultCoordinator.Tab.settings) {
                 NavigationStack { SettingsScreen(container: coordinator.container, settings: settings, vault: vault) }
             }
+            // The red badge of a notification; details are in Settings > Sync and iCloud.
+            .badge(vault.syncAlerts.isEmpty ? nil : Text("!").accessibilityLabel("Sync needs attention"))
             Tab("Search", systemImage: "magnifyingglass", value: VaultCoordinator.Tab.search, role: .search) {
                 VaultStack(tab: .search, vault: vault) { SearchScreen(vault: vault) }
             }

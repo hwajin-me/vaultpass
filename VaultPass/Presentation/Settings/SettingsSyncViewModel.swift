@@ -9,8 +9,30 @@ final class SettingsSyncViewModel: ObservableObject {
     }
     @Published private(set) var isEnabled: Bool
     @Published private(set) var errorMessage: String?
+    /// iCloud's own failure; `errorMessage` also holds what is wrong with a server being typed.
+    @Published private(set) var syncError: String?
+    /// The server another device saved to iCloud while this one uses a different one; nil once
+    /// the user chose to keep this device's server (`keepOwnServer`).
+    @Published private(set) var serverConflict: String?
+    private let defaults: UserDefaults
+    private static let ignoredServerKey = "settingsSync.ignoredRemoteServer"
+
+    func keepOwnServer() {
+        guard let pendingServer else { return }
+        // Server addresses only, as already stored with the settings.
+        defaults.set(Self.endpoints(pendingServer), forKey: Self.ignoredServerKey)
+        updateServerConflict()
+    }
+
+    private func updateServerConflict() {
+        guard let pendingServer, defaults.stringArray(forKey: Self.ignoredServerKey) != Self.endpoints(pendingServer) else {
+            serverConflict = nil
+            return
+        }
+        serverConflict = URL(string: pendingServer.serverURL)?.host() ?? pendingServer.serverURL
+    }
     @Published private(set) var securityNotice: String?
-    @Published private(set) var pendingServer: AppSettings?
+    @Published private(set) var pendingServer: AppSettings? { didSet { updateServerConflict() } }
     func dismissSecurityNotice() { securityNotice = nil; pendingServer = nil }
 
     var canApplyServer: () -> Bool = { false }
@@ -62,9 +84,13 @@ final class SettingsSyncViewModel: ObservableObject {
         self.history = history
         historyEnabled = history?.enabled ?? false
         self.repository = repository
+        self.defaults = defaults
         settings = repository.settings
         isEnabled = repository.isEnabled
         errorMessage = repository.error?.localizedDescription
+        syncError = errorMessage
+        ItemArrangement.shared.update(from: settings)
+        ItemArrangement.shared.connect { [weak self] change in self?.edit(change) }
         if let sync = repository as? SettingsSyncRepositoryImpl {
             securityNotice = sync.securityNotice
             let incoming = settings
@@ -75,6 +101,7 @@ final class SettingsSyncViewModel: ObservableObject {
             }
             settings = local
         }
+        updateServerConflict()
         applyInterfaceAppearance()
         history?.onReady = { [weak self] ready in self?.historyReady = ready }
         history?.onError = { [weak self] error in self?.historyError = error }
@@ -216,10 +243,12 @@ final class SettingsSyncViewModel: ObservableObject {
         securityNotice = (repository as? SettingsSyncRepositoryImpl)?.securityNotice
         isEnabled = repository.isEnabled
         errorMessage = repository.error?.localizedDescription
+        syncError = errorMessage
         if let errorMessage { AccessibilityNotification.Announcement(errorMessage).post() }
         #if os(macOS)
         AppVisibilityController.apply(settings)
         #endif
+        ItemArrangement.shared.update(from: settings)
         onSettingsChanged?(settings)
     }
 }

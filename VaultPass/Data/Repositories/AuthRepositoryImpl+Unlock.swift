@@ -293,7 +293,8 @@ extension AuthRepositoryImpl {
     /// Points the API client at the unlocked account. A lock or account switch can finish during
     /// these calls; this older unlock must then leave no token or server behind and must not
     /// report success, or a locked app would keep a usable bearer token.
-    private func restoreAPIClient(for account: Account, userId: String, generation: UInt64) async throws {
+    // Internal: `unlockAutomatically()` in AuthRepositoryImpl+NeverLock uses it too.
+    func restoreAPIClient(for account: Account, userId: String, generation: UInt64) async throws {
         serverEnvironment = account.serverEnvironment
         await apiClient.setServerEnvironment(account.serverEnvironment)
         if generation == unlockGeneration {

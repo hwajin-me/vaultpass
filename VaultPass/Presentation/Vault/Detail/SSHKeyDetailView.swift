@@ -15,11 +15,17 @@ struct SSHKeyDetailView: View {
     let item:   VaultItem
     let sshKey: SSHKeyContent
     let onCopy: (String) -> Void
+    /// The sections to show: `ItemDetailView` asks for one at a time, between its own sections.
+    var parts: [DetailPart]? = nil
 
     var body: some View {
-        Group {
-
+        ForEach(parts ?? DetailLayout.parts(for: .sshKey, in: ItemArrangement.shared.orders), id: \.self) { part in
+            switch part {
+            case .main:
                 ItemDetailSection("Key") {
+                        ForEach(DetailLayout.fields(for: .sshKey, in: .main, orders: ItemArrangement.shared.orders), id: \.self) { field in
+                            switch field {
+                            case "Public Key":
                     // Public key — visible
                     if let publicKey = sshKey.publicKey {
                         FieldRowView(
@@ -31,6 +37,7 @@ struct SSHKeyDetailView: View {
                         )
                     }
 
+                            case "Fingerprint":
                     // Fingerprint — visible; "[No fingerprint]" placeholder (FR-047)
                     let hasFingerprint = sshKey.keyFingerprint?.isEmpty == false
                     let fingerprint = hasFingerprint ? sshKey.keyFingerprint! : "[No fingerprint]"
@@ -41,6 +48,7 @@ struct SSHKeyDetailView: View {
                         onCopy: hasFingerprint ? onCopy : nil
                     )
 
+                            case "Private Key":
                     // Private key — masked by default.
                     // Security goal: the SSH private key is long-lived credentials material;
                     // masking prevents accidental shoulder-surfing and screen-capture exposure.
@@ -54,16 +62,21 @@ struct SSHKeyDetailView: View {
                             onCopy:   onCopy
                         )
                     }
+                            default: EmptyView()
+                            }
+                        }
                 }
-
+            case .notes:
                 if let notes = sshKey.notes, !notes.isEmpty {
                     ItemDetailSection("Notes") {
                         FieldRowView(label: "Notes", value: notes, itemId: item.id, isMultiLine: true, showsLabel: false, isSecret: true, onCopy: onCopy)
                     }
                 }
-
+            case .custom:
                 // Ungrouped fields, then one section per custom field section.
                 CustomFieldGroupSections(fields: sshKey.customFields, itemId: item.id, content: item.content, onCopy: onCopy)
+            default: EmptyView()
             }
+        }
     }
 }

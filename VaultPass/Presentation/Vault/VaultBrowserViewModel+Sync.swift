@@ -32,8 +32,6 @@ extension VaultBrowserViewModel {
 
     }
 
-    var hasSyncIssues: Bool { !pendingPasskeyIssues.isEmpty || pendingPasskeyRetry || failedDecryptionCount > 0 || !decryptionFailures.isEmpty || unsupportedCipherCount > 0 }
-
     var accessStatusLabel: String {
         switch accessMode {
         case .online: syncStatusLabel

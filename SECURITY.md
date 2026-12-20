@@ -78,6 +78,8 @@ read-only.
 
 Optional and off by default. Only preferences and the server address and account email are stored in your
 iCloud key-value storage. Passwords, tokens, keys and vault data are never included.
+Folder icons are stored as symbol names under the folder's random server ID, never its name; the order of
+item sections and fields uses fixed names only, never your custom field names.
 
 ### Clipboard
 
@@ -151,6 +153,7 @@ frameworks).
 | Organisation symmetric keys (64 bytes each) | In-memory only (`OrgKeyCache` actor) | RSA-OAEP-SHA1 unwrapped from `RawOrganization.key` during sync; zeroed and cleared from `OrgKeyCache` on lock |
 | Encrypted user key (`encUserKey`) | macOS Keychain | Persisted across sessions; deleted on sign-out |
 | Biometric vault key (64 bytes) | macOS Keychain (biometric-gated) | Created on user opt-in; deleted on sign-out, disable, or biometric invalidation |
+| "Never lock" vault key (64 bytes) | Keychain, this device only, **not** biometric-gated | Only while "Never lock" is on; deleted when you lock by hand, on sign-out or when turned off |
 | Access token | macOS Keychain | Persisted across sessions; deleted on sign-out |
 | Refresh token | macOS Keychain | Persisted across sessions; deleted on sign-out |
 | KDF parameters | macOS Keychain | Persisted across sessions; deleted on sign-out |
@@ -195,6 +198,24 @@ read directly and passed to `VaultPassCryptoService.unlockWith(keys:)`, skipping
 entirely.
 
 ---
+
+### "Never lock" vault key
+
+Settings > Security > Never lock is off by default. Turning it on asks for confirmation and stores the
+64-byte vault key in the app's own Keychain entry **without** a biometric or password gate, so VaultPass
+opens by itself, also after a restart.
+
+- **What you give up**: anyone who can use your unlocked device and user account can open the vault.
+  Malware that can read the app's Keychain entries gets the vault key.
+- **What still holds**: the entry is `WhenUnlockedThisDeviceOnly`, so it is encrypted while the device is
+  locked and never leaves it through iCloud Keychain or a restore to another device. Items that ask for the master password
+  again still ask.
+- **Scope**: one account on one device. The choice is never part of the synced settings.
+- **Locking by hand** deletes the key, so the vault stays locked across restarts until you unlock it;
+  that unlock stores the key again. Switching to another account is not a lock by hand: the account you
+  leave keeps its key and opens again when you return. Turning the setting off or signing out deletes it for good.
+- **Organizations**: a "Maximum vault timeout" policy turns the setting off and keeps it unavailable.
+  The policy arrives with the vault, so a vault that was set to never lock before can open once more.
 
 ## File Attachments
 

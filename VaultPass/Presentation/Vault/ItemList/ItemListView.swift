@@ -269,7 +269,7 @@ struct ItemListView: View {
             Button("No Folder") { onMoveToFolder?(ids, nil) }
             Divider()
             ForEach(folders) { folder in
-                Button(folder.name) { onMoveToFolder?(ids, folder.id) }
+                Button(folder.name, systemImage: ItemArrangement.shared.folderSymbol(folder.id)) { onMoveToFolder?(ids, folder.id) }
             }
         }
         .disabled(ids.isEmpty)

@@ -11,25 +11,32 @@ struct SecureNoteDetailView: View {
     let item:       VaultItem
     let secureNote: SecureNoteContent
     let onCopy:     (String) -> Void
+    /// The sections to show: `ItemDetailView` asks for one at a time, between its own sections.
+    var parts: [DetailPart]? = nil
 
     var body: some View {
-        Group {
-
+        ForEach(parts ?? DetailLayout.parts(for: .secureNote, in: ItemArrangement.shared.orders), id: \.self) { part in
+            switch part {
+            case .template:
                 if let template = item.template {
                     TemplateDetailSection(template: template, fields: secureNote.customFields, itemID: item.id, onCopy: onCopy)
                 }
+            case .wifi:
                 if item.template != .router,
                    let network = WiFiNetwork(customFields: secureNote.customFields, itemName: item.name, isSecureNote: true) {
                     WiFiNetworkSection(network: network, itemID: item.id)
                 }
+            case .notes:
                 if let notes = secureNote.notes, !notes.isEmpty {
                     ItemDetailSection("Note") {
                         FieldRowView(label: "Note", value: notes, itemId: item.id, isMultiLine: true, showsLabel: false, isSecret: true, onCopy: onCopy)
                     }
                 }
-
+            case .custom:
                 // Ungrouped fields, then one section per custom field section.
                 CustomFieldGroupSections(fields: secureNote.customFields, itemId: item.id, content: item.content, onCopy: onCopy)
+            default: EmptyView()
             }
+        }
     }
 }

@@ -28,6 +28,7 @@ struct VaultPassApp: App {
         SafariAppBridge.start(root: root, vault: c.vaultStore, saves: c.safariSaves, favicons: c.faviconLoader,
                               activeAccountID: { c.accountDirectory?.activeAccountID })
         _lifetime = StateObject(wrappedValue: AppLifetimeController(container: c, root: root))
+        root.vaultBrowserVM.observeSyncSources(settings: c.settingsSyncViewModel, appleSync: c.credentialExchange.appleSync)
         c.credentialExchange.onImportCompleted = { [weak browser = root.vaultBrowserVM] in
             browser?.refreshItems()
             browser?.refreshCounts()
@@ -186,7 +187,8 @@ struct VaultPassApp: App {
                          exchangeEnabled: rootVM.isVaultUnlocked && !rootVM.vaultBrowserVM.isReadOnly,
                          quickAccessStatus: container.quickAccessStatus,
                          navigation: container.settingsNavigation,
-                         itemHistory: container.itemHistory)
+                         itemHistory: container.itemHistory,
+                         vault: rootVM.isVaultUnlocked ? rootVM.vaultBrowserVM : nil)
 
                 .environment(rootVM.accountSwitcher)
                 .environment(container.vaultContextsSettings)
@@ -201,7 +203,8 @@ struct VaultPassApp: App {
                          softwareUpdate: container.softwareUpdate,
                          quickAccessStatus: container.quickAccessStatus,
                          navigation: container.settingsNavigation,
-                         itemHistory: container.itemHistory)
+                         itemHistory: container.itemHistory,
+                         vault: rootVM.isVaultUnlocked ? rootVM.vaultBrowserVM : nil)
                 .environment(rootVM.accountSwitcher)
                 .environment(container.vaultContextsSettings)
                 .environment(\.usernameGeneration, container.usernameGeneration)
@@ -269,6 +272,10 @@ struct VaultPassApp: App {
                         vaultBrowserVM?.handleItemSaved(updatedItem)
                     }
                     return vm
+                },
+                onOpenSettings: { pane in
+                    if let pane { container.settingsNavigation.pane = pane }
+                    openSettings()
                 },
                 makeCreateViewModel: { [vaultBrowserVM = rootVM.vaultBrowserVM] type, template, contextId in
                     // contextId is either a folderId (personal item) or collectionId (org item),

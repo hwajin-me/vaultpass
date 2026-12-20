@@ -18,9 +18,14 @@ enum UITestFixtures {
     /// With `--ui-test-open-codes`, start on the Codes list with its first item selected.
     static var opensOnCodes: Bool { CommandLine.arguments.contains("--ui-test-open-codes") }
 
+    /// With `--ui-test-sync-problem`, the vault is offline with a refused change.
+    static var hasSyncProblem: Bool { CommandLine.arguments.contains("--ui-test-sync-problem") }
+
     /// RFC 6238 Appendix B secret "12345678901234567890" in base32.
     static let rfcSeed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
 
+    /// With `--ui-test-sign-in-link`, "Gamma No Seed" signs in with "Alpha Bank" and a folder exists.
+    static var hasSignInLink: Bool { CommandLine.arguments.contains("--ui-test-sign-in-link") }
     /// With `--ui-test-sync`, stay on the sync progress screen (to look at its layout).
     static var staysOnSync: Bool { CommandLine.arguments.contains("--ui-test-sync") }
     /// With `--ui-test-no-codes`, every sample item has no TOTP seed (to see the empty state).
@@ -37,7 +42,8 @@ enum UITestFixtures {
     static var isLarge: Bool { CommandLine.arguments.contains("--ui-test-large") }
 
     static var folders: [Folder] {
-        isLarge ? (0..<20).map { Folder(id: "folder-\($0)", name: "Folder \($0)") } : []
+        if hasSignInLink { return [Folder(id: "folder-work", name: "Work")] }
+        return isLarge ? (0..<20).map { Folder(id: "folder-\($0)", name: "Folder \($0)") } : []
     }
 
     private static var seededItems: [VaultItem] {
@@ -99,6 +105,7 @@ enum UITestFixtures {
             content: .login(LoginContent(
                 username: "user-\(id)", password: "pw-\(id)", uris: [], totp: totp, notes: nil,
                 customFields: [CustomField(name: "Tags", value: id == "alpha" ? "Finance, Work/Clients" : "Work", type: .text, linkedId: nil)]
+                    + (hasSignInLink && id == "gamma" ? [CustomField(name: "vaultpass:sign-in-with", value: "item:alpha", type: .text, linkedId: nil)] : [])
             ))
         )
     }

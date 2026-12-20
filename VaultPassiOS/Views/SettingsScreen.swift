@@ -17,6 +17,21 @@ struct SettingsScreen: View {
 
     var body: some View {
         Form {
+            let alerts = vault.syncAlerts
+            if let first = alerts.first {
+                Section {
+                    NavigationLink { syncPage } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: Spacing.none) {
+                                Text(alerts.count == 1 ? first.title : "\(first.title) and \(alerts.count - 1) more")
+                                    .foregroundStyle(.primary)
+                                Text(first.message).font(Typography.listSubtitle).foregroundStyle(.secondary)
+                            }
+                        } icon: { AlertBadge() }
+                    }
+                    .accessibilityIdentifier("settings.syncAttention")
+                }
+            }
             Section {
                 ForEach(accounts.accounts) { account in
                     HStack {
@@ -49,7 +64,12 @@ struct SettingsScreen: View {
                 link("Appearance", "paintbrush", .purple) { AppearanceSettings(settings: settings) }
                 link("Generator", "wand.and.stars", .indigo) { GeneratorSettingsPane() }
                 link("Custom Fields", "list.bullet.rectangle", .brown) { CustomFieldSettingsPane(viewModel: settings) }
-                link("Sync and iCloud", "arrow.triangle.2.circlepath.icloud", .teal) { SyncSettings(settings: settings, vault: vault) }
+                NavigationLink { syncPage } label: {
+                    HStack {
+                        CategoryLabel(title: "Sync and iCloud", symbol: "arrow.triangle.2.circlepath.icloud", tint: .teal)
+                        if !alerts.isEmpty { Spacer(); AlertBadge() }
+                    }
+                }
             } header: { Text("Preferences") }
             Section {
                 Toggle("Push Notifications", isOn: Binding(get: { push.enabled }, set: push.setEnabled))
@@ -101,6 +121,10 @@ struct SettingsScreen: View {
         .accountErrorAlert(accounts)
     }
 
+    private var syncPage: some View {
+        SyncSettings(settings: settings, vault: vault).navigationTitle("Sync and iCloud").navigationBarTitleDisplayMode(.inline)
+    }
+
     private func link(_ title: String, _ symbol: String, _ tint: Color, @ViewBuilder destination: () -> some View) -> some View {
         let page = destination().navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         return NavigationLink { page } label: { CategoryLabel(title: title, symbol: symbol, tint: tint) }
@@ -134,6 +158,7 @@ private struct SecuritySettings: View {
     let container: AppContainer
     @ObservedObject var settings: SettingsSyncViewModel
     @State private var hasBiometrics = false
+    @State private var neverLocks = false
 
     private var maximum: Int? { OrganizationPolicyState.shared.effective.maximumVaultTimeoutMinutes }
 
@@ -158,6 +183,8 @@ private struct SecuritySettings: View {
                 if hasBiometrics { Text("\(Biometry.name) unlocks VaultPass until this interval has passed since you last entered your master password.") }
             }
             Section {
+                NeverLockToggle(authRepository: container.authRepository, isOn: $neverLocks)
+                Group {
                 Picker("Lock after", selection: Binding(
                     get: { PolicyEvaluator.cappedLockTimeout(settings.settings.lockTimeout, maximumMinutes: maximum) },
                     set: { value in settings.edit { $0.lockTimeout = value } })) {
@@ -167,8 +194,10 @@ private struct SecuritySettings: View {
                     }
                 }
                 Toggle("Lock when the device locks", isOn: settings.binding(\.lockOnScreenLock))
+                }
+                .disabled(neverLocks)
             } header: { Text("Auto-Lock") } footer: {
-                Text("Time without using VaultPass, also while other apps are open. Device locking is controlled separately by “Lock when the device locks”.")
+                Text(neverLocks ? NeverLockToggle.footer : "Time without using VaultPass, also while other apps are open. Device locking is controlled separately by “Lock when the device locks”.")
             }
             Section {
                 Picker("Passwords and secrets", selection: settings.binding(\.revealSecretsByDefault)) {
@@ -311,6 +340,9 @@ private struct AppearanceSettings: View {
                     Text("Light").tag(AppSettings.Appearance.light)
                     Text("Dark").tag(AppSettings.Appearance.dark)
                 }
+                NavigationLink("Item Layout") {
+                    DetailLayoutEditor(type: .login).navigationTitle("Item Layout").navigationBarTitleDisplayMode(.inline)
+                }
                 Picker("Item detail background", selection: settings.binding(\.detailCardStyle)) {
                     Text("System").tag("system")
                     Text("Tinted").tag("tinted")
@@ -347,6 +379,7 @@ private struct SyncSettings: View {
 
     var body: some View {
         Form {
+            SyncAlertsSection(vault: vault, settings: settings)
             Section("Vault") {
                 SyncStatusView(viewModel: vault)
                 Button("Sync Now") { Task { await vault.syncNow() } }.disabled(!vault.canSync)

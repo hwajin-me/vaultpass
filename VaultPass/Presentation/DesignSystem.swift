@@ -249,6 +249,12 @@ enum ControlMetrics {
     /// Widest the detail pane's content grows: on a wide window, row actions (copy, open) stay
     /// near their values instead of drifting to the far edge.
     static var detailContentMax: CGFloat { InterfaceAppearance.points(720) }
+    /// Smallest size of the layout and folder icon sheets on macOS.
+    static var layoutSheetSize: CGSize { CGSize(width: InterfaceAppearance.points(420), height: InterfaceAppearance.points(480)) }
+    /// Logo of the linked login in "Sign in with": larger than a list icon, smaller than the header.
+    static var signInLogo: CGFloat { InterfaceAppearance.points(36) }
+    /// One symbol in the folder icon grid; also a comfortable touch target.
+    static var folderIconCell: CGFloat { InterfaceAppearance.points(44) }
     static var iconSmall: CGFloat { InterfaceAppearance.points(16) }
     static var iconRegular: CGFloat { InterfaceAppearance.points(32) }
     static var iconLarge: CGFloat { InterfaceAppearance.points(48) }

@@ -21,6 +21,8 @@ struct VaultBrowserView: View {
     @ObservedObject var viewModel: VaultBrowserViewModel
     let faviconLoader: FaviconLoader
     let makeEditViewModel: (VaultItem) -> ItemEditViewModel
+    /// Opens Settings, on a pane when one needs attention; nil hides the button (previews).
+    var onOpenSettings: ((SettingsNavigation.Pane?) -> Void)?
     let makeCreateViewModel: (ItemType, ItemTemplate?, String?) -> ItemEditViewModel
     var loadMetadataIcon: ((URL) async -> Data?)?
     /// Factory for creating `AttachmentAddViewModel` — injected from AppContainer to
@@ -40,8 +42,6 @@ struct VaultBrowserView: View {
     var makeAuthenticatorImport: (() -> AuthenticatorImportViewModel)? = nil
 
     @State private var createViewModel: ItemEditViewModel?
-    @State private var showSyncIssues = false
-    @State private var issueToDiscard: PendingPasskeyIssue?
     @State private var sharingItem: VaultItem?
     @State private var menuCodeTask: Task<Void, Never>?
     @State private var showCreateSend = false
@@ -64,7 +64,6 @@ struct VaultBrowserView: View {
     /// never presented while the first is still animating out.
     @State private var afterVerification: (@MainActor () -> Void)?
     @FocusState private var listFocused: Bool
-    @Environment(\.colorSchemeContrast) private var contrast
 
     private let logger = Logger(subsystem: "com.vaultpass", category: "UI.VaultBrowser")
 
@@ -341,14 +340,6 @@ struct VaultBrowserView: View {
     private var sidebarSyncStatus: some View {
         HStack(spacing: Spacing.headerGap) {
             SyncStatusView(viewModel: viewModel)
-            if viewModel.hasSyncIssues {
-                Button("Sync Issues", systemImage: "exclamationmark.triangle") { showSyncIssues = true }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.orange)
-                    .help("Sync Issues")
-                    .popover(isPresented: $showSyncIssues) { syncIssuesPopover }
-            }
             Button {
                 Task { await viewModel.syncNow() }
             } label: {
@@ -366,58 +357,19 @@ struct VaultBrowserView: View {
             .accessibilityLabel(viewModel.isSyncing ? "Syncing" : (viewModel.isReadOnly ? "Reconnect" : "Sync Now"))
             .keyboardShortcut("r", modifiers: .command)
             .disabled(!viewModel.canSync)
-        }
-    }
-
-    private var syncIssuesPopover: some View {
-        VStack(alignment: .leading, spacing: Spacing.rowHorizontal) {
-            Text("Sync Issues").font(Typography.sectionHeader).accessibilityAddTraits(.isHeader)
-            if viewModel.unsupportedCipherCount > 0 {
-                Text("\(viewModel.unsupportedCipherCount) items need a newer version.")
-                ForEach(Array(viewModel.decryptionFailures.filter { $0.reason.hasPrefix("unsupportedCipherType(") }.enumerated()), id: \.offset) { _, issue in
-                    Text(SyncIssueDiagnostics.text(issue))
+            if let onOpenSettings {
+                let attention = !viewModel.syncAlerts.isEmpty
+                Button { onOpenSettings(attention ? .sync : nil) } label: {
+                    Image(systemName: "gearshape").imageScale(.medium).alertBadge(attention)
                 }
+                .modifier(VaultActionHover())
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help(attention ? "Sync needs attention. Open Settings." : "Settings (⌘,)")
+                .accessibilityLabel("Settings")
+                .accessibilityValue(attention ? "Sync needs attention" : "")
+                .accessibilityIdentifier(AccessibilityID.Vault.settingsButton)
             }
-            if viewModel.failedDecryptionCount > 0 {
-                Text(viewModel.failedDecryptionCount == 1 ? "1 item could not be decrypted."
-                     : "\(viewModel.failedDecryptionCount) items could not be decrypted.")
-            }
-            if !viewModel.decryptionFailures.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Spacing.rowHorizontal) {
-                        ForEach(Array(viewModel.decryptionFailures.filter { !$0.reason.hasPrefix("unsupportedCipherType(") }.enumerated()), id: \.offset) { _, issue in
-                            Text(SyncIssueDiagnostics.text(issue)).font(Typography.fieldValue)
-                        }
-                    }
-                }
-                .frame(maxHeight: ControlMetrics.compactSheetWidth)
-                Button("Copy Details") { viewModel.copy(viewModel.syncIssueDetails, label: "Sync diagnostics") }
-            }
-            if viewModel.pendingPasskeyRetry { Text("Some credential changes need another sync.") }
-            ForEach(viewModel.pendingPasskeyIssues) { issue in
-                HStack {
-                    Text(issue.displayMessage)
-                    Spacer()
-                    Button("Discard…", role: .destructive) { issueToDiscard = issue }
-                }
-            }
-            HStack {
-                Spacer()
-                Button("Try Again") { Task { await viewModel.syncNow() } }
-                    .disabled(!viewModel.canSync)
-            }
-        }
-        .padding()
-        .frame(width: ControlMetrics.compactSheetWidth)
-        .confirmationDialog("Discard pending credential change?", isPresented: Binding(
-            get: { issueToDiscard != nil },
-            set: { if !$0 { issueToDiscard = nil } }
-        )) {
-            Button("Discard", role: .destructive) {
-                if let issue = issueToDiscard { Task { await viewModel.discardSyncIssue(issue.id) } }
-                issueToDiscard = nil
-            }
-            Button("Cancel", role: .cancel) { issueToDiscard = nil }
         }
     }
 
@@ -482,8 +434,6 @@ struct VaultBrowserView: View {
             },
             content: {
                 VStack(spacing: Spacing.none) {
-                    syncErrorBanner
-                    accessNotice
                     itemListPane
                 }
                 .toolbar {
@@ -849,20 +799,6 @@ struct VaultBrowserView: View {
 
     // MARK: - Status
 
-    /// Offline and refreshing states, stated once at the top of the list.
-    @ViewBuilder
-    private var accessNotice: some View {
-        if viewModel.accessMode != .online {
-            HStack {
-                InlineNotice(message: viewModel.accessMode == .refreshing
-                             ? "Refreshing. Changes are paused until sync finishes."
-                             : "Offline. You can view and copy items; changes need a connection.")
-                Spacer()
-            }
-            .padding(.horizontal, Spacing.bannerHorizontal)
-            .padding(.vertical, Spacing.bannerVertical)
-        }
-    }
 
     /// "Copied …" capsule. The view model also posts the VoiceOver announcement.
     @ViewBuilder
@@ -1043,35 +979,6 @@ struct VaultBrowserView: View {
             Task { await viewModel.setArchived(action == .archive, ids: [item.id]) }
         }
     }
-
-    // MARK: - Sync Error Banner
-
-    @ViewBuilder
-    private var syncErrorBanner: some View {
-        if let message = viewModel.syncErrorMessage {
-            HStack {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.yellow)
-                InlineNotice(message: message, isError: true)
-                Spacer()
-                Button {
-                    viewModel.dismissSyncError()
-                } label: {
-                    Image(systemName: "xmark")
-                        .imageScale(.small)
-                }
-                .buttonStyle(.plain)
-                .help("Dismiss")
-                .accessibilityLabel("Dismiss")
-                .accessibilityIdentifier(AccessibilityID.Vault.syncErrorDismiss)
-            }
-            .padding(.horizontal, Spacing.bannerHorizontal)
-            .padding(.vertical, Spacing.bannerVertical)
-            .background(Color.yellow.opacity(Opacity.bannerBackground(contrast)))
-
-            .accessibilityIdentifier(AccessibilityID.Vault.syncErrorBanner)
-        }
-    }
 }
 
 
@@ -1154,7 +1061,9 @@ private struct MultiSelectionView: View {
                     Menu("Move to Folder", systemImage: "folder") {
                         Button("No Folder") { onMove(nil) }
                         Divider()
-                        ForEach(folders) { folder in Button(folder.name) { onMove(folder.id) } }
+                        ForEach(folders) { folder in
+                            Button(folder.name, systemImage: ItemArrangement.shared.folderSymbol(folder.id)) { onMove(folder.id) }
+                        }
                     }
                     .fixedSize()
                 }

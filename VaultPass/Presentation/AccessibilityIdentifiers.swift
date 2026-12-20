@@ -55,12 +55,18 @@ nonisolated enum AccessibilityID {
         static let searchField       = "vault.search"
         static let lastSyncedLabel   = "vault.lastSynced"
         static let syncStatusLabel   = "vault.syncStatus"
-        static let syncErrorBanner   = "vault.syncErrorBanner"
-        static let syncErrorDismiss  = "vault.syncErrorDismiss"
         static let settingsButton    = "vault.settings"
     }
 
     // MARK: - Sidebar (US3)
+
+    enum Settings {
+        static let neverLock = "settings.neverLock"
+        static let detailLayout = "settings.detailLayout"
+        static let changeOrder = "item.changeOrder"
+        static let signInAccount = "item.signInAccount"
+        static func syncAlert(_ id: String) -> String { "settings.syncAlert.\(id)" }
+    }
 
     enum Sidebar {
         static let list              = "sidebar.list"

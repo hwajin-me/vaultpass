@@ -20,9 +20,6 @@ struct LoginDetailView: View {
     /// Creates the tracker for the Verification Code card; nil hides the card (e.g. previews).
     var makeCodesViewModel: (() -> TOTPCodesViewModel)? = nil
 
-    var relatedItems: [VaultItem] = []
-    var itemsRevision = 0
-
     var removePasskey: ((Data) async throws -> Void)? = nil
     @Environment(\.vaultReadOnly) private var readOnly
     @Environment(\.itemEditBlockedReason) private var editBlockedReason
@@ -37,10 +34,13 @@ struct LoginDetailView: View {
         login.username?.isEmpty == false || login.password?.isEmpty == false
     }
 
-    @Environment(\.isReviewDemo) private var isReviewDemo
-    @State private var offersPasskeySetup = false
+    /// Found once per item and vault revision by the owner (`computePasskeyOffer`).
+    var offersPasskeySetup = false
+    /// The sections to show: `ItemDetailView` asks for one at a time, between its own sections.
+    var parts: [DetailPart]? = nil
 
-    private func computePasskeyOffer() -> Bool {
+    static func computePasskeyOffer(item: VaultItem, relatedItems: [VaultItem]) -> Bool {
+        guard case .login(let login) = item.content else { return false }
         guard login.passkeys.isEmpty else { return false }
         // A marker is evidence of an external credential, not locally usable key material.
         if login.customFields.contains(where: { $0.name.localizedCaseInsensitiveContains("passkey") }) { return false }
@@ -54,16 +54,20 @@ struct LoginDetailView: View {
         }
     }
 
-    private struct PasskeyOfferKey: Equatable {
+    struct PasskeyOfferKey: Equatable {
         let item: VaultItem
         let revision: Int
     }
 
     var body: some View {
-        Group {
-
+        ForEach(parts ?? DetailLayout.parts(for: .login, in: ItemArrangement.shared.orders), id: \.self) { part in
+            switch part {
+            case .main:
                 if hasCredentials || offersPasskeySetup {
                     ItemDetailSection("Credentials") {
+                        ForEach(DetailLayout.fields(for: .login, in: .main, orders: ItemArrangement.shared.orders), id: \.self) { field in
+                            switch field {
+                            case "Username":
                         if let username = login.username, !username.isEmpty {
                             FieldRowView(
                                 label:  "Username",
@@ -72,6 +76,7 @@ struct LoginDetailView: View {
                                 onCopy: onCopy
                             )
                         }
+                            case "Password":
                         if let password = login.password, !password.isEmpty {
                             FieldRowView(
                                 label:    "Password",
@@ -81,10 +86,13 @@ struct LoginDetailView: View {
                                 onCopy:   onCopy
                             )
                         }
+                            default: EmptyView()
+                            }
+                        }
                         if offersPasskeySetup { passkeySetupRow }
                     }
                 }
-
+            case .passkeys:
                 if !login.passkeys.isEmpty {
                     ItemDetailSection("Passkey") {
                         ForEach(login.passkeys.indices, id: \.self) { index in
@@ -95,11 +103,11 @@ struct LoginDetailView: View {
                 }
 
                 if let removalError { InlineNotice(message: removalError, isError: true) }
-
+            case .codes:
                 if item.hasTOTPSeed, let makeCodesViewModel {
                     VerificationCodeCard(item: item, makeViewModel: makeCodesViewModel, onCopy: onCopy)
                 }
-
+            case .websites:
                 if !login.uris.isEmpty {
                     ItemDetailSection("Websites") {
                         ForEach(login.uris.indices, id: \.self) { index in
@@ -116,21 +124,20 @@ struct LoginDetailView: View {
                         }
                     }
                 }
-
+            case .notes:
                 if let notes = login.notes, !notes.isEmpty {
                     ItemDetailSection("Notes") {
                         FieldRowView(label: "Notes", value: notes, itemId: item.id, isMultiLine: true, showsLabel: false, isSecret: true, onCopy: onCopy)
                     }
                 }
-
+            case .custom:
                 // Ungrouped fields, then one section per custom field section.
                 CustomFieldGroupSections(fields: login.customFields, itemId: item.id, content: item.content, onCopy: onCopy)
                 // Password History is in the item's History section (`ItemHistorySection`).
+            default: EmptyView()
             }
-        .id(item.id)
-        .task(id: PasskeyOfferKey(item: item, revision: itemsRevision)) {
-            offersPasskeySetup = !isReviewDemo && computePasskeyOffer()
         }
+        .id(item.id)
         .alert("Rename Passkey", isPresented: Binding(get: { renamingID != nil }, set: { if !$0 { renamingID = nil } })) {
             TextField("Display name", text: $aliasText)
             Button("Cancel", role: .cancel) { renamingID = nil }

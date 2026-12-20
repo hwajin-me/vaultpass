@@ -143,8 +143,10 @@ final class RootViewModel: ObservableObject {
                 self.isStarting = false
                 self.refreshAccounts()
                 if let account {
-                    self.unlockVM = container.makeUnlockViewModel(account: account)
+                    let model = container.makeUnlockViewModel(account: account)
+                    self.unlockVM = model
                     self.screen = .unlock
+                    model.unlockAutomaticallyIfAllowed()
                 } else {
                     self.screen = .login
                     #if os(macOS)
@@ -170,6 +172,10 @@ final class RootViewModel: ObservableObject {
                     collections: [], syncedAt: Date()
                 )
                 self.transitionToVault(caller: "UITestFixtures")
+                if UITestFixtures.hasSyncProblem {
+                    self.vaultBrowserVM.markOfflineReadOnly()
+                    self.vaultBrowserVM.pendingPasskeyIssues = [PendingPasskeyIssue(id: UUID(), reason: "rejected")]
+                }
                 if UITestFixtures.staysOnSync { self.screen = .syncing(message: "Syncing vault…"); return }
 
                 #if targetEnvironment(simulator) && os(iOS)
@@ -187,6 +193,13 @@ final class RootViewModel: ObservableObject {
                     try? await Task.sleep(for: .milliseconds(600))
                     self.vaultBrowserVM.itemSelection = self.vaultBrowserVM.displayedItems.first
                 }
+                #if os(macOS)
+                // iOS would push the item over the home screen its UI test starts from.
+                if UITestFixtures.hasSignInLink {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    self.vaultBrowserVM.itemSelection = self.vaultBrowserVM.displayedItems.first { $0.id == "gamma" }
+                }
+                #endif
             }
         }
         // Lock-screen seam: a sample account's unlock screen, no keychain (see LockedFixture).
@@ -243,6 +256,7 @@ final class RootViewModel: ObservableObject {
     // MARK: - Combine subscriptions
 
     private func subscribeToFlowStates() {
+        observeVaultTimeoutPolicy()
         vaultBrowserVM.onSessionRevoked = { [weak self] in self?.signOut() }
         // Login flow — observe for the lifetime of the app (loginVM is never replaced).
         loginVM.$flowState
@@ -320,8 +334,53 @@ final class RootViewModel: ObservableObject {
         #endif
     }
 
+    /// "Never lock" is in force: no timer, system event or closed window may lock the vault.
+    /// An organization's maximum vault timeout wins over the user's choice.
+    var neverLocks: Bool {
+        OrganizationPolicyState.shared.effective.maximumVaultTimeoutMinutes == nil && container.authRepo.neverLockEnabled
+    }
+
+    /// After every unlock: keeps the current key again (a lock by hand deleted it), or turns
+    /// "Never lock" off when an organization policy does not allow it.
+    private func updateNeverLock() {
+        guard container.authRepo.neverLockEnabled else { return }
+        let allowed = neverLocks
+        Task { [logger, container] in
+            do {
+                if allowed { try await container.authRepo.resumeAutomaticUnlock() }
+                else { try await container.authRepo.setNeverLock(false) }
+            } catch { logger.error("Never lock could not be updated: \(error.localizedDescription, privacy: .public)") }
+        }
+    }
+
+    /// A policy that arrives with a later sync ends "Never lock" too. Observation fires once.
+    private func observeVaultTimeoutPolicy() {
+        withObservationTracking {
+            _ = OrganizationPolicyState.shared.effective.maximumVaultTimeoutMinutes
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.isVaultUnlocked { self.updateNeverLock() }
+                self.observeVaultTimeoutPolicy()
+            }
+        }
+    }
+
+    /// Deletes the kept key so that a lock by hand is a real lock. Runs before and after locking:
+    /// an unlock that is just finishing may store the key again in between.
+    private func pauseAutomaticUnlock() -> String? {
+        do { try container.authRepo.pauseAutomaticUnlock(); return nil } catch {
+            logger.fault("The never-lock key could not be deleted: \(error.localizedDescription, privacy: .public)")
+            return "VaultPass couldn’t delete the saved key, so the vault may open again without asking. Sign out to protect it."
+        }
+    }
+
     /// Locks for a system event unless Settings > Security turned that event off.
     func lock(on event: SystemLockEvent) {
+        guard !neverLocks else {
+            logger.info("System event did not lock: never lock is on")
+            return
+        }
         guard lockTriggers.shouldLock(on: event) else {
             logger.info("System event did not lock: turned off in Settings")
             return
@@ -337,6 +396,7 @@ final class RootViewModel: ObservableObject {
     /// originating flow is identifiable when the account is unexpectedly missing.
     private func transitionToVault(caller: String) {
         refreshAccounts()
+        updateNeverLock()
         // Re-scope before recording: on first login the AppContainer was initialised without
         // a known email; this corrects the UserDefaults key before handleSyncCompleted writes to it.
         if let account = container.authRepo.storedAccount() {
@@ -530,6 +590,8 @@ final class RootViewModel: ObservableObject {
         if next == nil, case .login = screen, safariLocksInProgress == 0 { return }
         let previousUnlock = unlockVM
         previousUnlock?.invalidate()
+        // Switching accounts keeps the key: coming back must not ask either.
+        if next == nil { _ = pauseAutomaticUnlock() }
         loginVM.invalidate()
         vaultBrowserVM.clear()
         SecretClipboard.shared.clear()
@@ -547,13 +609,14 @@ final class RootViewModel: ObservableObject {
             await vaultBrowserVM.finishCancelledSync()
             await container.authRepo.lockVault()
             await previousUnlock?.finishInvalidation()
+            let pauseFailure = next == nil ? pauseAutomaticUnlock() : nil
             await container.vaultRepo.clearVault()
             // Clear all key caches in the same lock path as the vault store.
             // Key material must not outlive the vault session (Constitution §III).
             await container.clearSessionImages()
             await container.vaultKeyCache.clear()
             await container.orgKeyCache.clear()
-            var message = reason
+            var message = pauseFailure ?? reason
             if let next, let directory = container.accountDirectory {
                 switch next {
                 case .switchTo(let id):
@@ -582,6 +645,7 @@ final class RootViewModel: ObservableObject {
                 model.errorMessage = message
                 unlockVM = model
                 screen = .unlock
+                model.unlockAutomaticallyIfAllowed()
             } else {
                 unlockVM = nil
                 screen = .login

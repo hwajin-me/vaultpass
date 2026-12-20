@@ -69,6 +69,10 @@ final class AuthRepositoryImpl: AuthRepository, EmbeddedBiometricUnlock {
     /// The account to return to when "Add Account" is cancelled.
     var addingFromAccountID: String?  // Internal, not private: used by the extensions in AuthRepositoryImpl+*.swift.
     var isAddingAccount = false  // Setter internal, not private: set by the extensions in AuthRepositoryImpl+*.swift.
+    /// Cached "Never lock" choice of one account; see `AuthRepositoryImpl+NeverLock`.
+    var neverLockState: (userId: String, enabled: Bool)?
+    /// Accounts locked by hand in this run. Keeps them locked even if deleting the kept key failed.
+    var automaticUnlockPaused: Set<String> = []
     /// Whether the active account enrolled Touch ID; nil for an account from before
     /// several accounts were supported, where the app-wide preference decides alone.
     /// Cached so `biometricUnlockAvailable` stays a keychain-free check.

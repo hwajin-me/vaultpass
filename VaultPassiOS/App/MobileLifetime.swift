@@ -82,7 +82,8 @@ final class MobileLifetime: ObservableObject {
 
     /// The user's choice, shortened to an organization's "Maximum vault timeout" policy.
     private var lockTimeout: Double {
-        PolicyEvaluator.cappedLockTimeout(container.settingsSyncViewModel.settings.lockTimeout,
+        if root.neverLocks { return 0 }
+        return PolicyEvaluator.cappedLockTimeout(container.settingsSyncViewModel.settings.lockTimeout,
                                           maximumMinutes: OrganizationPolicyState.shared.effective.maximumVaultTimeoutMinutes)
     }
 
@@ -181,7 +182,7 @@ final class MobileLifetime: ObservableObject {
     }
 
     private func lockForDeviceIfNeeded() -> Bool {
-        guard Self.shouldLockForDevice(root.lockTriggers, protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable)
+        guard !root.neverLocks, Self.shouldLockForDevice(root.lockTriggers, protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable)
         else { return false }
         syncTask?.cancel()
         root.lockVault()

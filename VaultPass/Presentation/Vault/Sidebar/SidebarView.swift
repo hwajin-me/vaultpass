@@ -457,18 +457,24 @@ private struct FolderRowLabel: View {
 
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var isDropTargeted = false
+    @State private var choosesIcon = false
 
     var body: some View {
         SidebarActionRow(actionsLabel: "Actions for \(displayName ?? folder.name)",
                          selectionTag: .folder(folder.id)) {
-            SidebarLabel(displayName ?? folder.name, systemImage: "folder")
+            SidebarLabel(displayName ?? folder.name, systemImage: ItemArrangement.shared.folderSymbol(folder.id))
         } actions: {
             Button("Rename…", systemImage: "pencil") { onRename() }.vaultMutationControl()
+            // A setting of this app, not vault data: it also works while the vault is read-only.
+            if ItemArrangement.shared.canEdit {
+                Button("Change Icon…", systemImage: "square.grid.2x2") { choosesIcon = true }
+            }
             Divider()
             Button("Delete Folder…", systemImage: "trash", role: .destructive) { onDelete() }.vaultMutationControl()
         }
             .sidebarCount(count)
             .tag(SidebarSelection.folder(folder.id))
+            .sheet(isPresented: $choosesIcon) { FolderIconPicker(folder: folder) }
             .listRowBackground(isDropTargeted ? Color.accentColor.opacity(Opacity.dropTarget(contrast)) : Color.clear)
             .dropDestination(for: String.self) { itemIds, _ in
                 // Only known, writable items are accepted; anything else is refused, not "moved".

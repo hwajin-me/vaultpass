@@ -70,6 +70,8 @@ struct SettingsView: View {
     var navigation: SettingsNavigation?
     /// Local item change history; nil hides "Clear All Change History…".
     var itemHistory: (any ItemHistoryRepository)?
+    /// The unlocked vault, for its sync problems; nil while locked.
+    var vault: VaultBrowserViewModel?
 
     /// Used when no shared navigation is injected (previews and tests).
     @StateObject private var localNavigation = SettingsNavigation()
@@ -79,12 +81,12 @@ struct SettingsView: View {
         SettingsSplitView(authRepository: authRepository, settingsSync: settingsSync,
                           credentialExchange: credentialExchange, exchangeEnabled: exchangeEnabled,
                           quickAccessStatus: quickAccessStatus,
-                          itemHistory: itemHistory, navigation: navigation ?? localNavigation)
+                          itemHistory: itemHistory, vault: vault, navigation: navigation ?? localNavigation)
         #else
         SettingsSplitView(authRepository: authRepository, settingsSync: settingsSync,
                           credentialExchange: credentialExchange, exchangeEnabled: exchangeEnabled,
                           softwareUpdate: softwareUpdate, quickAccessStatus: quickAccessStatus,
-                          itemHistory: itemHistory, navigation: navigation ?? localNavigation)
+                          itemHistory: itemHistory, vault: vault, navigation: navigation ?? localNavigation)
         #endif
     }
 }
@@ -99,6 +101,7 @@ private struct SettingsSplitView: View {
     #endif
     let quickAccessStatus: QuickAccessShortcutStatus?
     let itemHistory: (any ItemHistoryRepository)?
+    let vault: VaultBrowserViewModel?
     @ObservedObject var navigation: SettingsNavigation
 
     @State private var deviceHasBiometrics = false
@@ -134,7 +137,11 @@ private struct SettingsSplitView: View {
         NavigationSplitView {
             List(selection: $navigation.pane) {
                 ForEach(panes) { pane in
-                    Label(pane.title, systemImage: pane.systemImage).tag(pane)
+                    if pane == .sync, let vault {
+                        SyncPaneLabel(vault: vault).tag(pane)
+                    } else {
+                        Label(pane.title, systemImage: pane.systemImage).tag(pane)
+                    }
                 }
             }
             .interfaceSidebar()
@@ -187,7 +194,7 @@ private struct SettingsSplitView: View {
                     }
                 }
                 if let settingsSync {
-                    AutoLockSettingsSection(viewModel: settingsSync)
+                    AutoLockSettingsSection(viewModel: settingsSync, authRepository: authRepository)
                     SecretVisibilitySettingsSection(viewModel: settingsSync)
                     ClipboardSettingsSection(viewModel: settingsSync)
                 }
@@ -200,7 +207,13 @@ private struct SettingsSplitView: View {
         case .sync:
             if let settingsSync {
                 Form {
+                    if let vault {
+                        SyncAlertsSection(vault: vault, settings: settingsSync, openApplePasswords: credentialExchange.map { exchange in
+                            { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true); exchange.open(.appleSync) }
+                        })
+                    }
                     Section("Vault") {
+                        if let vault { SyncStatusView.following(vault) }
                         Picker("Automatic vault sync", selection: Binding(get: { settingsSync.settings.syncInterval }, set: { value in settingsSync.edit { $0.syncInterval = value } })) {
                             Text("Manual").tag(0.0)
                             ForEach([5, 15, 30, 60], id: \.self) { Text("\($0) minutes").tag(Double($0 * 60)) }
@@ -235,6 +248,22 @@ private struct SettingsSplitView: View {
             EmptyView()
             #endif
         }
+    }
+}
+
+/// The Sync row with a badge at its trailing edge while something needs attention.
+private struct SyncPaneLabel: View {
+    @ObservedObject var vault: VaultBrowserViewModel
+
+    var body: some View {
+        let pane = SettingsNavigation.Pane.sync, attention = !vault.syncAlerts.isEmpty
+        HStack {
+            Label(pane.title, systemImage: pane.systemImage)
+            Spacer()
+            if attention { AlertBadge() }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(attention ? "Sync needs attention" : "")
     }
 }
 
@@ -277,6 +306,8 @@ private struct MasterPasswordIntervalPicker: View {
 /// When the vault locks: after inactivity and on system events.
 private struct AutoLockSettingsSection: View {
     @ObservedObject var viewModel: SettingsSyncViewModel
+    let authRepository: any AuthRepository
+    @State private var neverLocks = false
 
     var body: some View {
         // An organization's "Maximum vault timeout": longer choices and Never are not offered,
@@ -284,6 +315,8 @@ private struct AutoLockSettingsSection: View {
         let policies = OrganizationPolicyState.shared.effective
         let maximum = policies.maximumVaultTimeoutMinutes
         Section {
+            NeverLockToggle(authRepository: authRepository, isOn: $neverLocks)
+            Group {
             // Stored as `lockTimeout`: the name predates this label. Locking does not by itself
             // require the master password; Touch ID can unlock (see "Require master password").
             Picker("Lock after inactivity", selection: Binding(
@@ -307,10 +340,12 @@ private struct AutoLockSettingsSection: View {
             Toggle("Lock when the screen saver starts", isOn: trigger(\.lockOnScreensaver))
             Toggle("Lock when switching users", isOn: trigger(\.lockOnUserSwitch))
             Toggle("Lock when the window is closed", isOn: trigger(\.lockWhenWindowClosed))
+            }
+            .disabled(neverLocks)
         } header: {
             Text("Auto-Lock")
         } footer: {
-            Text(Self.footer)
+            Text(neverLocks ? NeverLockToggle.footer : Self.footer)
         }
     }
 

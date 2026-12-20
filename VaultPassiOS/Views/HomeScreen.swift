@@ -11,7 +11,6 @@ struct HomeScreen: View {
     @State private var deleting: Deletion?
     @State private var expandedTags: Set<String> = []
     @State private var showsMoreCategories = false
-    @State private var showsSyncIssues = false
 
     private enum NamePrompt { case newFolder, folder(Folder), newCollection(Organization), collection(OrgCollection)
         var title: String {
@@ -30,10 +29,6 @@ struct HomeScreen: View {
 
     var body: some View {
         List {
-            VaultStatusSection(vault: vault)
-            if vault.hasSyncIssues {
-                Section { Button("Sync Issues", systemImage: "exclamationmark.triangle") { showsSyncIssues = true } }
-            }
             if vault.showsInSidebar(.favorites), !vault.homeFavorites.isEmpty {
                 favoritesSection(vault.homeFavorites)
             }
@@ -56,6 +51,7 @@ struct HomeScreen: View {
             ToolbarItem(placement: .topBarLeading) { AccountMenu() }
             ToolbarItem(placement: .topBarTrailing) { NewItemButton() }
         }
+        .sheet(item: $iconFolder) { FolderIconPicker(folder: $0) }
         .alert(namePrompt?.title ?? "", isPresented: Binding(get: { namePrompt != nil }, set: { if !$0 { namePrompt = nil } }),
                presenting: namePrompt) { prompt in
             TextField("Name", text: $name)
@@ -74,7 +70,6 @@ struct HomeScreen: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { Text("“\($0.name)” is deleted. Its items stay in the vault.") }
-        .sheet(isPresented: $showsSyncIssues) { SyncIssuesSheet(vault: vault) }
     }
 
     private func favoritesSection(_ favorites: [VaultItem]) -> some View {
@@ -135,12 +130,15 @@ struct HomeScreen: View {
         }
     }
 
+    @State private var iconFolder: Folder?
+
     private var folders: some View {
         Section {
             ForEach(vault.folders) { folder in
-                CategoryRow(title: folder.name, symbol: "folder", selection: .folder(folder.id), count: count(.folder(folder.id)))
+                CategoryRow(title: folder.name, symbol: ItemArrangement.shared.folderSymbol(folder.id), selection: .folder(folder.id), count: count(.folder(folder.id)))
                     .contextMenu {
                         Button("Rename…", systemImage: "pencil") { ask(.folder(folder), initial: folder.name) }.disabled(vault.isReadOnly)
+                        Button("Change Icon…", systemImage: "square.grid.2x2") { iconFolder = folder }
                         Button("Delete…", systemImage: "trash", role: .destructive) { deleting = .folder(folder) }.disabled(vault.isReadOnly)
                     }
             }
@@ -258,88 +256,6 @@ private struct FavoriteTile: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.name)
         .accessibilityAddTraits(.isButton)
-    }
-}
-
-/// Offline, refreshing, failed and last-synced states, stated once at the top.
-struct VaultStatusSection: View {
-    @ObservedObject var vault: VaultBrowserViewModel
-
-    var body: some View {
-        if let error = vault.syncErrorMessage {
-            Section {
-                InlineNotice(message: error, isError: true)
-                Button("Try Again") { Task { await vault.syncNow() } }.disabled(!vault.canSync)
-                Button("Dismiss") { vault.dismissSyncError() }
-            }
-        } else if vault.accessMode != .online {
-            Section {
-                InlineNotice(message: vault.accessMode == .refreshing
-                             ? "Refreshing. Changes are paused until sync finishes."
-                             : "Offline. You can view and copy items; changes need a connection.")
-                if vault.accessMode == .offlineReadOnly {
-                    Button("Reconnect") { Task { await vault.syncNow() } }.disabled(!vault.canSync)
-                }
-            }
-        }
-    }
-}
-
-private struct SyncIssuesSheet: View {
-    @ObservedObject var vault: VaultBrowserViewModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var retrying: PendingPasskeyIssue?
-    @State private var discarding: PendingPasskeyIssue?
-
-    var body: some View {
-        NavigationStack {
-            List {
-            if vault.unsupportedCipherCount > 0 {
-                Text("\(vault.unsupportedCipherCount) items need a newer version.")
-                ForEach(Array(vault.decryptionFailures.filter { $0.reason.hasPrefix("unsupportedCipherType(") }.enumerated()), id: \.offset) { _, issue in
-                    Text(SyncIssueDiagnostics.text(issue))
-                }
-            }
-                if vault.failedDecryptionCount > 0 {
-                    Text(vault.failedDecryptionCount == 1 ? "1 item could not be decrypted."
-                         : "\(vault.failedDecryptionCount) items could not be decrypted.")
-                }
-                ForEach(Array(vault.decryptionFailures.filter { !$0.reason.hasPrefix("unsupportedCipherType(") }.enumerated()), id: \.offset) { _, issue in
-                    Text(SyncIssueDiagnostics.text(issue))
-                }
-                if !vault.decryptionFailures.isEmpty {
-                    Button("Copy Details") { vault.copy(vault.syncIssueDetails, label: "Sync diagnostics") }
-                }
-                if vault.pendingPasskeyRetry { Text("Some credential changes need another sync.") }
-                ForEach(vault.pendingPasskeyIssues) { issue in
-                    VStack(alignment: .leading, spacing: Spacing.headerGap) {
-                        Text(issue.displayMessage)
-                        if issue.reason == PendingPasskeyIssue.unconfirmedPassword {
-                            Button("Save Again…") { retrying = issue }
-                                .buttonStyle(.borderless).disabled(!vault.canSync)
-                        }
-                        Button("Discard…", role: .destructive) { discarding = issue }.buttonStyle(.borderless)
-                    }
-                }
-                Button("Try Again") { Task { await vault.syncNow() } }.disabled(!vault.canSync)
-            }
-            .navigationTitle("Sync Issues")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .alert("Save this login again?", isPresented: Binding(get: { retrying != nil }, set: { if !$0 { retrying = nil } }),
-                   presenting: retrying) { issue in
-                Button("Save Again") { Task { await vault.retryPasswordSave(issue.id) } }
-                Button("Cancel", role: .cancel) {}
-            } message: { _ in
-                Text("If the server already saved this login, saving again will create a duplicate.")
-            }
-            .alert("Discard pending credential change?", isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),
-                   presenting: discarding) { issue in
-                Button("Discard", role: .destructive) { Task { await vault.discardSyncIssue(issue.id) } }
-                Button("Cancel", role: .cancel) {}
-            }
-        }
-        .presentationDetents([.medium, .large])
     }
 }
 

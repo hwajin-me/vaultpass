@@ -37,6 +37,30 @@ final class UnlockViewModelBiometricTests: XCTestCase {
         try await super.tearDown()
     }
 
+    /// "Never lock" opens the vault without Touch ID and without offering to set Touch ID up.
+    func testNeverLockOpensTheVaultWithoutAnyPrompt() async {
+        mockAuth.canUnlockAutomatically = true
+        mockAuth.unlockAutomaticallyResult = .success(stubAccount)
+        mockAuth.stubbedDeviceBiometricCapable = true
+        mockAuth.stubbedBiometricUnlockAvailable = true
+        let opened = expectation(description: "vault")
+        sut.$flowState.first { $0 == .vault }.sink { _ in opened.fulfill() }.store(in: &cancellables)
+        XCTAssertTrue(sut.unlockAutomaticallyIfAllowed())
+        await fulfillment(of: [opened], timeout: 2)
+        XCTAssertFalse(sut.showEnrollmentPrompt)
+        XCTAssertEqual(mockAuth.unlockWithBiometricsCallCount, 0)
+    }
+
+    func testFailedAutomaticUnlockFallsBackToTouchIDOnce() async {
+        mockAuth.canUnlockAutomatically = true
+        mockAuth.stubbedBiometricUnlockAvailable = true
+        XCTAssertTrue(sut.unlockAutomaticallyIfAllowed())
+        for _ in 0..<200 where !mockAuth.unlockWithBiometricsCalled { await Task.yield() }
+        XCTAssertTrue(mockAuth.unlockWithBiometricsCalled)
+        XCTAssertEqual(mockAuth.unlockAutomaticallyCount, 1)
+        XCTAssertFalse(sut.unlockAutomaticallyIfAllowed())
+    }
+
     /// The screen appeared while Touch ID could not be used; it must work once the Mac is back.
     func testReturningToTheAppArmsTouchIDThatWasUnavailableBefore() async {
         let provider = SuspendedBiometric()

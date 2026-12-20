@@ -788,6 +788,11 @@ final class VaultBrowserViewModel: ObservableObject {
     var renamePasskeyAlias: (Data, String) throws -> Void = { _, _ in }
     @Published var decryptionFailures: [CipherDecryptionFailure] = []
     @Published var unsupportedCipherCount = 0
+    /// From `observeSyncSources`: iCloud settings and Apple Passwords, shown with the vault's own.
+    @Published var settingsSyncError: String?
+    @Published var serverConflict: String?
+    @Published var appleSyncStatus: AppleSyncStatus?
+    var syncSources: [AnyCancellable] = []
 
     var syncIssueDetails: String {
         decryptionFailures.map(SyncIssueDiagnostics.text).joined(separator: "\n\n")

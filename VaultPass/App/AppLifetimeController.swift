@@ -78,6 +78,8 @@ final class AppLifetimeController: ObservableObject {
         // `$settings` emits before the new value is stored, and scheduleTick() reads the stored
         // settings, so reschedule on the next run-loop turn: otherwise turning auto-lock on from
         // "Never" would read the old timeout and schedule nothing.
+        NotificationCenter.default.publisher(for: .neverLockDidChange)
+            .sink { [weak self] _ in self?.rescheduleIfUnlocked() }.store(in: &subscriptions)
         container.settingsSyncViewModel.$settings.map(\.lockTimeout).removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.rescheduleIfUnlocked() }.store(in: &subscriptions)
@@ -115,7 +117,7 @@ final class AppLifetimeController: ObservableObject {
     /// "Lock when the window is closed": the last main window closing locks the vault.
     /// Settings, About and the menu bar panel are not main windows and never lock it.
     private func windowWillClose(_ window: NSWindow?) {
-        guard let window, let root, root.isVaultUnlocked else { return }
+        guard let window, let root, root.isVaultUnlocked, !root.neverLocks else { return }
         // During willClose the closing window still counts as open; leave it out.
         let others = AppVisibilityController.appWindows.filter { $0 !== window && AppVisibilityController.isMainWindow($0) }
         if AppVisibilityPolicy.shouldLockOnWindowClose(enabled: root.lockTriggers.windowClosed,
@@ -256,7 +258,8 @@ final class AppLifetimeController: ObservableObject {
     /// The auto-lock delay in force: the user's choice, shortened to an organization's
     /// "Maximum vault timeout" policy when one applies.
     private var lockTimeout: Double {
-        PolicyEvaluator.cappedLockTimeout(container.settingsSyncViewModel.settings.lockTimeout,
+        if root?.neverLocks == true { return 0 }
+        return PolicyEvaluator.cappedLockTimeout(container.settingsSyncViewModel.settings.lockTimeout,
                                           maximumMinutes: OrganizationPolicyState.shared.effective.maximumVaultTimeoutMinutes)
     }
 

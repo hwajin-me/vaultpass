@@ -10,6 +10,8 @@ import SwiftUI
 /// .background(Color.yellow.opacity(Opacity.bannerBackground(contrast)))
 /// ```
 enum Opacity {
+    /// Behind the chosen symbol in the folder icon grid.
+    static let folderIconSelection = 0.2
     static func bannerBackground(_ contrast: ColorSchemeContrast) -> Double {
         contrast == .increased ? 0.5 : 0.35
     }

@@ -65,6 +65,9 @@ struct SyncStatusView: View {
         onRetry = viewModel.canSync ? { Task { await viewModel.syncNow() } } : nil
     }
 
+    /// For a screen that does not itself observe the vault browser.
+    static func following(_ viewModel: VaultBrowserViewModel) -> some View { FollowingSyncStatus(viewModel: viewModel) }
+
     private var help: String {
         if case .failed(let detail) = status { return "Sync failed: \(detail)" }
         return status.title
@@ -104,6 +107,11 @@ struct SyncStatusView: View {
         if case .failed = status { return true }
         return false
     }
+}
+
+private struct FollowingSyncStatus: View {
+    @ObservedObject var viewModel: VaultBrowserViewModel
+    var body: some View { SyncStatusView(viewModel: viewModel) }
 }
 
 #Preview("Synced recently") {

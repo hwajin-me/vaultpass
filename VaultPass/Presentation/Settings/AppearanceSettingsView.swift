@@ -27,6 +27,8 @@ struct AppearanceSettingsPane: View {
         )
     }
 
+    @State private var arrangesLayout = false
+
     var body: some View {
         Form {
             Section {
@@ -53,6 +55,8 @@ struct AppearanceSettingsPane: View {
                     Text("Light").tag(NonSecretSettings.Appearance.light)
                     Text("Dark").tag(NonSecretSettings.Appearance.dark)
                 }
+                LabeledContent("Item layout") { Button("Change Order…") { arrangesLayout = true } }
+                    .sheet(isPresented: $arrangesLayout) { DetailLayoutSheet(type: .login, showsTypePicker: true) }
                 Picker("Item detail background", selection: Binding(get: { viewModel.settings.detailCardStyle }, set: { value in viewModel.edit { $0.detailCardStyle = value } })) {
                     Text("System").tag("system")
                     Text("Tinted").tag("tinted")

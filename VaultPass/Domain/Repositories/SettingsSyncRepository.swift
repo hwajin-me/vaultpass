@@ -60,6 +60,10 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
     var listDensity: String = "default"
     var theme: String = "system"
     var passkeyAliases: [String: PasskeyAlias] = [:]
+    /// Order of the item detail sections and fields (fixed names only, see `DetailLayout`).
+    var detailOrders: [String: [String]] = [:]
+    /// SF Symbol names keyed by folder ID, see `FolderIcons`.
+    var folderIcons: [String: String] = [:]
     var detailCardStyle: String = "system"
     var detailCardAccent: String = "blue"
     /// Settings > Appearance > Sidebar: categories left out of the sidebar
@@ -88,10 +92,12 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
         self.serverURL = serverURL; self.accountEmail = accountEmail
         self.apiURL = apiURL; self.identityURL = identityURL; self.iconsURL = iconsURL; self.appearance = appearance
     }
-    enum CodingKeys: String, CodingKey { case passkeyAliases, detailCardStyle, detailCardAccent, biometricUnlockPreferred, pwgenMode, pwgenLength, pwgenIncludeUppercase, pwgenIncludeLowercase, pwgenIncludeDigits, pwgenIncludeSymbols, pwgenAvoidAmbiguous, pwgenWordCount, pwgenSeparator, pwgenCapitalize, pwgenIncludeNumber, serverURL, accountEmail, apiURL, identityURL, iconsURL, appearance, schemaVersion, hideDockIcon, hideMenuBarIcon, launchAtLogin, revealTimeout, lockTimeout, syncInterval, revealSecretsByDefault, automaticUpdateChecks, quickAccessShortcutEnabled, quickAccessKeyCode, quickAccessModifiers, clearClipboardAutomatically, clipboardClearSeconds, vaultSortField, vaultSortDescending, vaultListFilter, itemHistoryEnabled, fieldIntegrations, loginOrder, interfaceSize, listDensity, theme, hiddenSidebarCategoryList = "hiddenSidebarCategories", reauthIntervalDays, lockWhenWindowClosed, lockOnSleep, lockOnScreenLock, lockOnScreensaver, lockOnUserSwitch }
+    enum CodingKeys: String, CodingKey { case passkeyAliases, detailOrders, folderIcons, detailCardStyle, detailCardAccent, biometricUnlockPreferred, pwgenMode, pwgenLength, pwgenIncludeUppercase, pwgenIncludeLowercase, pwgenIncludeDigits, pwgenIncludeSymbols, pwgenAvoidAmbiguous, pwgenWordCount, pwgenSeparator, pwgenCapitalize, pwgenIncludeNumber, serverURL, accountEmail, apiURL, identityURL, iconsURL, appearance, schemaVersion, hideDockIcon, hideMenuBarIcon, launchAtLogin, revealTimeout, lockTimeout, syncInterval, revealSecretsByDefault, automaticUpdateChecks, quickAccessShortcutEnabled, quickAccessKeyCode, quickAccessModifiers, clearClipboardAutomatically, clipboardClearSeconds, vaultSortField, vaultSortDescending, vaultListFilter, itemHistoryEnabled, fieldIntegrations, loginOrder, interfaceSize, listDensity, theme, hiddenSidebarCategoryList = "hiddenSidebarCategories", reauthIntervalDays, lockWhenWindowClosed, lockOnSleep, lockOnScreenLock, lockOnScreensaver, lockOnUserSwitch }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         passkeyAliases = PasskeyAlias.bounded(((try? c.decode([String: DecodedPasskeyAlias].self, forKey: .passkeyAliases)) ?? [:]).compactMapValues(\.value))
+        detailOrders = DetailLayout.bounded((try? c.decode([String: [String]].self, forKey: .detailOrders)) ?? [:])
+        folderIcons = FolderIcons.bounded((try? c.decode([String: String].self, forKey: .folderIcons)) ?? [:])
         detailCardStyle = (try? c.decode(String.self, forKey: .detailCardStyle)) == "tinted" ? "tinted" : "system"
         let accent = (try? c.decode(String.self, forKey: .detailCardAccent)) ?? "blue"
         detailCardAccent = ["blue", "purple", "teal", "orange"].contains(accent) ? accent : "blue"
@@ -209,6 +215,7 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
               hiddenSidebarCategoryList.allSatisfy(HiddenSidebarCategories.isKey),
               ["password", "passphrase"].contains(pwgenMode) else { throw SettingsSyncError.invalidRemoteSettings }
         guard passkeyAliases == PasskeyAlias.bounded(passkeyAliases),
+              detailOrders == DetailLayout.bounded(detailOrders), folderIcons == FolderIcons.bounded(folderIcons),
               ["system", "tinted"].contains(detailCardStyle),
               ["blue", "purple", "teal", "orange"].contains(detailCardAccent) else { throw SettingsSyncError.invalidRemoteSettings }
         try fieldIntegrations.validate()
