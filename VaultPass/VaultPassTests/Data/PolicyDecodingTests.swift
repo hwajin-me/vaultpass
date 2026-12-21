@@ -12,6 +12,25 @@ final class PolicyDecodingTests: XCTestCase {
         return try JSONDecoder().decode(SyncResponse.self, from: JSONSerialization.data(withJSONObject: json))
     }
 
+    /// The AutoFill extension decodes only what it reads: no folders, collections or policies.
+    func testCredentialsOnlyDecodeSkipsUnreadSections() throws {
+        let json: [String: Any] = [
+            "profile": ["id": "account", "email": "test@example.com", "key": "stub", "organizations": []],
+            "ciphers": [], "folders": [["id": "f", "name": "n"]],
+            "policies": [["id": "p", "organizationId": "o", "type": 1, "enabled": true]],
+            "domains": ["equivalentDomains": [["a.com", "b.com"]], "globalEquivalentDomains": []],
+        ]
+        let decoder = JSONDecoder()
+        decoder.userInfo[SyncResponse.credentialsOnlyKey] = true
+        let slim = try decoder.decode(SyncResponse.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertTrue(slim.folders.isEmpty)
+        XCTAssertTrue(slim.policies.isEmpty)
+        XCTAssertEqual(slim.profile.id, "account")
+        let full = try JSONDecoder().decode(SyncResponse.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(full.folders.count, 1)
+        XCTAssertEqual(slim.domains == nil, full.domains == nil)
+    }
+
     func testMissingPoliciesDecodeAsNone() throws {
         XCTAssertTrue(try decode(nil).policies.isEmpty)
     }

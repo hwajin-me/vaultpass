@@ -18,6 +18,19 @@ final class VaultBrowserViewModelSyncStatusTests: XCTestCase {
         for _ in 0..<300 where sut.isReadOnly { try await Task.sleep(for: .milliseconds(10)) }
     }
 
+    /// The offline copy is only rewritten by a sync: an edit asks for one once it settles.
+    func testAnEditAsksForOneEarlySyncAfterItSettles() {
+        XCTAssertTrue(sut.allowMutation())
+        let edited = try! XCTUnwrap(sut.lastLocalEditAt)
+        XCTAssertFalse(sut.consumeSnapshotRefresh(now: edited.addingTimeInterval(1)))
+        let settled = edited.addingTimeInterval(VaultBrowserViewModel.snapshotRefreshDelay)
+        XCTAssertTrue(sut.consumeSnapshotRefresh(now: settled))
+        XCTAssertFalse(sut.consumeSnapshotRefresh(now: settled), "asked once per edit burst")
+        XCTAssertTrue(sut.allowMutation())
+        sut.clear()
+        XCTAssertFalse(sut.consumeSnapshotRefresh(now: .distantFuture), "a lock drops the request")
+    }
+
     func testPartialAndUnsupportedIssuesSurviveResultAndClearOnLock() {
         let partial = CipherDecryptionFailure(cipherID: "personal", cipherType: 1,
             isOrganization: false, reason: "partialDecryption", failedFieldNames: ["password"])

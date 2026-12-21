@@ -4,7 +4,7 @@ import XCTest
 @MainActor
 final class HighlightedTextTests: XCTestCase {
 
-    func testItemGrouping_ordersLettersBeforeFallbackAndPreservesRowOrder() {
+    func testItemGrouping_followsFirstAppearanceWithFallbackLastAndPreservesRowOrder() {
         let names = ["beta", "", "Alpha", "2FA", "apple", "Éclair", "!"]
         let items = names.enumerated().map { index, name in
             VaultItem(
@@ -14,8 +14,9 @@ final class HighlightedTextTests: XCTestCase {
             )
         }
         let sections = ItemListView.groupedSections(for: items)
-        XCTAssertEqual(sections.map(\.letter), ["A", "B", "É", "#"])
-        XCTAssertEqual(sections.map { $0.items.map(\.id) }, [["2", "4"], ["0"], ["5"], ["1", "3", "6"]])
+        // Sections follow the order the (normally sorted) items arrive in; accents fold away.
+        XCTAssertEqual(sections.map(\.letter), ["B", "A", "E", "#"])
+        XCTAssertEqual(sections.map { $0.items.map(\.id) }, [["0"], ["2", "4"], ["5"], ["1", "3", "6"]])
         XCTAssertTrue(ItemListView.groupedSections(for: []).isEmpty)
         let filtered = ItemListView.groupedSections(for: [items[4]])
         XCTAssertEqual(filtered.map(\.letter), ["A"])

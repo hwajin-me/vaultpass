@@ -18,6 +18,23 @@ final class ListLoadingTests: XCTestCase {
         XCTAssertNil(cache.snapshot(for: .folder("1"), options: options))
     }
 
+    func testDateSortedPaneExpiresAtMidnight() {
+        var cache = ItemListPaneCache()
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let evening = Date(timeIntervalSince1970: 1_799_971_200 + 86_000)
+        let morning = evening.addingTimeInterval(1_000)
+        var input = ItemListInput()
+        input.source.pane = .allItems
+        let byDate = ItemListOptions(sort: .modified)
+        let byName = ItemListOptions()
+        cache.store(ItemListSnapshot(input), options: byDate, generation: cache.generation, now: evening, calendar: calendar)
+        cache.store(ItemListSnapshot(input), options: byName, generation: cache.generation, now: evening, calendar: calendar)
+        XCTAssertNotNil(cache.snapshot(for: .allItems, options: byDate, now: evening, calendar: calendar))
+        XCTAssertNil(cache.snapshot(for: .allItems, options: byDate, now: morning, calendar: calendar), "Today is Yesterday now")
+        XCTAssertNotNil(cache.snapshot(for: .allItems, options: byName, now: morning, calendar: calendar))
+    }
+
     func testPaneCacheRejectsStaleGenerationAndOptions() {
         var cache = ItemListPaneCache()
         var input = ItemListInput()

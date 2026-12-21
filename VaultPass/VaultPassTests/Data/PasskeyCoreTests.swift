@@ -4,11 +4,15 @@ import CryptoKit
 
 @MainActor
 final class PasskeyCoreTests: XCTestCase {
-    func testExactRPAllowListExclusionsAndRequestUV() throws {
+    func testRPAllowListExclusionsAndRequestUV() throws {
         let plain = PasskeyAuthenticatorImpl()
         let hash = Data(repeating: 1, count: 32)
         let made = try plain.makeCredential(rpId: "Example.com", userHandle: Data([1]), userName: "u", userDisplayName: "u", clientDataHash: hash, excludeCredentials: [], existingCredentials: [])
-        XCTAssertThrowsError(try plain.getAssertion(rpId: "example.com", clientDataHash: hash, allowCredentials: [], credential: made.credential))
+        // RP IDs are domains, so a different spelling of the same one is the same RP; the
+        // signed rpIdHash is always taken from the requested spelling, which the RP checks.
+        let folded = try plain.getAssertion(rpId: "example.com", clientDataHash: hash, allowCredentials: [], credential: made.credential)
+        XCTAssertEqual(folded.authenticatorData.prefix(32), Data(SHA256.hash(data: Data("example.com".utf8))))
+        XCTAssertThrowsError(try plain.getAssertion(rpId: "login.example.com", clientDataHash: hash, allowCredentials: [], credential: made.credential))
         XCTAssertThrowsError(try plain.getAssertion(rpId: "Example.com", clientDataHash: hash, allowCredentials: [Data([9])], credential: made.credential))
         XCTAssertThrowsError(try plain.makeCredential(rpId: "Example.com", userHandle: Data([1]), userName: "u", userDisplayName: "u", clientDataHash: hash, excludeCredentials: [made.credentialId], existingCredentials: [made.credential]))
         let assertion = try plain.getAssertion(rpId: "Example.com", clientDataHash: hash, allowCredentials: [], credential: made.credential)

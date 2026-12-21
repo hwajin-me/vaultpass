@@ -320,6 +320,11 @@ final class AppLifetimeController: ObservableObject {
             root.lockVault(); return
         }
         let browser = root.vaultBrowserVM
+        // Consumed only when a sync can start, so an edit made during one still gets its own.
+        if container.settingsSyncViewModel.settings.syncInterval > 0, online, syncTask == nil, !browser.isSyncing,
+           browser.consumeSnapshotRefresh(now: now) {
+            nextSync = min(nextSync, now)
+        }
         guard online, now >= nextSync, syncTask == nil, !browser.isSyncing else { return }
         scheduleSync(container.settingsSyncViewModel.settings.syncInterval)
         syncTask = Task { [weak self, weak browser] in

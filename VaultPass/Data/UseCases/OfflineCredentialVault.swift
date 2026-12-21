@@ -52,7 +52,9 @@ final class OfflineCredentialVault: CredentialVault {
     /// The whole vault's JSON, decoded off the main actor: the picker stays responsive while
     /// a large vault parses after Face ID.
     @concurrent private nonisolated static func decode(_ payload: Data) async throws -> SyncResponse {
-        try JSONDecoder().decode(SyncResponse.self, from: payload)
+        let decoder = JSONDecoder()
+        decoder.userInfo[SyncResponse.credentialsOnlyKey] = true
+        return try decoder.decode(SyncResponse.self, from: payload)
     }
 
     private func snapshot(_ id: String) async throws -> SyncResponse {
@@ -450,7 +452,7 @@ private actor OfflineCredentialDecryptor {
                     if passkeys.count != (rawLogin.fido2Credentials ?? []).count { partial = true }
                     summaries = passkeys.map { PasskeySummary(rpId: $0.rpId, userName: username, creationDate: nil, credentialId: $0.credentialId, userHandle: $0.userHandle) }
                 }
-                guard uriMatch || summaries.contains(where: { $0.rpId == scope.passkeyRelyingParty }) || scope.listsOthers else { continue }
+                guard uriMatch || summaries.contains(where: { PasskeyRPID.matches($0.rpId, scope.passkeyRelyingParty) }) || scope.listsOthers else { continue }
                 let name = try text(cipher.name, keys: effective)
                 var usableCode = false
                 if scope.includesAll || (scope.oneTimeCodes && candidate) {
@@ -515,7 +517,7 @@ private actor OfflineCredentialDecryptor {
             kind = .passkeyAdded
             result = .registration(made)
         } else {
-            guard let selected = credentials.first(where: { $0.rpId == rpId && (allowed.isEmpty || allowed.contains($0.credentialId)) }) else {
+            guard let selected = credentials.first(where: { PasskeyRPID.matches($0.rpId, rpId) && (allowed.isEmpty || allowed.contains($0.credentialId)) }) else {
                 throw PasskeyError.credentialNotAllowed
             }
             let cipher = entry.cipher

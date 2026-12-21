@@ -106,7 +106,9 @@ final class TOTPCodesViewModel: ObservableObject {
         self.generate = generate
         self.now = now
         lockObserver = NotificationCenter.default.publisher(for: .vaultDidLock).sink { [weak self] _ in
-            Task { @MainActor [weak self] in self?.stop() }
+            // Locking tears down every row, so no view still holds a slot: dropping them
+            // here is the one safe moment (a row only reads its slot when it is built).
+            Task { @MainActor [weak self] in self?.stop(); self?.slots.removeAll() }
         }
     }
 
@@ -248,6 +250,8 @@ final class TOTPCodesViewModel: ObservableObject {
                 await refreshPass(items: items, retryIfExpired: false)
             } else {
                 needsImmediateRefresh = true
+                // The pass ended, though it published nothing; waiters must still wake.
+                passCount += 1
             }
             return
         }

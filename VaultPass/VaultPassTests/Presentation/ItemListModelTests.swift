@@ -21,6 +21,24 @@ final class ItemListModelTests: XCTestCase {
         XCTAssertEqual(sections.first?.rows.map(\.id), ["1", "4"], "order inside a group is kept")
     }
 
+    func testLettersFoldAccentsHangulAndKana() {
+        XCTAssertEqual(ItemListBuilder.letter(for: "École"), "E")
+        XCTAssertEqual(ItemListBuilder.letter(for: "ｂank"), "B")
+        XCTAssertEqual(ItemListBuilder.letter(for: "까페"), "ㄱ")
+        XCTAssertEqual(ItemListBuilder.letter(for: "하나은행"), "ㅎ")
+        XCTAssertEqual(ItemListBuilder.letter(for: "ガス"), "か")
+        XCTAssertEqual(ItemListBuilder.letter(for: "ｻｲﾄ"), "さ")
+        XCTAssertEqual(ItemListBuilder.letter(for: "ぽち"), "は")
+        XCTAssertEqual(ItemListBuilder.letter(for: "42"), "#")
+    }
+
+    func testSectionsFollowFirstAppearanceWithSymbolsLast() {
+        let sections = ItemListBuilder.sections(for: [login("1", "#tag"), login("2", "Émile"), login("3", "Eve"),
+                                                      login("4", "가방"), login("5", "あい")])
+        XCTAssertEqual(sections.map(\.letter), ["E", "ㄱ", "あ", "#"])
+        XCTAssertEqual(sections.first?.rows.map(\.id), ["2", "3"])
+    }
+
     func testRowsResolveOrganizationNames() {
         let item = VaultItem(id: "o", name: "Shared", isFavorite: false, isDeleted: false, creationDate: .now,
                              revisionDate: .now, content: .secureNote(SecureNoteContent(notes: nil, customFields: [])),

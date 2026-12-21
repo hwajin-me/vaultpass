@@ -59,7 +59,7 @@ nonisolated struct PasskeyAuthenticatorImpl: PasskeyAuthenticator {
         guard !rpId.isEmpty, clientDataHash.count == 32, (1...64).contains(userHandle.count) else {
             throw PasskeyError.invalidRequest
         }
-        guard !existingCredentials.contains(where: { $0.rpId == rpId && excludeCredentials.contains($0.credentialId) }) else {
+        guard !existingCredentials.contains(where: { PasskeyRPID.matches($0.rpId, rpId) && excludeCredentials.contains($0.credentialId) }) else {
             throw PasskeyError.excludedCredential
         }
         var id = Data(count: 16)
@@ -88,7 +88,7 @@ nonisolated struct PasskeyAuthenticatorImpl: PasskeyAuthenticator {
     func getAssertion(rpId: String, clientDataHash: Data, allowCredentials: [Data],
                       credential: any PasskeyCredential) throws -> PasskeyAssertion {
         guard !rpId.isEmpty, clientDataHash.count == 32 else { throw PasskeyError.invalidRequest }
-        guard let stored = credential as? CryptoKitPasskeyCredential, stored.rpId == rpId,
+        guard let stored = credential as? CryptoKitPasskeyCredential, PasskeyRPID.matches(stored.rpId, rpId),
               (allowCredentials.isEmpty ? stored.discoverable : allowCredentials.contains(stored.credentialId)) else {
             throw PasskeyError.credentialNotAllowed
         }

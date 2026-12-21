@@ -231,9 +231,40 @@ nonisolated final class ItemListRowCache: Sendable {
 
 nonisolated enum ItemListBuilder {
     /// "#" collects names that do not start with a letter and sorts last.
+    /// Accents and widths fold away ("É" files under "E"), Hangul files under its initial
+    /// consonant and kana under its gojūon row, the way Contacts indexes them.
     static func letter(for name: String) -> String {
-        let first = name.first.map { String($0).uppercased() } ?? "#"
-        return first.first?.isLetter == true ? first : "#"
+        guard let first = name.first, first.isLetter else { return "#" }
+        if let scalar = first.unicodeScalars.first?.value {
+            if (0xAC00...0xD7A3).contains(scalar) {
+                return hangulInitials[Int((scalar - 0xAC00) / 588)]
+            }
+            if let row = kanaRow(String(first)) { return row }
+        }
+        let folded = String(first).folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
+            .uppercased()
+        return folded.first?.isLetter == true ? String(folded.first!) : "#"
+    }
+
+    // Initial consonants in syllable order (Unicode §3.12); tense ones file with their plain
+    // consonant so the index stays at fourteen entries.
+    private static let hangulInitials = ["ㄱ", "ㄱ", "ㄴ", "ㄷ", "ㄷ", "ㄹ", "ㅁ", "ㅂ", "ㅂ", "ㅅ",
+                                         "ㅅ", "ㅇ", "ㅈ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ"]
+
+    private static let kanaRows: [Character: String] = {
+        let rows = ["あ": "ぁあぃいぅうぇえぉおゔ", "か": "かがきぎくぐけげこごゕゖ", "さ": "さざしじすずせぜそぞ",
+                    "た": "ただちぢっつづてでとど", "な": "なにぬねの", "は": "はばぱひびぴふぶぷへべぺほぼぽ",
+                    "ま": "まみむめも", "や": "ゃやゅゆょよ", "ら": "らりるれろ", "わ": "ゎわゐゑをん"]
+        var table: [Character: String] = [:]
+        for (row, members) in rows { for kana in members { table[kana] = row } }
+        return table
+    }()
+
+    private static func kanaRow(_ character: String) -> String? {
+        // Katakana and half-width katakana read as the same hiragana.
+        let hiragana = character.applyingTransform(.fullwidthToHalfwidth, reverse: true)?
+            .applyingTransform(.hiraganaToKatakana, reverse: true) ?? character
+        return hiragana.first.flatMap { kanaRows[$0] }
     }
 
     /// Groups already-sorted items by first letter, keeping their order inside each group.
@@ -250,11 +281,11 @@ nonisolated enum ItemListBuilder {
             groups[key, default: []].append(row(item, orgName: item.organizationId.flatMap { orgNames[$0] },
                                                 collections: index, configuration: configuration, cache: cache))
         }
-        return order.sorted { lhs, rhs in
-            if lhs == "#" { return false }
-            if rhs == "#" { return true }
-            return lhs < rhs
-        }.map { ItemListSection(letter: $0, rows: groups[$0] ?? []) }
+        // The items arrive in the user's sort order, so sections follow first appearance:
+        // folded letters ("É" under "E") and other scripts land where their names sort.
+        // A code-point sort would put "ㄱ" and "あ" in Unicode order instead.
+        return (order.filter { $0 != "#" } + order.filter { $0 == "#" })
+            .map { ItemListSection(letter: $0, rows: groups[$0] ?? []) }
     }
 }
 
@@ -833,7 +864,9 @@ nonisolated struct ItemListPaneCache {
     private var recency: [Key] = []
     private var rowCount = 0
     private var refreshing = false
-    private var entries: [Key: (snapshot: ItemListSnapshot, revision: Int)] = [:]
+    /// `day` is the start of the day the snapshot was built: date-sorted panes title their
+    /// sections "Today" and "Yesterday", which are wrong once the day has turned.
+    private var entries: [Key: (snapshot: ItemListSnapshot, revision: Int, day: Date)] = [:]
     private var collections: [OrgCollection] = []
     private var organizations: [Organization] = []
     private var configurationRevision = -1
@@ -847,9 +880,14 @@ nonisolated struct ItemListPaneCache {
         }
     }
 
-    mutating func snapshot(for pane: SidebarSelection, options: ItemListOptions, revision: Int = 0) -> ItemListSnapshot? {
+    mutating func snapshot(for pane: SidebarSelection, options: ItemListOptions, revision: Int = 0,
+                           now: Date = Date(), calendar: Calendar = .current) -> ItemListSnapshot? {
         let key = Key(pane: pane, options: options)
         guard !refreshing, let entry = entries[key], entry.revision == revision else { return nil }
+        guard options.sort == .name || entry.day == calendar.startOfDay(for: now) else {
+            remove(key)
+            return nil
+        }
         recency.removeAll { $0 == key }
         recency.append(key)
         return entry.snapshot
@@ -867,7 +905,8 @@ nonisolated struct ItemListPaneCache {
         return same ? cached : nil
     }
 
-    mutating func store(_ snapshot: ItemListSnapshot, options: ItemListOptions, generation: Int, revision: Int = 0) {
+    mutating func store(_ snapshot: ItemListSnapshot, options: ItemListOptions, generation: Int, revision: Int = 0,
+                        now: Date = Date(), calendar: Calendar = .current) {
         let count = snapshot.items.count
         guard !refreshing, count <= 12_000, generation == self.generation, let pane = snapshot.pane,
               !snapshot.isPartial, !snapshot.source.isRanked else { return }
@@ -878,7 +917,7 @@ nonisolated struct ItemListPaneCache {
             remove(oldest)
         }
         recency.append(key)
-        entries[key] = (snapshot, revision)
+        entries[key] = (snapshot, revision, calendar.startOfDay(for: now))
         rowCount += count
     }
 

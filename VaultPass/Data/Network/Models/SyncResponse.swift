@@ -53,6 +53,9 @@ nonisolated struct SyncResponse: Decodable {
         self.domains = domains
     }
 
+    /// `JSONDecoder.userInfo` flag for the AutoFill extension; see `init(from:)`.
+    static let credentialsOnlyKey = CodingUserInfoKey(rawValue: "vaultpass.syncCredentialsOnly")!
+
     init(from decoder: Decoder) throws {
         // Vaultwarden API uses camelCase; some versions / the official Bitwarden server
         // use PascalCase. Try camelCase first, fall back to PascalCase for each key.
@@ -61,6 +64,18 @@ nonisolated struct SyncResponse: Decodable {
                ?? container.decode(RawProfile.self,  forKey: FlexKeys("Profile"))
         ciphers = try (try? container.decode([RawCipher].self, forKey: FlexKeys("ciphers")))
                ?? container.decode([RawCipher].self, forKey: FlexKeys("Ciphers"))
+        // AutoFill reads only the profile, ciphers and domains: the rest stays undecoded there,
+        // so a large vault's folders, collections and policies never take extension memory.
+        let credentialsOnly = decoder.userInfo[Self.credentialsOnlyKey] as? Bool == true
+        guard !credentialsOnly else {
+            folders = []
+            organizations = profile.organizations
+            collections = []
+            policies = []
+            domains = (try? container.decode(RawDomains.self, forKey: FlexKeys("domains")))
+                   ?? (try? container.decode(RawDomains.self, forKey: FlexKeys("Domains")))
+            return
+        }
         folders = (try? container.decode([RawFolder].self, forKey: FlexKeys("folders")))
                ?? (try? container.decode([RawFolder].self, forKey: FlexKeys("Folders")))
                ?? []

@@ -377,60 +377,87 @@ actor VaultPassCryptoServiceImpl: VaultPassCryptoService {
         let session = sessionGeneration
         try Task.checkCancellation()
         logger.info("decryptList: starting with \(ciphers.count) ciphers")
-        let mapper = CipherMapper()
+        // Chunks decrypt on several cores at once (each cipher is independent: AES-CBC + HMAC
+        // per field), so a large vault unlocks in a fraction of the time. Chunks are started
+        // from this actor, which checks cancellation and the session before each one, exactly
+        // as the serial loop did; results are reassembled in the original order.
+        let chunkCount = (ciphers.count + Self.decryptChunkSize - 1) / Self.decryptChunkSize
+        let width = max(1, min(ProcessInfo.processInfo.activeProcessorCount, 8))
+        var chunks = [ChunkResult?](repeating: nil, count: chunkCount)
+        try await withThrowingTaskGroup(of: (Int, ChunkResult).self) { group in
+            var running = 0
+            for chunk in 0..<chunkCount {
+                let start = chunk * Self.decryptChunkSize
+                if start > 0 {
+                    #if DEBUG
+                    await chunkBoundaryHook?(start)
+                    #endif
+                    try Task.checkCancellation()
+                    // Actor re-entrancy is the point here: while suspended, lockVault() or
+                    // unlockWith(keys:) may run, so the session is checked again afterwards.
+                    await Task.yield()
+                    guard sessionGeneration == session, keys != nil else {
+                        logger.info("decryptList: stopped at \(start, privacy: .public) — the vault was locked or changed")
+                        group.cancelAll()
+                        throw CancellationError()
+                    }
+                    try Task.checkCancellation()
+                }
+                if running == width, let (index, result) = try await group.next() {
+                    chunks[index] = result
+                    running -= 1
+                }
+                let slice = Array(ciphers[start..<min(start + Self.decryptChunkSize, ciphers.count)])
+                group.addTask { (chunk, Self.decryptChunk(slice, keys: vaultKeys)) }
+                running += 1
+            }
+            for try await (index, result) in group { chunks[index] = result }
+        }
+        guard sessionGeneration == session, keys != nil else { throw CancellationError() }
+        try Task.checkCancellation()
         var items: [VaultItem] = []
+        items.reserveCapacity(ciphers.count)
         var cipherKeyMap: [String: Data] = [:]
         var failedCount = 0
         var failures: [CipherDecryptionFailure] = []
-        for (index, cipher) in ciphers.enumerated() {
-            if index > 0, index.isMultiple(of: Self.decryptChunkSize) {
-                #if DEBUG
-                await chunkBoundaryHook?(index)
-                #endif
-                try Task.checkCancellation()
-                // Actor re-entrancy is the point here: while suspended, lockVault() or
-                // unlockWith(keys:) may run, so the session is checked again afterwards.
-                await Task.yield()
-                guard sessionGeneration == session, keys != nil else {
-                    logger.info("decryptList: stopped at \(index, privacy: .public) — the vault was locked or changed")
-                    throw CancellationError()
-                }
-                try Task.checkCancellation()
-            }
-            if cipher.organizationId != nil {
-                if DebugConfig.isEnabled {
-                    logger.debug("[debug] cipher[\(index, privacy: .public)] skipped — organizationId present")
-                }
-                continue
-            }
-            do {
-                let (item, cipherKey) = try mapper.map(raw: cipher, keys: vaultKeys)
-                items.append(item)
-                if let failure = CipherMapper.partialFailure(raw: cipher, item: item) { failures.append(failure) }
-                // Only cache per-item keys; vault-key-only ciphers are handled by
-                // VaultKeyServiceImpl fallback and excluded to avoid duplicate storage.
-                if cipher.key != nil {
-                    cipherKeyMap[cipher.id] = cipherKey
-                }
-                if DebugConfig.isEnabled {
-                    let rawAttachmentCount = cipher.attachments?.count ?? 0
-                    let mappedAttachmentCount = item.attachments.count
-                    logger.debug("[debug] cipher[\(index, privacy: .public)] OK — type=\(cipher.type, privacy: .public) id=\(cipher.id, privacy: .private) rawAttachments=\(rawAttachmentCount, privacy: .public) mappedAttachments=\(mappedAttachmentCount, privacy: .public)")
-                }
-            } catch {
-                let failure = CipherMapper.failure(raw: cipher, error: error)
-                failures.append(failure)
-                if !failure.reason.hasPrefix("unsupportedCipherType(") { failedCount += 1 }
-                if DebugConfig.isEnabled {
-                    logger.debug("[debug] cipher[\(index, privacy: .public)] FAILED — type=\(cipher.type, privacy: .public) error=\(error, privacy: .private)")
-                }
-            }
+        for result in chunks.compactMap({ $0 }) {
+            items.append(contentsOf: result.items)
+            cipherKeyMap.merge(result.cipherKeys) { first, _ in first }
+            failedCount += result.failedCount
+            failures.append(contentsOf: result.failures)
         }
         for failure in failures {
             logger.error("Cipher \(failure.cipherID, privacy: .private) type=\(failure.cipherType, privacy: .public) organization=\(failure.isOrganization, privacy: .public) reason=\(failure.reason, privacy: .public) fields=\(failure.failedFieldNames.joined(separator: ", "), privacy: .public)")
         }
         logger.info("decryptList: completed — \(items.count) succeeded, \(failedCount) failed")
         return (items: items, failedCount: failedCount, cipherKeys: cipherKeyMap, failures: failures)
+    }
+
+    private struct ChunkResult: Sendable {
+        var items: [VaultItem] = []
+        var cipherKeys: [String: Data] = [:]
+        var failedCount = 0
+        var failures: [CipherDecryptionFailure] = []
+    }
+
+    /// One chunk, off the actor. Organization ciphers are skipped (organization keys).
+    private nonisolated static func decryptChunk(_ ciphers: [RawCipher], keys: CryptoKeys) -> ChunkResult {
+        let mapper = CipherMapper()
+        var result = ChunkResult()
+        for cipher in ciphers where cipher.organizationId == nil {
+            do {
+                let (item, cipherKey) = try mapper.map(raw: cipher, keys: keys)
+                result.items.append(item)
+                if let failure = CipherMapper.partialFailure(raw: cipher, item: item) { result.failures.append(failure) }
+                // Only per-item keys are cached; vault-key-only ciphers fall back to the vault key.
+                if cipher.key != nil { result.cipherKeys[cipher.id] = cipherKey }
+            } catch {
+                let failure = CipherMapper.failure(raw: cipher, error: error)
+                result.failures.append(failure)
+                if !failure.reason.hasPrefix("unsupportedCipherType(") { result.failedCount += 1 }
+            }
+        }
+        return result
     }
 
     // MARK: - decryptFolders

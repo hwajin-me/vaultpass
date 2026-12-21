@@ -295,7 +295,8 @@ nonisolated struct CredentialPickerQuery: Sendable {
     func matchesPasskey(_ item: VaultItem) -> Bool {
         guard let passkeyRP, case .login(let login) = item.content else { return false }
         return login.passkeys.contains { key in
-            key.rpId == passkeyRP && key.credentialId.map { allowedPasskeys.isEmpty || allowedPasskeys.contains($0) } == true
+            PasskeyRPID.matches(key.rpId, passkeyRP)
+                && key.credentialId.map { allowedPasskeys.isEmpty || allowedPasskeys.contains($0) } == true
         }
     }
 
@@ -421,6 +422,25 @@ nonisolated enum LoginLink: Equatable {
 protocol LoginLinkOpening {
     /// Returns an inline explanation when the link cannot be opened.
     func open(_ value: String) -> String?
+}
+
+/// A relying party ID as a site sends it and as an importer stored it. WebAuthn RP IDs are
+/// lowercase domains (WebAuthn L3 §5.1.2), but passkeys imported from other managers can carry
+/// another case, surrounding spaces, a scheme or a trailing dot or slash: an exact comparison
+/// hid them from the picker.
+nonisolated enum PasskeyRPID {
+    static func normalized(_ value: String) -> String {
+        var text = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let scheme = text.range(of: "://") { text = String(text[scheme.upperBound...]) }
+        while text.hasSuffix("/") || text.hasSuffix(".") { text.removeLast() }
+        return text
+    }
+
+    static func matches(_ stored: String?, _ requested: String?) -> Bool {
+        guard let stored, let requested else { return false }
+        let wanted = normalized(requested)
+        return !wanted.isEmpty && normalized(stored) == wanted
+    }
 }
 
 /// Where a login's passkey is created. A passkey is made by the website, on any site that

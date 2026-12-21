@@ -758,8 +758,18 @@ fileprivate struct CredentialPickerView: View {
                     // At the top, where the eye already is: a bottom search bar left the sheet empty.
                     .searchable(text: $model.search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search logins")
                     #else
-                    .searchable(text: $model.search, prompt: "Search logins")
+                    // Safari shows the picker as a sheet without a window toolbar, where
+                    // `.searchable` puts its field: it never appeared. A field of its own instead.
+                    .safeAreaInset(edge: .top, spacing: Spacing.none) {
+                        TextField("Search logins", text: $model.search)
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit { model.rememberSearch() }
+                            .padding(.horizontal, Spacing.pageMargin)
+                            .padding(.vertical, Spacing.headerGap)
+                            .accessibilityLabel("Search logins")
+                    }
                     #endif
+                    #if os(iOS)
                     .searchSuggestions {
                         if model.search.isEmpty && !model.recentSearches.isEmpty {
                             Section("Recent Searches") {
@@ -774,6 +784,7 @@ fileprivate struct CredentialPickerView: View {
                         }
                     }
                     .onSubmit(of: .search) { model.rememberSearch() }
+                    #endif
                     .overlay {
                         if model.ranked.isEmpty {
                             if model.search.isEmpty, let app = model.requestedApp {
@@ -786,6 +797,11 @@ fileprivate struct CredentialPickerView: View {
                                 } actions: {
                                     Button("Copy App ID", systemImage: "doc.on.doc") { Self.copyAppID(app.id) }
                                 }
+                            } else if model.search.isEmpty, let site = model.passkeyRP, !model.registersPasskey {
+                                // Say which site asked: the stored passkey may belong to another
+                                // domain (a sign-in subdomain), which no browser lets it use here.
+                                ContentUnavailableView("No Passkey for \(site)", systemImage: "person.badge.key",
+                                                       description: Text("Search to sign in with a password instead, or add a passkey from this website's account settings."))
                             } else {
                                 ContentUnavailableView("No Matching Logins", systemImage: "key",
                                                        description: Text("Try another search or add a login in VaultPass."))
@@ -810,10 +826,25 @@ fileprivate struct CredentialPickerView: View {
             // Inline: a large title took a fifth of a sheet that shows a handful of rows.
             .navigationBarTitleDisplayMode(.inline)
             #endif
+            #if os(iOS)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
                     .disabled(confirmation != nil && model.unlocked && model.busy) }
             }
+            #else
+            // No window toolbar in Safari's sheet: a toolbar Cancel never showed, and the sheet
+            // could not be closed. A bar of its own, always there (Escape works too).
+            .safeAreaInset(edge: .bottom, spacing: Spacing.none) {
+                HStack {
+                    Spacer()
+                    Button("Cancel", action: cancel)
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(confirmation != nil && model.unlocked && model.busy)
+                }
+                .padding(Spacing.pageMargin)
+                .background(.bar)
+            }
+            #endif
         }
         #if os(macOS)
         .frame(minWidth: Spacing.pickerMinWidth, minHeight: Spacing.pickerMinHeight)

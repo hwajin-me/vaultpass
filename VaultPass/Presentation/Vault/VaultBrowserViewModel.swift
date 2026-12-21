@@ -114,6 +114,9 @@ final class VaultBrowserViewModel: ObservableObject {
                 // A recent-item action may immediately set the destination selection.
                 // Clear only the old pane's selection, before that action continues.
                 itemSelection = nil
+                // The old pane's search must not land in the gap before the refresh below runs;
+                // its generation is left alone (the refresh bumps it) so list loading keeps order.
+                searchTask?.cancel()
                 Task { @MainActor [weak self] in self?.refreshItems() }
             }
         }
@@ -288,6 +291,10 @@ final class VaultBrowserViewModel: ObservableObject {
     var listGeneration = 0
     var vaultContentRevision = 0
     var paneCache = ItemListPaneCache()
+    /// When the last local edit was allowed; see `consumeSnapshotRefresh`. Not published.
+    var lastLocalEditAt: Date?
+    /// Edits often come in bursts (a save, then a move): one sync after they settle.
+    nonisolated static let snapshotRefreshDelay: TimeInterval = 15
     var loadingIndicatorTask: Task<Void, Never>?
     @Published var isListLoadingDelayed = false
     /// Keep synchronous row preparation within one small visible batch. Larger lists

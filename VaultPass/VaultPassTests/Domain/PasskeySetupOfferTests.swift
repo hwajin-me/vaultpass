@@ -26,3 +26,19 @@ final class PasskeySetupOfferTests: XCTestCase {
         XCTAssertNil(PasskeySetupOffer.website(for: login(["iosapp://com.example"])))
     }
 }
+
+/// Passkeys imported with another spelling of their site still match the request.
+final class PasskeyRPIDTests: XCTestCase {
+    func testSpellingsOfOneSiteMatch() {
+        for stored in ["apple.com", "Apple.com", " apple.com ", "https://apple.com", "apple.com/", "apple.com."] {
+            XCTAssertTrue(PasskeyRPID.matches(stored, "apple.com"), stored)
+        }
+    }
+
+    func testOtherSitesAndEmptyValuesDoNot() {
+        XCTAssertFalse(PasskeyRPID.matches("idmsa.apple.com", "apple.com"), "a subdomain is another RP")
+        XCTAssertFalse(PasskeyRPID.matches("apple.com.evil.example", "apple.com"))
+        XCTAssertFalse(PasskeyRPID.matches(nil, "apple.com"))
+        XCTAssertFalse(PasskeyRPID.matches("", ""))
+    }
+}

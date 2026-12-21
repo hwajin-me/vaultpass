@@ -14,14 +14,24 @@ extension VaultBrowserViewModel {
             actionError = VaultAccessError.readOnly.localizedDescription
             return false
         }
+        lastLocalEditAt = Date()
         return true
     }
 
+    /// The offline copy (and the AutoFill extension, which reads it) is only rewritten by a
+    /// sync, so an edit stays missing from it until the next one. True once, a short quiet
+    /// period after the last edit: the lifetime controllers then sync early.
+    func consumeSnapshotRefresh(now: Date = Date()) -> Bool {
+        guard let edited = lastLocalEditAt, now.timeIntervalSince(edited) >= Self.snapshotRefreshDelay else { return false }
+        lastLocalEditAt = nil
+        return true
+    }
 
     /// Called by the lock path before releasing the unlocked browser.
     func clear() {
         // Rows hold decrypted items; nothing outlives a lock.
         editSheetOpen = false
+        lastLocalEditAt = nil
         rowCache.removeAll()
         paneCache.reset()
         loadingIndicatorTask?.cancel()
