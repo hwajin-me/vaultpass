@@ -35,6 +35,11 @@ protocol ActivityHistoryRepository: AnyObject {
     func open(_ account: Account)
     func close()
     func record(_ value: String, in list: HistoryList)
+    func recordViewed(_ id: String)
     func remove(_ value: String, from list: HistoryList)
     func clear(_ lists: [HistoryList])
+}
+
+extension ActivityHistoryRepository {
+    func recordViewed(_ id: String) { record(id, in: .viewed) }
 }

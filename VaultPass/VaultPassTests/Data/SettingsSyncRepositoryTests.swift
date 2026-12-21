@@ -324,6 +324,40 @@ final class SettingsSyncRepositoryTests: XCTestCase {
                 serverEnvironment: ServerEnvironment(base: URL(string: "https://example.test")!))
     }
 
+    func testRapidSelectionPublishesOnce() async throws {
+        let store = Store(), defaults = InMemoryDefaults()
+        let repo = await history(store, defaults)
+        repo.setEnabled(true)
+        repo.open(historyAccount)
+        await repo.waitUntilReady()
+        let count = store.writtenKeys.count
+        for i in 0..<10 { repo.recordViewed("item-\(i)") }
+        XCTAssertEqual(store.writtenKeys.count, count)
+        for _ in 0..<100 where store.writtenKeys.count == count {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(store.writtenKeys.count, count + 1)
+        repo.close()
+        XCTAssertEqual(store.writtenKeys.count, count + 1)
+    }
+
+    func testSelectionDefersWriteAndFlushesOnClose() async {
+        let store = Store(), defaults = InMemoryDefaults()
+        let repo = await history(store, defaults)
+        repo.setEnabled(true)
+        repo.open(historyAccount)
+        await repo.waitUntilReady()
+        let before = store.values
+        repo.recordViewed("first")
+        repo.recordViewed("second")
+        XCTAssertEqual(repo.snapshot.viewed, ["second", "first"])
+        XCTAssertEqual(store.values, before)
+        repo.close()
+        repo.open(historyAccount)
+        await repo.waitUntilReady()
+        XCTAssertEqual(repo.snapshot.viewed, ["second", "first"])
+    }
+
     func testHistoryOptInLockAndAccountSeparation() async throws {
         let store = Store(), defaults = InMemoryDefaults()
         let repo = await history(store, defaults)

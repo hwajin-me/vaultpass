@@ -187,7 +187,7 @@ final class VaultBrowserViewModel: ObservableObject {
             if !isSelectingNeighbor, let item = itemSelection, !item.isDeleted, oldValue?.id != item.id {
                 let updated = RecentItems.recording(item.id, in: viewedIDs)
                 if viewedIDs != updated { viewedIDs = updated }
-                history?.record(item.id, in: .viewed)
+                history?.recordViewed(item.id)
                 if list.indexByID[item.id] != nil { rememberSearch() }
             }
             // Keep the list's ID selection in step; a multi-selection sets this to nil itself.

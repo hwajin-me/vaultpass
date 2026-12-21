@@ -5,6 +5,11 @@ set -eu
 # Leave signing to Xcode Cloud and preserve the local Developer ID build path.
 fail() { echo "ci_post_clone: $*" >&2; exit 1; }
 
+case "${CI_PRODUCT_PLATFORM:-}/${CI_XCODE_SCHEME:-}" in
+    iOS/VaultPass) fail "Select VaultPass-iOS for the iOS action. VaultPass supports macOS only." ;;
+    macOS/VaultPass-iOS) fail "Select VaultPass for the macOS action. VaultPass-iOS supports iOS only." ;;
+esac
+
 cd "${CI_PRIMARY_REPOSITORY_PATH:?Missing Xcode Cloud checkout}/VaultPass" || fail "no VaultPass folder in the checkout"
 test -d VaultPass.xcodeproj || fail "VaultPass.xcodeproj is missing"
 test -f Signing.xcconfig || fail "Signing.xcconfig is missing"

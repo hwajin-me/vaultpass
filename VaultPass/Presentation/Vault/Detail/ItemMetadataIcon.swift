@@ -16,6 +16,9 @@ struct ItemMetadataIcon: View {
     var onFailure: ((String?) -> Void)? = nil
     @State private var image: PlatformImage?
 
+    @State private var shown: LoadKey?
+    private var key: LoadKey { LoadKey(itemID: item?.id, revision: item?.revisionDate, icon: icon) }
+
     init(icon: ItemMetadata.Icon, load: ((URL) async -> Data?)?, item: VaultItem? = nil, fallbackSymbol: String = "key.fill",
          size: CGFloat = Spacing.pageTop, faviconLoader: FaviconLoader? = nil, fallbackDomain: String? = nil,
          fallbackType: ItemType = .login, fallbackMonogram: Monogram? = nil,
@@ -23,6 +26,7 @@ struct ItemMetadataIcon: View {
         self.icon = icon; self.load = load; self.item = item; self.fallbackSymbol = fallbackSymbol
         self.size = size; self.faviconLoader = faviconLoader; self.fallbackDomain = fallbackDomain
         self.fallbackType = fallbackType; self.fallbackMonogram = fallbackMonogram; self.onFailure = onFailure
+        _shown = State(initialValue: LoadKey(itemID: item?.id, revision: item?.revisionDate, icon: icon))
         _image = State(initialValue: Self.cached(icon, item: item))
     }
 
@@ -42,7 +46,7 @@ struct ItemMetadataIcon: View {
             case .symbol(let name):
                 SymbolTile(symbol: name, size: size)
             case .url, .attachment:
-                if let image {
+                if let image = shown == key ? image : cachedImage() {
                     Image(platformImage: image).resizable().scaledToFill().iconTile(size: size)
                 } else if let faviconLoader, fallbackType == .login || fallbackDomain != nil {
                     // While loading, or when the image cannot be shown: what the item would show
@@ -57,7 +61,9 @@ struct ItemMetadataIcon: View {
         .frame(width: size, height: size)
         .accessibilityHidden(true)
         // A typed key: building a string from the enum on every redraw cost time while scrolling.
-        .task(id: LoadKey(itemID: item?.id, revision: item?.revisionDate, icon: icon)) {
+        .task(id: key) {
+            guard !Task.isCancelled else { return }
+            shown = key
             // In memory already (the row was drawn before): shown at once, no fallback flash.
             if let cached = cachedImage() { image = cached; onFailure?(nil); return }
             image = nil

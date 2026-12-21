@@ -225,7 +225,7 @@ struct ItemListView: View {
         // The letters are rows too; a full row's height for each left large gaps between groups.
         // Items set their own minimum above.
         .environment(\.defaultMinListRowHeight, ControlMetrics.listLetterMinHeight)
-        .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollEdgeEffectHidden(true, for: .top)
         .focused(focus)
         .contextMenu(forSelectionType: String.self) { ids in
             contextMenu(for: ids)

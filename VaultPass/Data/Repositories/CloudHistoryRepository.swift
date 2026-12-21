@@ -201,6 +201,9 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
     func waitUntilReady() async { await opening?.value }
 
     private func reset() {
+        if enabled, deferredWrite != nil { publish() }
+        deferredWrite?.cancel()
+        deferredWrite = nil
         opening?.cancel()
         opening = nil
         ready = false
@@ -215,6 +218,14 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
     func close() {
         scope = nil
         reset()
+    }
+
+    // Keep selection synchronous in memory. Batch rapid arrow-key changes into one
+    // encrypted write, without postponing the deadline on every key press.
+    private var deferredWrite: Task<Void, Never>?
+
+    func recordViewed(_ id: String) {
+        change(.viewed, id, removing: false, deferWrite: true)
     }
 
     func record(_ value: String, in list: HistoryList) { change(list, value, removing: false) }
@@ -236,7 +247,7 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
         max(Int64(Date().timeIntervalSince1970 * 1_000_000), ledger.latest + 1)
     }
 
-    private func change(_ list: HistoryList, _ value: String?, removing: Bool) {
+    private func change(_ list: HistoryList, _ value: String?, removing: Bool, deferWrite: Bool = false) {
         guard enabled, scope != nil, (value?.utf8.count ?? 0) <= 1024 else { return }
         if opening != nil {
             pending.append((list, value, removing))
@@ -244,7 +255,14 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
         }
         guard ready else { return }
         apply(list, value, removing: removing)
-        publish()
+        guard deferWrite else { publish(); return }
+        guard deferredWrite == nil else { return }
+        deferredWrite = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.deferredWrite = nil
+            self?.publish()
+        }
     }
 
     private func apply(_ list: HistoryList, _ value: String?, removing: Bool) {
@@ -267,6 +285,8 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
     }
 
     private func publish() {
+        deferredWrite?.cancel()
+        deferredWrite = nil
         guard let key else { return }
         do {
             let name = prefix + writer
@@ -341,6 +361,7 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
             // runs far ahead never removes the others.
             let clockIsPlausible = newest <= now + Self.day && now - newest <= 7 * Self.day
             let gone = clockIsPlausible ? abandoned.filter { now - $0.latest > Self.abandonedAfter }.map(\.name) : []
+            if deferredWrite != nil { merged.merge(ledger) }
             for list in HistoryList.allCases { merged.buckets[list]?.trim(list) }
             received = payloads
             ledger = merged

@@ -40,7 +40,7 @@ struct FaviconView: View {
 
     var body: some View {
         Group {
-            if let img = image {
+            if let img = shown == domain ? image : domain.flatMap({ loader.cachedFavicon(for: $0) }) {
                 Image(platformImage: img)
                     .resizable()
                     .interpolation(.medium)

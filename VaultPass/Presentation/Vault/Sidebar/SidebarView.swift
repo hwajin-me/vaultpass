@@ -126,7 +126,7 @@ struct SidebarView: View {
             Button("Cancel", role: .cancel) { deletingSend = nil }
         } message: { Text("The shared link will no longer work.") }
         .onChange(of: readOnly) { _, readOnly in if readOnly { editingSend = nil } }
-        .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollEdgeEffectHidden(true, for: .top)
         .toolbar(removing: .title)
         .alert("Delete Collection", isPresented: $showDeleteCollectionAlert,
                presenting: collectionToDelete) { col in
