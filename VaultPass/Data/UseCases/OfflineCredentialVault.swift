@@ -49,9 +49,15 @@ final class OfflineCredentialVault: CredentialVault {
         }
         return id
     }
+    /// The whole vault's JSON, decoded off the main actor: the picker stays responsive while
+    /// a large vault parses after Face ID.
+    @concurrent private nonisolated static func decode(_ payload: Data) async throws -> SyncResponse {
+        try JSONDecoder().decode(SyncResponse.self, from: payload)
+    }
+
     private func snapshot(_ id: String) async throws -> SyncResponse {
         guard let snapshot = try await cache.read(accountID: id) else { throw OfflineCredentialError.noVaultOnDevice }
-        let response = try JSONDecoder().decode(SyncResponse.self, from: snapshot.payload)
+        let response = try await Self.decode(snapshot.payload)
         // `id` is the local account ID, which may carry a server digest; the snapshot has the server's UUID.
         guard response.profile.id == KeychainKey.serverUserID(ofLocalID: id) else { throw OfflineCredentialError.unavailable }
         return response

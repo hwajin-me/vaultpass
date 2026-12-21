@@ -17,6 +17,9 @@ final class SendListViewModel: ObservableObject {
     /// Sends that exist on the server but could not be decrypted.
     @Published private(set) var unreadableCount = 0
     @Published private(set) var isLoading = false
+    /// A list has loaded since the last `clear()`: a reload then keeps what is shown (rows, or
+    /// "No Sends") instead of swapping in "Loading Sends…" and back.
+    @Published private(set) var hasLoaded = false
     /// Last list or delete failure, shown inside the sidebar section.
     @Published var errorMessage: String?
 
@@ -51,9 +54,10 @@ final class SendListViewModel: ObservableObject {
         do {
             let report = try await useCase.listReport()
             guard started == generation, request == latestRefresh, changes == localChanges else { return }
-            sends = report.sends
-            unreadableCount = report.unreadableCount
-            errorMessage = nil
+            if sends != report.sends { sends = report.sends }
+            if unreadableCount != report.unreadableCount { unreadableCount = report.unreadableCount }
+            if errorMessage != nil { errorMessage = nil }
+            if !hasLoaded { hasLoaded = true }
         } catch {
             guard started == generation, request == latestRefresh else { return }
             logger.error("Loading Sends failed")
@@ -68,6 +72,7 @@ final class SendListViewModel: ObservableObject {
         unreadableCount = 0
         errorMessage = nil
         isLoading = false
+        hasLoaded = false
     }
 
     // MARK: - Actions

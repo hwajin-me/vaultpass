@@ -48,6 +48,9 @@ nonisolated enum SyncError: Error, LocalizedError, Equatable {
     case decryptionFailed
     /// A second `sync()` call arrived while one is already in flight.
     case syncInProgress
+    /// The vault changed on this device while the sync ran (an edit, a delete): installing the
+    /// older download would undo it, so the sync starts over instead.
+    case localChangesDuringSync
 
     var errorDescription: String? {
         switch self {
@@ -65,6 +68,8 @@ nonisolated enum SyncError: Error, LocalizedError, Equatable {
             return "Failed to decrypt your vault. Please sign in again."
         case .syncInProgress:
             return "Sync is already in progress."
+        case .localChangesDuringSync:
+            return "The vault changed during sync. Sync again to get the latest items."
         }
     }
 }

@@ -158,7 +158,18 @@ actor SyncRepositoryImpl: SyncRepository {
         let vaultGeneration = await vaultRepository.sessionGeneration
         let id = UUID()
         let refreshing = await accessState?.mode == .refreshing
-        let operation = Task { try await self.sync(progress: progress, drainPending: true) }
+        let operation = Task {
+            // An edit during the sync makes it start over (twice at most); a third clash is left
+            // to the next sync rather than looping while the user keeps editing.
+            var attempt = 0
+            while true {
+                do { return try await self.sync(progress: progress, drainPending: true) }
+                catch SyncError.localChangesDuringSync where attempt < 2 {
+                    attempt += 1
+                    self.logger.info("Vault changed during sync; starting over")
+                }
+            }
+        }
         if refreshing { refreshTask = operation; refreshID = id }
         defer {
             if refreshID == id { refreshTask = nil; refreshID = nil }
@@ -167,6 +178,8 @@ actor SyncRepositoryImpl: SyncRepository {
             try await operation.value
         } onCancel: { operation.cancel() } }
         catch SyncError.syncInProgress { throw SyncError.syncInProgress }
+        // Not a failure to reach the server: the vault stays online.
+        catch SyncError.localChangesDuringSync { throw SyncError.localChangesDuringSync }
         catch {
             // Cancellation is owned by lock/sign-out or the newer sync.
             if error is CancellationError { throw error }
@@ -189,6 +202,9 @@ actor SyncRepositoryImpl: SyncRepository {
         progress("Syncing vault…")
         logger.info("Starting vault sync")
 
+        // Read before the download: an edit saved on this device while the sync runs must not
+        // be undone by installing the older download (`populate` compares it).
+        let localMutations = await vaultRepository.localMutationCount
         let syncResponse: SyncResponse
         var cachedRevision: Date?
         let cryptoGeneration = await crypto.sessionGeneration
@@ -472,7 +488,8 @@ actor SyncRepositoryImpl: SyncRepository {
             organizations: organizations,
             collections:   collections,
             syncedAt:      syncedAt,
-            expectedGeneration: vaultGeneration
+            expectedGeneration: vaultGeneration,
+            expectedMutations: localMutations
         )
         // Same session check as the items: policies belong to this account's vault state.
         try await vaultRepository.replaceOrganizationPolicies(PolicyMapper.map(syncResponse.policies),

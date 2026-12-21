@@ -630,7 +630,12 @@ struct VaultBrowserView: View {
             if readOnly {
                 sharingItem = nil
                 showCreateSend = false
-                viewModel.clearSends()
+                // Only when the vault really went offline: the moment of read-only after each
+                // sync (while the selected item reloads) emptied Sends, and nothing loaded them
+                // again, so the sidebar shrank and grew.
+                if viewModel.accessMode != .online { viewModel.clearSends() }
+            } else {
+                Task { await viewModel.refreshSends() }
             }
         }
         .focusedSceneValue(\.vaultMenu, VaultMenuContext(

@@ -656,6 +656,10 @@ final class SafariPopoverModel {
     /// again against the current session, which shows "locked" when VaultPass is locked.
     func vaultChanged() {
         remembered.removeAll()
+        // The in-page list's names and usernames do not outlive a lock or account switch; a
+        // newer listing number also voids any choice the page still sends for the old one.
+        inlineRows = []; inlineTarget = nil; inlineAsked = nil; inlinePasskeyListing = nil
+        inlineListing &+= 1
         guard isShown else { return }
         endFlows()
         reset()
@@ -1671,7 +1675,15 @@ final class SafariPopoverModel {
     private func frameSnapshots(tab: SafariTabID, origin: String, expected: Int) async throws -> [SafariPageSnapshot] {
         let replies = try await dependencies.channel.broadcast(SafariPageMessage.snapshot, SafariSnapshotRequest().payload, to: tab,
                                                                expectedOrigin: origin, window: dependencies.frameWindow, expected: expected)
-        return replies.compactMap { $0["snapshot"]?.object.flatMap(SafariPageSnapshot.init(json:)) }.filter { !$0.isTop }
+        // Decoded away from the main actor (`SafariPageSnapshot.decode`): a frame's snapshot can
+        // hold tens of thousands of values, and the popover must not stutter while they parse.
+        var snapshots: [SafariPageSnapshot] = []
+        for reply in replies {
+            if let json = reply["snapshot"]?.object, let snapshot = await SafariPageSnapshot.decode(json), !snapshot.isTop {
+                snapshots.append(snapshot)
+            }
+        }
+        return snapshots
     }
 
     static func insecure(_ origin: String) -> Bool {

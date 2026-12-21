@@ -148,14 +148,16 @@ nonisolated struct VaultSelectionIndex: Sendable {
     }
 
     private mutating func remove(_ item: VaultItem, from key: SidebarSelection) {
-        guard let list = bySelection[key] else { return }
-        let index = Self.insertionIndex(of: item, in: list)
-        if index < list.count, list[index].id == item.id {
-            bySelection[key]?.remove(at: index)
-        } else if let found = list.firstIndex(where: { $0.id == item.id }) {
+        // Found in a scope of its own: a second reference alive during `remove(at:)` would make
+        // copy-on-write copy the whole list on every edit.
+        let target: Int? = {
+            guard let list = bySelection[key] else { return nil }
+            let index = Self.insertionIndex(of: item, in: list)
+            if index < list.count, list[index].id == item.id { return index }
             // Only if a name's collation changed underneath (locale change); stays correct.
-            bySelection[key]?.remove(at: found)
-        }
+            return list.firstIndex(where: { $0.id == item.id })
+        }()
+        if let target { bySelection[key]?.remove(at: target) }
     }
 
     private mutating func insert(_ item: VaultItem, into key: SidebarSelection) {

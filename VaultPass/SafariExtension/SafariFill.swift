@@ -1331,8 +1331,12 @@ actor SafariFillSession {
             let context = contexts?.order(for: r.context)
             let ordered = context.map { $0.apply(matched) } ?? matched
             var rows: [[String: Any]] = []
-            if grants.count >= Self.maxGrants { grants = grants.filter { $0.value.expires > now } }
-            if grants.count >= Self.maxGrants { grants.removeAll() }
+            // Over the cap, the oldest go first (by when they stop being renewable), leaving room
+            // for this list: dropping every grant made the rows of an open popover fail to fill.
+            if grants.count + min(ordered.count, 100) > Self.maxGrants {
+                let excess = grants.count + min(ordered.count, 100) - Self.maxGrants
+                for (id, _) in grants.sorted(by: { $0.value.renewable < $1.value.renewable }).prefix(excess) { grants[id] = nil }
+            }
             for entry in ordered.prefix(100) {
                 let item = entry.item
                 let id = UUID().uuidString

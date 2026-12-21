@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Mac sidebar: it no longer changes size and contents after each sync. A selected item made the vault
+  read-only for a moment, which emptied Sends without loading them again; a reload also swapped
+  "No Sends" for "Loading Sends…" and back.
+- An edit, delete or new item saved while a sync is running is no longer undone by that sync: it starts
+  over to include the change.
+- Search: a search interrupted by a sync or an edit runs again instead of leaving the earlier results;
+  iPhone and iPad hidden-field search waits for typing to pause instead of scanning every password per
+  keystroke; date-sorted lists format each month once; edits no longer copy a whole sidebar list.
+- AutoFill: the vault is decoded off the main thread after Face ID; a search is not kept when nothing
+  was filled. Mac Safari: frame and sign-in snapshots decode off the main thread; an open popover's
+  rows keep their fill permission on sites with many logins; the in-page list is forgotten on lock.
 - Review round (red team, peer, UI, crash points):
   - "Set Up Passkey" names the website it opens ("Set Up Passkey on example.com…"), opens https sites
     only, explains what happens (also to VoiceOver) and says why when it cannot proceed.

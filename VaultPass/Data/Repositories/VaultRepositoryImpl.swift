@@ -34,8 +34,11 @@ actor VaultRepositoryImpl: VaultRepository {
 
     // MARK: - Raw stores
 
-    var items: [VaultItem] = []
-    var folderStore: [Folder] = []
+    // Every write counts as a local change (`localMutationCount`); a full sync's own write is
+    // compared before it happens, so it counts too without harm.
+    var items: [VaultItem] = [] { didSet { localMutationCount &+= 1 } }
+    var folderStore: [Folder] = [] { didSet { localMutationCount &+= 1 } }
+    private(set) var localMutationCount: UInt64 = 0
     var organizationStore: [Organization] = []
     var collectionStore: [OrgCollection] = []
     /// Enabled organization policies of the signed-in account (`replaceOrganizationPolicies`).
@@ -130,6 +133,16 @@ actor VaultRepositoryImpl: VaultRepository {
     func populate(items: [VaultItem], folders: [Folder], organizations: [Organization],
                   collections: [OrgCollection], syncedAt: Date, expectedGeneration: UInt64) throws {
         guard expectedGeneration == sessionGeneration else { throw SyncError.sessionChanged }
+        populate(items: items, folders: folders, organizations: organizations,
+                 collections: collections, syncedAt: syncedAt)
+    }
+
+    /// Checked and written in one actor turn: no edit can land between the two.
+    func populate(items: [VaultItem], folders: [Folder], organizations: [Organization],
+                  collections: [OrgCollection], syncedAt: Date, expectedGeneration: UInt64,
+                  expectedMutations: UInt64) async throws {
+        guard expectedGeneration == sessionGeneration else { throw SyncError.sessionChanged }
+        guard expectedMutations == localMutationCount else { throw SyncError.localChangesDuringSync }
         populate(items: items, folders: folders, organizations: organizations,
                  collections: collections, syncedAt: syncedAt)
     }

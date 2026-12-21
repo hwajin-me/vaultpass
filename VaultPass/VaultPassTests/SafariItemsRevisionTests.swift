@@ -17,6 +17,27 @@ final class SafariItemsRevisionTests: XCTestCase {
                                                totp: nil, notes: nil, customFields: [])))
     }
 
+    /// A sync that downloaded before an edit must not install its older copy over the edit.
+    func testASyncDoesNotUndoAnEditMadeWhileItRan() async throws {
+        let vault = VaultRepositoryImpl(apiClient: MockVaultPassAPIClient(), crypto: MockVaultPassCryptoService())
+        await vault.populate(items: [Self.note("a"), Self.note("b")], folders: [], organizations: [], collections: [], syncedAt: Date())
+        let generation = await vault.sessionGeneration
+        let beforeDownload = await vault.localMutationCount
+        try await vault.deleteItem(id: "a")                  // the user's edit, mid-sync
+        do {
+            try await vault.populate(items: [Self.note("a"), Self.note("b")], folders: [], organizations: [], collections: [],
+                                     syncedAt: Date(), expectedGeneration: generation, expectedMutations: beforeDownload)
+            XCTFail("the older download must be refused")
+        } catch SyncError.localChangesDuringSync {}
+        let ids = try await vault.itemsSnapshot().items.map(\.id)
+        XCTAssertFalse(ids.contains("a"), "the delete stays")
+        let now = await vault.localMutationCount
+        try await vault.populate(items: [Self.note("b")], folders: [], organizations: [], collections: [],
+                                 syncedAt: Date(), expectedGeneration: generation, expectedMutations: now)
+        let after = try await vault.itemsSnapshot().items.map(\.id)
+        XCTAssertEqual(after, ["b"], "a sync that saw the delete is installed")
+    }
+
     func testEveryItemsChangeBumpsTheRevision() async throws {
         let vault = VaultRepositoryImpl(apiClient: MockVaultPassAPIClient(), crypto: MockVaultPassCryptoService())
         var last = await vault.itemsRevision

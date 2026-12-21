@@ -361,8 +361,9 @@ nonisolated extension ItemListBuilder {
             var groups: [String: [ItemListRow]] = [:]
             let configuration = FieldIntegrations.current
             let index = CollectionIndex(collections)
+            var monthTitles: [Int: String] = [:]
             for item in sorted {
-                let key = period(for: date(item), now: now, calendar: calendar)
+                let key = period(for: date(item), now: now, calendar: calendar, monthTitles: &monthTitles)
                 if groups[key] == nil { order.append(key) }
                 groups[key, default: []].append(row(item, orgName: item.organizationId.flatMap { orgNames[$0] },
                                                     collections: index, configuration: configuration, cache: cache))
@@ -372,6 +373,13 @@ nonisolated extension ItemListBuilder {
     }
 
     static func period(for date: Date, now: Date, calendar: Calendar) -> String {
+        var titles: [Int: String] = [:]
+        return period(for: date, now: now, calendar: calendar, monthTitles: &titles)
+    }
+
+    /// - Parameter monthTitles: formatted month titles by year and month, so a build formats
+    ///   each month once instead of once per item.
+    static func period(for date: Date, now: Date, calendar: Calendar, monthTitles: inout [Int: String]) -> String {
         if calendar.isDate(date, inSameDayAs: now) { return "Today" }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
             return "Yesterday"
@@ -379,7 +387,12 @@ nonisolated extension ItemListBuilder {
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
         if days >= 0 && days < 7 { return "Previous 7 Days" }
         if days >= 0 && days < 30 { return "Previous 30 Days" }
-        return date.formatted(.dateTime.month(.wide).year())
+        let parts = calendar.dateComponents([.year, .month], from: date)
+        let key = (parts.year ?? 0) * 100 + (parts.month ?? 0)
+        if let title = monthTitles[key] { return title }
+        let title = date.formatted(.dateTime.month(.wide).year())
+        monthTitles[key] = title
+        return title
     }
 }
 

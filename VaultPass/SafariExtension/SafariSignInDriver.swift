@@ -198,7 +198,7 @@ final class SafariSignInDriver {
             let reply = try await channel.send(SafariPageMessage.snapshot, SafariSnapshotRequest(controls: true).payload,
                                                to: flow.siteTab, expectedOrigin: flow.siteOrigin, timeout: timing.command)
             guard current(flow.id) else { return "cancelled" }
-            guard let snapshot = Self.snapshot(reply), snapshot.isTop, snapshot.scriptOrigin == flow.siteOrigin else { return "changed" }
+            guard let snapshot = await Self.snapshot(reply), snapshot.isTop, snapshot.scriptOrigin == flow.siteOrigin else { return "changed" }
             switch SafariSignInRules.findButton(snapshot, provider: flow.provider, siteOrigin: flow.siteOrigin, path: path) {
             case .press(let element):
                 let command = SafariPressCommand(document: snapshot.document, sequence: snapshot.sequence, element: element)
@@ -220,8 +220,10 @@ final class SafariSignInDriver {
     }
 
     /// The script answers `{status, snapshot: {…}}`.
-    private static func snapshot(_ reply: [String: SafariJSON]) -> SafariPageSnapshot? {
-        reply["snapshot"]?.object.flatMap(SafariPageSnapshot.init(json:))
+    /// Decoded away from the main actor: the sign-in loop polls, and a snapshot is large.
+    private static func snapshot(_ reply: [String: SafariJSON]) async -> SafariPageSnapshot? {
+        guard let json = reply["snapshot"]?.object else { return nil }
+        return await SafariPageSnapshot.decode(json)
     }
 
     // MARK: Provider pages
@@ -416,7 +418,7 @@ final class SafariSignInDriver {
                                                to: tab, expectedOrigin: origin, timeout: timing.command)
             guard current(flow.id), flow.target == tab else { throw CancellationError() }
             // Top frame only; the script's origin claim must agree with Safari's.
-            guard let snapshot = Self.snapshot(reply), snapshot.isTop, snapshot.scriptOrigin == origin else { throw SafariPageChannelError.malformedReply }
+            guard let snapshot = await Self.snapshot(reply), snapshot.isTop, snapshot.scriptOrigin == origin else { throw SafariPageChannelError.malformedReply }
             // A cut-off snapshot may miss a consent button or an error: never act on it.
             let view = snapshot.truncated ? SafariSignInView(state: .unknown, signature: "truncated")
                                           : SafariSignInRules.classify(snapshot, path: info.url.path)

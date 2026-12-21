@@ -18,6 +18,14 @@ protocol VaultRepository: AnyObject, Sendable {
     func populate(items: [VaultItem], folders: [Folder], organizations: [Organization],
                   collections: [OrgCollection], syncedAt: Date, expectedGeneration: UInt64) async throws
 
+    /// Counts every change made to the items or folders on this device. A sync reads it
+    /// before downloading and passes it to `populate`, which refuses (`localChangesDuringSync`)
+    /// when an edit landed meanwhile.
+    var localMutationCount: UInt64 { get async }
+    func populate(items: [VaultItem], folders: [Folder], organizations: [Organization],
+                  collections: [OrgCollection], syncedAt: Date, expectedGeneration: UInt64,
+                  expectedMutations: UInt64) async throws
+
     /// Vault items neither in Trash nor archived, sorted by name (case-insensitive).
     func allItems() async throws -> [VaultItem]
 
@@ -141,6 +149,15 @@ protocol VaultRepository: AnyObject, Sendable {
 }
 
 extension VaultRepository {
+    /// Test doubles never change while a sync runs.
+    var localMutationCount: UInt64 { get async { 0 } }
+    func populate(items: [VaultItem], folders: [Folder], organizations: [Organization],
+                  collections: [OrgCollection], syncedAt: Date, expectedGeneration: UInt64,
+                  expectedMutations: UInt64) async throws {
+        try await populate(items: items, folders: folders, organizations: organizations,
+                           collections: collections, syncedAt: syncedAt, expectedGeneration: expectedGeneration)
+    }
+
     /// Test doubles and fixtures have no unreadable items.
     func deleteUnreadableItem(id: String) async throws { throw VaultError.readOnlyItem }
     func beginBulkChanges() async {}

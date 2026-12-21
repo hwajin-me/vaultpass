@@ -78,6 +78,8 @@ final class VaultBrowserViewModel: ObservableObject {
                   error as? SyncError != .sessionChanged else { return false }
             // Another sync (e.g. the unlock sync) is already refreshing this vault.
             if error as? SyncError == .syncInProgress { return false }
+            // Edits kept landing while it ran: the vault is current locally; the next sync catches up.
+            if error as? SyncError == .localChangesDuringSync { return false }
             if error as? SyncError == .unauthorized { onSessionRevoked?(); return false }
             // The repository has already made the vault read-only; mirror it in the label.
             accessMode = .offlineReadOnly

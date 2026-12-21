@@ -173,10 +173,14 @@ struct SearchScreen: View {
         }
         .onChange(of: query) { _, query in
             if !suggestions.isEmpty { suggestions = [] }
-            // Record concealed input immediately so switching modes cannot expose it in history.
-            if query.isEmpty || vault.includeConcealedInSearch {
-                excludeQueryFromHistory = !query.isEmpty
-                vault.applySettledQuery(query, excludeFromHistory: excludeQueryFromHistory)
+            // Mark concealed input at once so switching modes cannot expose it in history; the
+            // search itself waits for typing to pause (`.task(id: query)`), as a scan of every
+            // password per keystroke is the costliest search there is.
+            if query.isEmpty {
+                excludeQueryFromHistory = false
+                vault.applySettledQuery(query, excludeFromHistory: false)
+            } else if vault.includeConcealedInSearch {
+                excludeQueryFromHistory = true
             }
         }
         .onChange(of: vault.includeConcealedInSearch) { _, enabled in

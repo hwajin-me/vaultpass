@@ -290,6 +290,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     private func cancel(_ code: ASExtensionError.Code) {
         guard !completed else { return }
+        // Nothing was filled: the search that led here is not kept (a failed fill sets it).
+        searchToRemember = nil
         completed = true
         passwordDraft = nil
         model.clear()
