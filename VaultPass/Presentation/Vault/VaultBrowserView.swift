@@ -50,6 +50,7 @@ struct VaultBrowserView: View {
     @State private var showDeleteFolderAlert = false
     @State private var folderToDelete: Folder?
     @State private var isSearchFieldFocused = false
+    @State private var searchSessionViewedIDs: [String]?
     /// Keyboard focus in the search field itself: ⌘F puts the cursor there even when search
     /// is already open (`isSearchFieldFocused` then stays true and would not move focus).
     @FocusState private var searchFieldKeyFocus: Bool
@@ -94,7 +95,14 @@ struct VaultBrowserView: View {
 
     /// Codes and Security Check rows carry more than a name, so their column starts wider.
     private var usesWideListColumn: Bool {
-        viewModel.sidebarSelection == .verificationCodes || viewModel.sidebarSelection == .securityCheck
+        (viewModel.list.pane == .verificationCodes && !viewModel.isGlobalSearch)
+            || (viewModel.sidebarSelection == .securityCheck && !viewModel.isGlobalSearch)
+    }
+
+    private var isWaitingForList: Bool {
+        let target: SidebarSelection = viewModel.isGlobalSearch ? .allItems : viewModel.sidebarSelection
+        return viewModel.list.pane != nil
+            && viewModel.list.pane != target && target != .securityCheck
     }
 
     /// The middle column: Trash, Verification Codes, or the regular item list.
@@ -116,8 +124,7 @@ struct VaultBrowserView: View {
                 ProgressView()
                     .onAppear { securityCheckModel = SecurityCheckViewModel(dependencies: securityCheck) }
             }
-        } else if viewModel.list.pane == nil || (viewModel.isListLoadingDelayed &&
-            viewModel.list.pane != (viewModel.isGlobalSearch ? .allItems : viewModel.sidebarSelection)) {
+        } else if viewModel.list.pane == nil {
             // Nothing loaded yet; "No Items" would be wrong, and a blank pane looks broken.
             Group {
                 if viewModel.isListLoadingDelayed { VaultListSkeleton(showsCodes: !viewModel.isGlobalSearch && viewModel.sidebarSelection == .verificationCodes) }
@@ -172,6 +179,7 @@ struct VaultBrowserView: View {
                 listID:         viewModel.list.id
             )
             .equatable()
+            .id(viewModel.list.pane)
             .contextMenu { if viewModel.selectedItemIDs.count > 1 { mergeButton } }
             .accessibilityIdentifier(viewModel.list.pane == .passkeys
                 ? (viewModel.list.items.isEmpty ? AccessibilityID.Passkeys.emptyState : AccessibilityID.Passkeys.list)
@@ -453,6 +461,18 @@ struct VaultBrowserView: View {
             content: {
                 VStack(spacing: Spacing.none) {
                     itemListPane
+                        .disabled(isWaitingForList)
+                        .overlay(alignment: .bottom) {
+                            if isWaitingForList && viewModel.isListLoadingDelayed {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .padding(Spacing.small)
+                                    .glassSurface(Capsule())
+                                    .padding(.bottom, Spacing.small)
+                                    .accessibilityLabel("Loading items")
+                                    .allowsHitTesting(false)
+                            }
+                        }
                 }
                 .toolbar {
                     // Preserve native toolbar insets and let the list scroll under the actions.
@@ -548,7 +568,19 @@ struct VaultBrowserView: View {
                 viewModel.deactivateGlobalSearch()
             }
         }
+        .onChange(of: searchFieldKeyFocus) { _, focused in
+            if focused { searchSessionViewedIDs = viewModel.viewedIDs }
+        }
+        .onChange(of: viewModel.viewedIDs) { _, ids in
+            // Startup can focus search before the history store delivers its first snapshot.
+            if ids.isEmpty || (isSearchFieldFocused && searchSessionViewedIDs?.isEmpty == true) {
+                searchSessionViewedIDs = ids
+            }
+        }
         .onChange(of: isSearchFieldFocused) { _, focused in
+            // Hold the ranking for the open suggestions. A clicked item is recorded
+            // immediately, but it moves to the top only the next time suggestions open.
+            searchSessionViewedIDs = focused ? viewModel.viewedIDs : nil
             // Leaving an empty search field returns to the category that was showing.
             if !focused, viewModel.searchQuery.isEmpty, viewModel.isGlobalSearch {
                 viewModel.deactivateGlobalSearch()
@@ -871,9 +903,13 @@ struct VaultBrowserView: View {
                 }
             }
         }
-        if !viewModel.recentlyViewed.isEmpty {
+        let currentIDs = Set(viewModel.viewedIDs)
+        let orderedIDs = searchSessionViewedIDs ?? viewModel.viewedIDs
+        let recentlyViewed = RecentItems.resolve(orderedIDs.filter { currentIDs.contains($0) },
+                                                 in: viewModel.metadataByID)
+        if !recentlyViewed.isEmpty {
             Section("Recently Viewed") {
-                ForEach(viewModel.recentlyViewed) { item in
+                ForEach(recentlyViewed) { item in
                     Button(item.name) {
                         viewModel.deactivateGlobalSearch(restoreSelection: false)
                         isSearchFieldFocused = false
@@ -883,7 +919,7 @@ struct VaultBrowserView: View {
                 }
             }
         }
-        if !viewModel.searchHistory.isEmpty || !viewModel.recentlyViewed.isEmpty {
+        if !viewModel.searchHistory.isEmpty || !recentlyViewed.isEmpty {
             Button("Clear Searches and Recently Viewed") { viewModel.clearSearchHistory() }
         }
     }

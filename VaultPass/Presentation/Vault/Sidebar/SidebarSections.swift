@@ -47,6 +47,7 @@ struct SidebarLabel: View {
     var body: some View {
         Label {
             Text(title)
+                .lineLimit(1)
         } icon: {
             if let tint {
                 Image(systemName: symbol)

@@ -13,7 +13,8 @@ extension VaultBrowserViewModel {
 
 
     func recordUse(_ id: String) {
-        recentItemIDs = RecentItems.recording(id, in: recentItemIDs)
+        let updated = RecentItems.recording(id, in: recentItemIDs)
+        if recentItemIDs != updated { recentItemIDs = updated }
         history?.record(id, in: .used)
     }
 
@@ -66,10 +67,10 @@ extension VaultBrowserViewModel {
             return
         }
         listTask = Task { [weak self] in
-            if let self, (self.list.pane != pane || self.list.items.isEmpty),
+            if let self, self.canPublishListPreview(for: pane),
                let preview = await input.buildFirstBatch(cache: cache),
                generation == self.listGeneration,
-               (self.list.pane != pane || self.list.items.isEmpty) {
+               self.canPublishListPreview(for: pane) {
                 self.list = preview
             }
             // Compared off the main actor: a large list's items are many to compare.
@@ -82,6 +83,15 @@ extension VaultBrowserViewModel {
                 paneCache.store(snapshot, options: input.options, generation: cacheGeneration, revision: contentRevision)
             }
         }
+    }
+
+    private func canPublishListPreview(for pane: SidebarSelection) -> Bool {
+        #if os(macOS)
+        // Keep an existing list intact until the final ordering is available.
+        list.pane == nil
+        #else
+        list.pane != pane || list.items.isEmpty
+        #endif
     }
 
     @concurrent nonisolated private static func sameContent(_ snapshot: ItemListSnapshot,

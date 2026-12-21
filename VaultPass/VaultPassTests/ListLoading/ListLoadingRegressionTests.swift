@@ -173,6 +173,23 @@ final class ListLoadingRegressionTests: XCTestCase {
         sut.clear()
     }
 
+    #if os(macOS)
+    func testSwitchingPanesPublishesOnlyCompleteRows() async {
+        let (_, sut, items) = await fixture()
+        await finish(sut)
+        var publications: [ItemListSnapshot] = []
+        let observation = sut.$list.dropFirst().sink { publications.append($0) }
+        sut.listSource = ItemListInput.Source(items: items, pane: .favorites)
+        sut.rebuildListSections()
+        await finish(sut)
+        XCTAssertEqual(publications.map(\.pane), [.favorites])
+        XCTAssertFalse(sut.list.isPartial)
+        XCTAssertEqual(sut.list.items.count, items.count)
+        observation.cancel()
+        sut.clear()
+    }
+    #endif
+
     func testSamePaneRebuildNeverPublishesShorterPreview() async {
         let (_, sut, items) = await fixture()
         sut.listSource = ItemListInput.Source(items: items, pane: .allItems)

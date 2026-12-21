@@ -185,7 +185,8 @@ final class VaultBrowserViewModel: ObservableObject {
                 cancelVerification()
             }
             if !isSelectingNeighbor, let item = itemSelection, !item.isDeleted, oldValue?.id != item.id {
-                viewedIDs = RecentItems.recording(item.id, in: viewedIDs)
+                let updated = RecentItems.recording(item.id, in: viewedIDs)
+                if viewedIDs != updated { viewedIDs = updated }
                 history?.record(item.id, in: .viewed)
                 if list.indexByID[item.id] != nil { rememberSearch() }
             }
@@ -757,7 +758,8 @@ final class VaultBrowserViewModel: ObservableObject {
         let term = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
         guard RecentSearchPolicy.isRememberable(term) else { return }
         let others = searchHistory.filter { $0.caseInsensitiveCompare(term) != .orderedSame }
-        searchHistory = Array(([term] + others).prefix(HistoryLimits.searches))
+        let updated = Array(([term] + others).prefix(HistoryLimits.searches))
+        if searchHistory != updated { searchHistory = updated }
         history?.record(term, in: .search)
     }
 
