@@ -261,8 +261,13 @@ struct PasswordStrengthMeter: View {
                     .progressViewStyle(.linear)
                     .tint(assessment.isWeak ? Color.orange : Color.green)
                     .accessibilityHidden(true)
-                // Symbol and words carry the verdict; color only repeats it.
-                Label(assessment.label, systemImage: assessment.isWeak ? "exclamationmark.triangle" : "checkmark.shield")
+                // Symbol and words carry the verdict; color only repeats it. An HStack, not a
+                // Label: in an iOS List a Label puts its title in the row's text column, far
+                // from the symbol.
+                HStack(spacing: Spacing.compact) {
+                    Image(systemName: assessment.isWeak ? "exclamationmark.triangle" : "checkmark.shield")
+                    Text(assessment.label)
+                }
                     .font(Typography.utility)
                     .foregroundStyle(assessment.isWeak ? Color.orange : Color.secondary)
             }

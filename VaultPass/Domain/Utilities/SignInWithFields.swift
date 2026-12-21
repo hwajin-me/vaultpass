@@ -51,6 +51,13 @@ nonisolated struct SignInWithFields: Equatable, Sendable {
         Set(entries(in: fields).flatMap(\.fieldIndices))
     }
 
+    /// Every field directly in a "sign in with" section, of any type (a hidden account
+    /// reference too). The editor edits them through its Sign in with control instead of
+    /// listing them as custom fields.
+    static func sectionIndices(in fields: [CustomField]) -> Set<Int> {
+        Set(fields.indices.filter { label(of: fields[$0].name) != nil })
+    }
+
     /// A domain for the provider's logo, for well-known providers only (the value is free text).
     static func providerDomain(_ provider: String) -> String? {
         let words = provider.lowercased()

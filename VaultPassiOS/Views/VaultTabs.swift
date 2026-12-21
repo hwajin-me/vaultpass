@@ -52,6 +52,15 @@ struct VaultTabs: View {
                 guard UITestFixtures.isEnabled, let flag = arguments.firstIndex(of: "--ui-test-open-item"),
                       arguments.indices.contains(flag + 1) else { return }
                 coordinator.push(.item(arguments[flag + 1]))
+                // `--ui-test-edit`: also open its editor.
+                guard arguments.contains("--ui-test-edit") else { return }
+                for _ in 0..<30 {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    if !vault.isReadOnly, let item = vault.metadataItems.first(where: { $0.id == arguments[flag + 1] }) {
+                        coordinator.perform(.edit, on: item)
+                        return
+                    }
+                }
             }
             #endif
             .onChange(of: ItemListOptions(sort: sortField, descending: sortDescending, filter: listFilter), initial: true) { _, options in

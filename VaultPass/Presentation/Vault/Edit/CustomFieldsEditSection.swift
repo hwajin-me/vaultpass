@@ -24,8 +24,12 @@ struct CustomFieldsEditSection: View {
         let template = ItemTemplate.parse(fields.map(\.customField), configuration: configuration)
         // Only the field each feature reads is hidden; a hidden, Boolean or linked field, or a
         // second copy under an earlier name, is not read and stays visible and editable.
-        let reserved = ItemMetadata.reservedIndices(in: fields, configuration: configuration)
+        var reserved = ItemMetadata.reservedIndices(in: fields, configuration: configuration)
             .union(Self.tagIndices(fields))
+        // Imported "sign in with" fields edit through the Sign in with control (Item Metadata).
+        if configuration[.signIn].isEnabled {
+            reserved.formUnion(SignInWithFields.sectionIndices(in: fields.map(\.customField)))
+        }
         return fields.indices.filter {
             !reserved.contains($0)
                 && !(template?.hides(fields[$0].name, configuration: configuration) ?? false)
@@ -74,11 +78,15 @@ struct CustomFieldsEditSection: View {
                 NativeSectionHeader(title: "Custom Fields")
             }
             ForEach(draft.sections.indices, id: \.self) { section in
+                // A section left with only hidden "sign in with" fields would be an empty card.
+                let members = fields.indices.filter { draft.section(of: $0) == section }
+                if members.isEmpty || members.contains(where: indices.contains) {
                 Section {
                     rows(section, draft: draft, indices: indices)
                     addFieldMenu(section: section)
                 } header: {
                     sectionHeader(section, draft: draft)
+                }
                 }
             }
         }

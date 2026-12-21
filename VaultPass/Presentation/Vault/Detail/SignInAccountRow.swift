@@ -73,8 +73,10 @@ private struct SignInRowLayout<Logo: View>: View {
     @ViewBuilder let logo: () -> Logo
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.itemRowTextGap) {
-            Text("Sign in with").font(Typography.fieldLabel).foregroundStyle(.secondary)
+        // The same frame as `FieldRowView` (label above value, no inset of its own), so the row
+        // lines up with Username and Password in the Credentials card.
+        VStack(alignment: .leading, spacing: Spacing.compact) {
+            Text("Sign in with").font(Typography.fieldLabel).secondaryText()
             HStack(spacing: Spacing.itemRowGap) {
                 logo().accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: Spacing.itemRowTextGap) {
@@ -91,8 +93,7 @@ private struct SignInRowLayout<Logo: View>: View {
                 }
             }
         }
-        .padding(.vertical, Spacing.rowVertical)
-        .padding(.horizontal, Spacing.rowHorizontal)
+        .padding(.vertical, Spacing.formRowVertical)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }

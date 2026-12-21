@@ -16,6 +16,13 @@ final class SignInWithFieldsTests: XCTestCase {
         XCTAssertEqual(SignInWithFields.fieldIndices(in: fields), [1, 2])
     }
 
+    func testSectionIndicesCoverEveryFieldOfTheSection() {
+        let fields = [CustomField(name: "sign in with · Sign-in provider", value: "Google", type: .text, linkedId: nil),
+                      CustomField(name: "sign in with · Sign-in account reference", value: "ref", type: .hidden, linkedId: nil),
+                      CustomField(name: "Migration reference", value: "x", type: .hidden, linkedId: nil)]
+        XCTAssertEqual(SignInWithFields.sectionIndices(in: fields), [0, 1])
+    }
+
     func testNestedPathAndCaseAreAccepted() {
         let fields = [field("Saved on example.com · Sign In With · Provider", "Apple (Korea, Republic of)"),
                       field("Saved on example.com · Sign In With · Username", "user@icloud.com")]

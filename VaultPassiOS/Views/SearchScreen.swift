@@ -216,15 +216,16 @@ private struct RecentSearchLabels: View {
         DetailTagLayout {
             ForEach(terms, id: \.self) { term in
                 Button { search(term) } label: {
+                    // Compact chips like Safari's: a 44pt-tall capsule per word read as a button bar.
                     Text(term)
-                        .font(Typography.fieldValue)
+                        .font(Typography.listSubtitle)
                         .lineLimit(dynamicType.isAccessibilitySize ? 3 : 1)
                         .truncationMode(.middle)
-                        .frame(minHeight: ControlMetrics.listRowMinHeight)
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
+                .controlSize(.small)
                 .contextMenu {
                     Button("Remove from Recent Searches", systemImage: "trash", role: .destructive) { remove(term) }
                 }

@@ -133,29 +133,76 @@ struct ItemMetadataEditSection: View {
         tagInputFocused = true
     }
 
+    /// One chosen account, shown as the detail view shows it (logo, name, account), with a search
+    /// below that finds logins and known providers. Imported 1Password "sign in with" fields
+    /// are its value until something else is chosen; choosing replaces them, so the item keeps
+    /// one answer.
     @ViewBuilder
     private func signInControls(_ configuration: FieldIntegrationSettings) -> some View {
         let signIn = value(.signIn, configuration)
-        let linked = linkedName(signIn.wrappedValue)
-        Picker("Sign in with", selection: signIn) {
-            Text("None").tag("")
-            if signIn.wrappedValue.hasPrefix("item:") {
-                Text("Linked: " + linked).tag(signIn.wrappedValue)
+        let imported = SignInWithFields.entries(in: fields.map(\.customField)).first
+        let choose: (String) -> Void = { choice in
+            removeImportedSignIn()
+            signIn.wrappedValue = choice
+            signInSearch = ""
+        }
+        Text("Sign in with").font(Typography.fieldLabel).secondaryText().accessibilityAddTraits(.isHeader)
+        if let chosen = signInChoice(signIn.wrappedValue, imported: imported) {
+            HStack(spacing: Spacing.itemRowGap) {
+                SignInChoiceRow(choice: chosen)
+                Button("Remove", systemImage: "xmark.circle.fill") { choose("") }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Remove Sign in with \(chosen.name)")
             }
-            ForEach(providers(current: signIn.wrappedValue), id: \.self) { Text($0).tag($0) }
         }
-        if !signIn.wrappedValue.isEmpty {
-            ItemTag(title: signIn.wrappedValue.hasPrefix("item:") ? linked : signIn.wrappedValue,
-                    remove: { signIn.wrappedValue = "" })
-        }
-        TextField(text: $signInSearch, prompt: Text("Search login items")) { Text("Link a login") }
+        TextField(text: $signInSearch, prompt: Text("Search logins or providers")) { Text("Sign in with") }
+            .accessibilityLabel("Search for a login or provider to sign in with")
         ForEach(ItemLinkSearch.matches(signInSearch, in: items, excluding: [itemID], loginsOnly: true)) { candidate in
-            Button(candidate.name, systemImage: "link") {
-                signIn.wrappedValue = "item:" + candidate.id
-                signInSearch = ""
+            Button { choose("item:" + candidate.id) } label: {
+                SignInChoiceRow(choice: .init(item: candidate))
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .accessibilityLabel("Sign in with \(candidate.name)")
+        }
+        ForEach(matchingProviders(signInSearch, current: signIn.wrappedValue), id: \.self) { provider in
+            Button { choose(provider) } label: {
+                SignInChoiceRow(choice: .init(provider: provider, account: nil))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Sign in with \(provider)")
+        }
+    }
+
+    private func signInChoice(_ value: String, imported: SignInWithFields?) -> SignInChoice? {
+        if value.hasPrefix("item:") {
+            let id = String(value.dropFirst(5))
+            guard let item = items.first(where: { $0.id == id && !$0.isDeleted }) else {
+                return SignInChoice(name: "Unavailable login", subtitle: nil, item: nil, domain: nil)
+            }
+            return SignInChoice(item: item)
+        }
+        if !value.isEmpty { return SignInChoice(provider: value, account: nil) }
+        return imported.map { SignInChoice(provider: $0.provider, account: $0.account) }
+    }
+
+    /// The imported fields give way to the chosen value (or to none).
+    private func removeImportedSignIn() {
+        let hidden = SignInWithFields.sectionIndices(in: fields.map(\.customField))
+        guard !hidden.isEmpty else { return }
+        fields = fields.enumerated().filter { !hidden.contains($0.offset) }.map(\.element)
+    }
+
+    /// Known providers matching the search (all of them for an empty search would crowd the
+    /// sheet), plus a value saved by another client so it can still be found.
+    private func matchingProviders(_ query: String, current: String) -> [String] {
+        let words = SearchFolding.fold(query).split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else { return [] }
+        var known = SignInProviders.names
+        if !current.isEmpty, !current.hasPrefix("item:"), !known.contains(current) { known.append(current) }
+        return known.filter { name in
+            name != current && words.allSatisfy { SearchFolding.fold(name).contains($0) }
         }
     }
 
@@ -197,19 +244,6 @@ struct ItemMetadataEditSection: View {
             .accessibilityLabel("Relate \(item.name)")
         }
     }
-
-    private func linkedName(_ signIn: String) -> String {
-        guard signIn.hasPrefix("item:") else { return "" }
-        let id = String(signIn.dropFirst(5))
-        return items.first(where: { $0.id == id && !$0.isDeleted })?.name ?? "Unavailable login"
-    }
-    /// The providers the Safari flow knows, plus a value saved by another client so it stays
-    /// selectable instead of disappearing from the picker.
-    private func providers(current: String) -> [String] {
-        let known = SignInProviders.names
-        guard !current.isEmpty, !current.hasPrefix("item:"), !known.contains(current) else { return known }
-        return known + [current]
-    }
 }
 
 /// The editor re-renders on every keystroke, so it must never build a control per vault item.
@@ -243,5 +277,62 @@ enum ItemLinkSearch {
                                uniquingKeysWith: { first, _ in first })
         var seen = Set<String>()
         return ids.filter { seen.insert($0).inserted }.map { Link(id: $0, title: names[$0]) }
+    }
+}
+
+/// What "Sign in with" points at, ready to show: a login of the vault or a named provider.
+struct SignInChoice {
+    let name: String
+    let subtitle: String?
+    let item: VaultItem?
+    let domain: String?
+
+    init(name: String, subtitle: String?, item: VaultItem?, domain: String?) {
+        self.name = name; self.subtitle = subtitle; self.item = item; self.domain = domain
+    }
+
+    init(item: VaultItem) {
+        var username: String?
+        if case .login(let login) = item.content { username = login.username }
+        self.init(name: item.name, subtitle: SignInAccountRow.accountText(account: username, itemName: item.name),
+                  item: item, domain: nil)
+    }
+
+    init(provider: String, account: String?) {
+        self.init(name: provider, subtitle: account, item: nil,
+                  domain: SignInWithFields.providerDomain(provider) ?? SignInProviders.website(for: provider)?.host())
+    }
+}
+
+/// One login or provider in the Sign in with editor, laid out as a list row.
+struct SignInChoiceRow: View {
+    let choice: SignInChoice
+    @Environment(\.itemFaviconLoader) private var faviconLoader
+
+    var body: some View {
+        HStack(spacing: Spacing.itemRowGap) {
+            logo.frame(width: Spacing.itemRowIconSize, height: Spacing.itemRowIconSize).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Spacing.itemRowTextGap) {
+                Text(choice.name).font(Typography.listTitle).foregroundStyle(.primary)
+                if let subtitle = choice.subtitle {
+                    Text(subtitle).font(Typography.listSubtitle).secondaryText()
+                }
+            }
+            .lineLimit(1)
+            Spacer(minLength: Spacing.none)
+        }
+        .frame(minHeight: ControlMetrics.listRowMinHeight)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var logo: some View {
+        if let item = choice.item, let faviconLoader {
+            VaultItemIcon(row: ItemListRow(item: item, orgName: nil), faviconLoader: faviconLoader)
+        } else if let domain = choice.domain, let faviconLoader {
+            FaviconView(domain: domain, itemType: .login, loader: faviconLoader, size: Spacing.itemRowIconSize)
+        } else {
+            SymbolTile(symbol: choice.item == nil ? "person.crop.circle.badge.checkmark" : "key")
+        }
     }
 }

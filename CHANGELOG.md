@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- iPhone and iPad: recent searches are compact chips instead of tall buttons.
+- Item editor: the header shows the item's own icon (website icon or monogram), not a generic symbol;
+  the password strength verdict sits next to its symbol.
+- Sign in with (editor): one chosen login or provider, shown with its logo and account, and a search that
+  finds logins and providers; imported 1Password "sign in with" fields no longer show as custom fields
+  and give way to the new choice.
+- Sign in with (detail): the row lines up with Username and Password and uses a list-sized logo.
+
 - Mac Safari AutoFill sheet: it has a Cancel button (also Esc) and a search field again; the sheet has
   no toolbar, so both were missing and the sheet could not be closed. The field takes typing at once and
   recent searches show under it.

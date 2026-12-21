@@ -76,6 +76,7 @@ struct VaultPassApp: App {
                 .environment(\.usernameGeneration, container.usernameGeneration)
                 .environment(\.loginLinkOpener, LoginLinkOpener())
                 .environment(\.passkeySetup, PasskeySetupOpener())
+                .environment(\.itemFaviconLoader, container.faviconLoader)
                 .preferredColorScheme(container.settingsSyncViewModel.colorScheme)
         }
         .defaultLaunchBehavior(appDelegate.isLoginLaunch ? .suppressed : .presented)

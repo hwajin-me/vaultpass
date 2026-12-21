@@ -33,12 +33,19 @@ struct ItemIconPreview: View {
     let fallbackSymbol: String
     let size: CGFloat
 
+    @Environment(\.itemFaviconLoader) private var faviconLoader
+
     var body: some View {
         Group {
             if let image = shownImage {
                 Image(platformImage: image).resizable().scaledToFit().frame(width: size, height: size)
             } else if let icon = ItemMetadata.parseIcon(value) {
-                ItemMetadataIcon(icon: icon, load: nil, item: item, fallbackSymbol: fallbackSymbol, size: size)
+                ItemMetadataIcon(icon: icon, load: nil, item: item, fallbackSymbol: fallbackSymbol, size: size,
+                                 faviconLoader: faviconLoader)
+            } else if let item, let faviconLoader {
+                // No icon chosen: the automatic one (website icon, monogram or type), as the
+                // list and detail show it, not a generic type symbol.
+                VaultItemIcon(row: ItemListRow(item: item, orgName: nil), faviconLoader: faviconLoader, size: size)
             } else {
                 SymbolTile(symbol: fallbackSymbol, size: size)
             }
@@ -411,5 +418,19 @@ struct DraftItemIconControl: View {
         ItemIconPreview(value: ItemMetadata.storedValue(.icon, in: fields, configuration: FieldIntegrations.current),
                         localImage: model?.localPreview, pendingImage: pendingIconData, item: item,
                         fallbackSymbol: fallbackSymbol, size: size)
+    }
+}
+
+// MARK: - Injection
+
+nonisolated private struct ItemFaviconLoaderKey: EnvironmentKey {
+    static var defaultValue: FaviconLoader? { nil }
+}
+
+extension EnvironmentValues {
+    /// The app's icon loader, so the editor shows an item's website icon; injected by the App layer.
+    var itemFaviconLoader: FaviconLoader? {
+        get { self[ItemFaviconLoaderKey.self] }
+        set { self[ItemFaviconLoaderKey.self] = newValue }
     }
 }

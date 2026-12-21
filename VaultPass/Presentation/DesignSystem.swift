@@ -263,8 +263,9 @@ enum ControlMetrics {
     static var layoutSheetSize: CGSize { CGSize(width: InterfaceAppearance.points(420), height: InterfaceAppearance.points(480)) }
     /// The Wi-Fi QR code inside its card; "Show Larger" opens a big one.
     static var wifiQRThumbnail: CGFloat { InterfaceAppearance.points(120) }
-    /// Logo of the linked login in "Sign in with": larger than a list icon, smaller than the header.
-    static var signInLogo: CGFloat { InterfaceAppearance.points(36) }
+    /// Logo of the linked login in "Sign in with": list-icon sized, so the row keeps the height of
+    /// the fields around it.
+    static var signInLogo: CGFloat { Spacing.itemRowIconSize }
     /// One symbol in the folder icon grid; also a comfortable touch target.
     static var folderIconCell: CGFloat { InterfaceAppearance.points(44) }
     static var iconSmall: CGFloat { InterfaceAppearance.points(16) }
