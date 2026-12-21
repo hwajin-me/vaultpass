@@ -234,16 +234,28 @@ nonisolated enum ItemListBuilder {
     /// Accents and widths fold away ("É" files under "E"), Hangul files under its initial
     /// consonant and kana under its gojūon row, the way Contacts indexes them.
     static func letter(for name: String) -> String {
-        guard let first = name.first, first.isLetter else { return "#" }
+        guard var first = name.first, first.isLetter else { return "#" }
+        // Runs per row on every build: plain ASCII skips the folding work below.
+        if first.isASCII { return first.uppercased() }
+        // Decomposed Hangul (jamo, as some sources paste it) must land with the composed form.
+        if let composed = String(first).precomposedStringWithCanonicalMapping.first { first = composed }
         if let scalar = first.unicodeScalars.first?.value {
             if (0xAC00...0xD7A3).contains(scalar) {
                 return hangulInitials[Int((scalar - 0xAC00) / 588)]
             }
-            if let row = kanaRow(String(first)) { return row }
+            if (0x1100...0x1112).contains(scalar) {
+                return hangulInitials[Int(scalar - 0x1100)]
+            }
+            // Hiragana, katakana and half-width katakana only: the transforms are slow.
+            if (0x3040...0x30FF).contains(scalar) || (0xFF66...0xFF9F).contains(scalar),
+               let row = kanaRow(String(first)) {
+                return row
+            }
         }
         let folded = String(first).folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
             .uppercased()
-        return folded.first?.isLetter == true ? String(folded.first!) : "#"
+        guard let letter = folded.first, letter.isLetter else { return "#" }
+        return String(letter)
     }
 
     // Initial consonants in syllable order (Unicode §3.12); tense ones file with their plain

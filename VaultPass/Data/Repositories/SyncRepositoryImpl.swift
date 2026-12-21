@@ -294,6 +294,9 @@ actor SyncRepositoryImpl: SyncRepository {
                 personalToDecrypt.append(cipher)
             }
         }
+        // An edit made during the download would only be refused at `populate`: refuse it now,
+        // before decrypting the whole vault, so the restart costs a download, not a decrypt too.
+        guard await vaultRepository.localMutationCount == localMutations else { throw SyncError.localChangesDuringSync }
         var (items, failedCount, cipherKeyMap, decryptionFailures) = try await crypto.decryptList(ciphers: personalToDecrypt)
         decryptionFailures.append(contentsOf: reusedFailures)
         logger.info("Decrypted \(items.count) cipher(s); reused \(reusedItems.count, privacy: .public); \(failedCount) failure(s)")
@@ -481,16 +484,24 @@ actor SyncRepositoryImpl: SyncRepository {
         try await requireCurrentSession(cryptoGeneration: cryptoGeneration, vaultGeneration: vaultGeneration)
         try await vaultKeyCache.publish(keys: cipherKeyMap, expectedGeneration: keyGeneration)
         try await requireCurrentSession(cryptoGeneration: cryptoGeneration, vaultGeneration: vaultGeneration)
+        let modeBeforeRefresh = await accessState?.mode
         if cachedRevision != nil { await accessState?.setMode(.refreshing) }
-        try await vaultRepository.populate(
-            items:         items,
-            folders:       folders,
-            organizations: organizations,
-            collections:   collections,
-            syncedAt:      syncedAt,
-            expectedGeneration: vaultGeneration,
-            expectedMutations: localMutations
-        )
+        do {
+            try await vaultRepository.populate(
+                items:         items,
+                folders:       folders,
+                organizations: organizations,
+                collections:   collections,
+                syncedAt:      syncedAt,
+                expectedGeneration: vaultGeneration,
+                expectedMutations: localMutations
+            )
+        } catch SyncError.localChangesDuringSync {
+            // Nothing was written: leave the mode as it was, or the vault stays "refreshing"
+            // (read-only) until some later sync succeeds.
+            if cachedRevision != nil, let modeBeforeRefresh { await accessState?.setMode(modeBeforeRefresh) }
+            throw SyncError.localChangesDuringSync
+        }
         // Same session check as the items: policies belong to this account's vault state.
         try await vaultRepository.replaceOrganizationPolicies(PolicyMapper.map(syncResponse.policies),
                                                               expectedGeneration: vaultGeneration)

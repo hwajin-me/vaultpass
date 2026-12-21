@@ -121,7 +121,8 @@ enum Spacing {
     static var pickerWidth: CGFloat { InterfaceAppearance.points(440) }
     static var pickerHeight: CGFloat { InterfaceAppearance.points(480) }
     static var pickerMinWidth: CGFloat { InterfaceAppearance.points(400) }
-    static var pickerMinHeight: CGFloat { InterfaceAppearance.points(380) }
+    // Includes the Mac picker's own search field and Cancel bar (Safari's sheet has no toolbar).
+    static var pickerMinHeight: CGFloat { InterfaceAppearance.points(440) }
     /// Horizontal margin at the left and right edges of the detail pane.
     static var pageMargin: CGFloat { InterfaceAppearance.points(16) }
     /// Top padding above the item title / page header.

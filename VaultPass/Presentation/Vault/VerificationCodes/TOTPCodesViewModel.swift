@@ -58,6 +58,8 @@ final class TOTPCodesViewModel: ObservableObject {
         }
     }
 
+    /// Never pruned: a row reads its slot only when it is built, so a dropped slot would leave a
+    /// row that is still on screen without codes. One small object per item at most.
     private var slots: [String: TOTPCodeSlot] = [:]
 
     /// The observable state of one item; the same object for the same ID.
@@ -106,9 +108,7 @@ final class TOTPCodesViewModel: ObservableObject {
         self.generate = generate
         self.now = now
         lockObserver = NotificationCenter.default.publisher(for: .vaultDidLock).sink { [weak self] _ in
-            // Locking tears down every row, so no view still holds a slot: dropping them
-            // here is the one safe moment (a row only reads its slot when it is built).
-            Task { @MainActor [weak self] in self?.stop(); self?.slots.removeAll() }
+            Task { @MainActor [weak self] in self?.stop() }
         }
     }
 

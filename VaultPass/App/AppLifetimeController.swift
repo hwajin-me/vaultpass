@@ -321,7 +321,7 @@ final class AppLifetimeController: ObservableObject {
         }
         let browser = root.vaultBrowserVM
         // Consumed only when a sync can start, so an edit made during one still gets its own.
-        if container.settingsSyncViewModel.settings.syncInterval > 0, online, syncTask == nil, !browser.isSyncing,
+        if container.settingsSyncViewModel.settings.syncInterval > 0, online, syncTask == nil, !browser.isSyncing, browser.canSync,
            browser.consumeSnapshotRefresh(now: now) {
             nextSync = min(nextSync, now)
         }

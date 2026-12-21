@@ -382,7 +382,8 @@ actor VaultPassCryptoServiceImpl: VaultPassCryptoService {
         // from this actor, which checks cancellation and the session before each one, exactly
         // as the serial loop did; results are reassembled in the original order.
         let chunkCount = (ciphers.count + Self.decryptChunkSize - 1) / Self.decryptChunkSize
-        let width = max(1, min(ProcessInfo.processInfo.activeProcessorCount, 8))
+        // One core is left to the main thread so the UI keeps drawing during unlock and sync.
+        let width = max(1, min(ProcessInfo.processInfo.activeProcessorCount - 1, 8))
         var chunks = [ChunkResult?](repeating: nil, count: chunkCount)
         try await withThrowingTaskGroup(of: (Int, ChunkResult).self) { group in
             var running = 0
@@ -445,6 +446,8 @@ actor VaultPassCryptoServiceImpl: VaultPassCryptoService {
         let mapper = CipherMapper()
         var result = ChunkResult()
         for cipher in ciphers where cipher.organizationId == nil {
+            // A lock cancels the group: stop here rather than finish a chunk with the old keys.
+            if Task.isCancelled { break }
             do {
                 let (item, cipherKey) = try mapper.map(raw: cipher, keys: keys)
                 result.items.append(item)

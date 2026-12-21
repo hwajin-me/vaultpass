@@ -685,6 +685,7 @@ fileprivate struct CredentialPickerView: View {
     @Bindable var model: CredentialPickerModel
     let confirmation: PasswordConfirmation?
     @FocusState private var passwordFocused: Bool
+    @FocusState private var searchFocused: Bool
     @State private var showsPassword = false
     private var biometricsAvailable: Bool {
         LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
@@ -761,12 +762,41 @@ fileprivate struct CredentialPickerView: View {
                     // Safari shows the picker as a sheet without a window toolbar, where
                     // `.searchable` puts its field: it never appeared. A field of its own instead.
                     .safeAreaInset(edge: .top, spacing: Spacing.none) {
-                        TextField("Search logins", text: $model.search)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit { model.rememberSearch() }
-                            .padding(.horizontal, Spacing.pageMargin)
-                            .padding(.vertical, Spacing.headerGap)
-                            .accessibilityLabel("Search logins")
+                        VStack(alignment: .leading, spacing: Spacing.none) {
+                            TextField("Search logins", text: $model.search)
+                                .textFieldStyle(.roundedBorder)
+                                .onSubmit { model.rememberSearch() }
+                                // Typing starts at once; Escape in the field closes the sheet,
+                                // which the field would otherwise take for itself.
+                                .focused($searchFocused)
+                                .task { searchFocused = true }
+                                .onExitCommand(perform: cancel)
+                                .padding(.horizontal, Spacing.pageMargin)
+                                .padding(.vertical, Spacing.headerGap)
+                                .accessibilityLabel("Search logins")
+                            // The iOS sheet lists these as search suggestions; here a row of
+                            // labels under the field, shown while it is empty.
+                            if model.search.isEmpty && !model.recentSearches.isEmpty {
+                                ScrollView(.horizontal) {
+                                    HStack(spacing: Spacing.headerGap) {
+                                        ForEach(model.recentSearches.prefix(HistoryLimits.shownSearches), id: \.self) { term in
+                                            Button(term) { model.search = term }
+                                                .buttonStyle(.bordered)
+                                                .controlSize(.small)
+                                                .help("Search for “\(term)”")
+                                                .contextMenu {
+                                                    Button("Remove", role: .destructive) { model.removeSearch(term) }
+                                                }
+                                        }
+                                    }
+                                    .padding(.horizontal, Spacing.pageMargin)
+                                    .padding(.bottom, Spacing.headerGap)
+                                }
+                                .scrollIndicators(.hidden)
+                                .accessibilityElement(children: .contain)
+                                .accessibilityLabel("Recent Searches")
+                            }
+                        }
                     }
                     #endif
                     #if os(iOS)
@@ -843,6 +873,7 @@ fileprivate struct CredentialPickerView: View {
                 }
                 .padding(Spacing.pageMargin)
                 .background(.bar)
+                .overlay(alignment: .top) { Divider() }
             }
             #endif
         }

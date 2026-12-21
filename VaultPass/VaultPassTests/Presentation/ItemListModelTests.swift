@@ -30,6 +30,8 @@ final class ItemListModelTests: XCTestCase {
         XCTAssertEqual(ItemListBuilder.letter(for: "ｻｲﾄ"), "さ")
         XCTAssertEqual(ItemListBuilder.letter(for: "ぽち"), "は")
         XCTAssertEqual(ItemListBuilder.letter(for: "42"), "#")
+        XCTAssertEqual(ItemListBuilder.letter(for: "\u{1112}\u{1161}\u{11AB}"), "ㅎ", "decomposed Hangul")
+        XCTAssertEqual(ItemListBuilder.letter(for: "\u{1101}"), "ㄱ", "a lone initial jamo")
     }
 
     func testSectionsFollowFirstAppearanceWithSymbolsLast() {

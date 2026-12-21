@@ -634,7 +634,8 @@ struct VaultBrowserView: View {
                 // sync (while the selected item reloads) emptied Sends, and nothing loaded them
                 // again, so the sidebar shrank and grew.
                 if viewModel.accessMode != .online { viewModel.clearSends() }
-            } else {
+            } else if !viewModel.sendList.hasLoaded {
+                // Only after an offline spell emptied them: a reload per sync was a request each time.
                 Task { await viewModel.refreshSends() }
             }
         }

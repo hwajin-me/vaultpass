@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Mac Safari AutoFill sheet: it has a Cancel button (also Esc) and a search field again; the sheet has
+  no toolbar, so both were missing and the sheet could not be closed. The field takes typing at once and
+  recent searches show under it.
+- Passkeys: a passkey saved with a different spelling of the same site (capital letters, a trailing dot
+  or slash, a scheme) is offered and used; a request for a site with none names that site.
+- Unlock: the vault is decrypted on all cores.
+- Lists: names starting with an accented letter file under the plain letter ("É" under "E"), Korean under
+  the initial consonant, Japanese under the kana row; sections follow the sort order.
+- A date-sorted list rebuilds after midnight instead of keeping "Today" and "Yesterday".
+- AutoFill and offline use see an edit about 15 seconds later: an edit triggers an early sync, which
+  rewrites the offline copy. AutoFill no longer decodes folders, collections and policies it never uses.
+- Verification codes: a test wait could hang after a retried pass.
+- A sidebar switch no longer lets the previous pane's search land.
+- Review round: decryption leaves a core to the interface and stops at once on lock; a sync that meets an
+  edit stops before decrypting, and no longer leaves a vault opened offline stuck read-only; Sends no
+  longer reload after every sync; list letters cost nothing extra for plain names and decomposed Korean
+  files with composed Korean.
 - Mac sidebar: it no longer changes size and contents after each sync. A selected item made the vault
   read-only for a moment, which emptied Sends without loading them again; a reload also swapped
   "No Sends" for "Loading Sends…" and back.

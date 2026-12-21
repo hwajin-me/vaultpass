@@ -150,7 +150,7 @@ final class MobileLifetime: ObservableObject {
         let interval = container.settingsSyncViewModel.settings.syncInterval
         guard interval > 0 else { return }
         // Consumed only when a sync can start, so an edit made during one still gets its own.
-        if online, syncTask == nil, !root.vaultBrowserVM.isSyncing,
+        if online, syncTask == nil, !root.vaultBrowserVM.isSyncing, root.vaultBrowserVM.canSync,
            root.vaultBrowserVM.consumeSnapshotRefresh() { sync(); return }
         let wait = failures == 0 ? interval : min(3600, max(60, interval) * pow(2, Double(failures)))
         if Date().timeIntervalSince(lastSyncAttempt) >= wait { sync() }
