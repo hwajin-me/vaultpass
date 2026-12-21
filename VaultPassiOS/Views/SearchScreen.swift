@@ -206,18 +206,21 @@ private struct RecentSearchLabels: View {
     let terms: [String]
     let search: (String) -> Void
     let remove: (String) -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicType
 
     var body: some View {
         DetailTagLayout {
             ForEach(terms, id: \.self) { term in
                 Button { search(term) } label: {
                     Text(term)
-                        .lineLimit(1)
+                        .font(Typography.fieldValue)
+                        .lineLimit(dynamicType.isAccessibilitySize ? 3 : 1)
                         .truncationMode(.middle)
+                        .frame(minHeight: ControlMetrics.listRowMinHeight)
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
-                .controlSize(.small)
                 .contextMenu {
                     Button("Remove from Recent Searches", systemImage: "trash", role: .destructive) { remove(term) }
                 }
@@ -241,7 +244,7 @@ private struct AllSearchesScreen: View {
             ForEach(vault.searchHistory, id: \.self) { term in
                 Button { search(term); dismiss() } label: {
                     Label {
-                        Text(term).lineLimit(2).foregroundStyle(.primary)
+                        Text(term).foregroundStyle(.primary)
                     } icon: {
                         Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
                     }

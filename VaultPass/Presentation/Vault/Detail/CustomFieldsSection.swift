@@ -119,8 +119,8 @@ struct CustomFieldsSection: View {
             )
             // Only kinds with a decoded form get the row: in an iOS list even an empty view is
             // a row of its own, which showed as a blank band with a separator under each field.
-            if DecodedValueDisclosure.decodes(kind, raw) {
-                DecodedValueDisclosure(kind: kind, value: raw)
+            if let decoded = DecodedValueDisclosure.decode(kind, raw) {
+                DecodedValueDisclosure(kind: kind, decoded: decoded)
             }
 
         case .hidden:
@@ -134,8 +134,8 @@ struct CustomFieldsSection: View {
             )
             // A concealed value's decoded form is as secret as the value: re-prompt and
             // "hide passwords" collections withhold it the same way.
-            if DecodedValueDisclosure.decodes(kind, raw), !codeGate.isLocked, codeGate.hiddenReason == nil {
-                DecodedValueDisclosure(kind: kind, value: raw)
+            if !codeGate.isLocked, codeGate.hiddenReason == nil, let decoded = DecodedValueDisclosure.decode(kind, raw) {
+                DecodedValueDisclosure(kind: kind, decoded: decoded)
             }
 
         case .boolean:
@@ -231,6 +231,7 @@ struct CustomFieldGroupSections: View {
                         toggle(group.id)
                     } label: {
                         Image(systemName: collapsed.contains(group.id) ? "chevron.right" : "chevron.down")
+                            .headerActionTarget()
                     }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
@@ -250,8 +251,8 @@ struct CustomFieldGroupSections: View {
                             onCopy(lines.joined(separator: "\n"))
                         } label: {
                             Image(systemName: "doc.on.doc")
+                                .headerActionTarget()
                         }
-                        .accessibilityLabel("Copy Section")
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderless)
                         .help("Copy non-hidden fields in this section")
@@ -292,51 +293,34 @@ struct CustomFieldGroupSections: View {
 /// a concealed token's claims never show without a deliberate click.
 private struct DecodedValueDisclosure: View {
     let kind: CustomFieldKind
-    let value: String
     @State private var expanded = false
-    /// Decoded once per kind and value, not on every render (Base64 filter, JSON parse and
-    /// pretty-print). Dates stay as dates so "Expired" is decided when the text is shown.
-    @State private var decoded: Decoded?
     @Environment(\.scenePhase) private var phase
+    /// From `decode`, made by the parent once per render: no empty first frame, no second decode.
+    let decoded: Decoded
 
-    private struct Decoded { var text: String; var issued: Date?; var expiry: Date? }
-    private struct Key: Equatable { var kind: CustomFieldKind; var value: String }
+    struct Decoded { var text: String; var issued: Date?; var expiry: Date? }
 
     var body: some View {
-        VStack(spacing: Spacing.none) { disclosure }
-            .onChange(of: Key(kind: kind, value: value), initial: true) { decoded = decode() }
-    }
-
-    @ViewBuilder private var disclosure: some View {
-        if let decoded {
-            DisclosureGroup(isExpanded: $expanded) {
-                Text(Self.text(decoded, now: Date()))
-                    .font(Typography.fieldValue.monospaced())
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } label: {
-                Text(title)
-                    .font(Typography.fieldLabel)
-                    .secondaryText()
-            }
-            .onChange(of: phase) { if phase != .active { expanded = false } }
-            .onReceive(NotificationCenter.default.publisher(for: .vaultDidLock)) { _ in expanded = false }
+        DisclosureGroup(isExpanded: $expanded) {
+            // Dates stay dates, so "Expired" is decided when the text is shown.
+            Text(Self.text(decoded, now: Date()))
+                .font(Typography.fieldValue.monospaced())
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            Text(title)
+                .font(Typography.fieldLabel)
+                .secondaryText()
         }
-    }
-
-    /// Whether the row has anything to show. Only Base64 and JWT fields pay for the check.
-    static func decodes(_ kind: CustomFieldKind, _ value: String) -> Bool {
-        switch kind {
-        case .base64: CustomFieldFormat.base64Text(value) != nil
-        case .jwt: CustomFieldFormat.jwt(value) != nil
-        default: false
-        }
+        .onChange(of: phase) { if phase != .active { expanded = false } }
+        .onReceive(NotificationCenter.default.publisher(for: .vaultDidLock)) { _ in expanded = false }
     }
 
     // The signature is never checked (see `CustomFieldFormat.jwt`); the title says so.
     private var title: String { kind == .jwt ? "Decoded Token (signature not verified)" : "Decoded Text" }
 
-    private func decode() -> Decoded? {
+    /// The decoded form, or nil when there is none (only Base64 text and JWTs have one).
+    static func decode(_ kind: CustomFieldKind, _ value: String) -> Decoded? {
         switch kind {
         case .base64:
             return CustomFieldFormat.base64Text(value).map { Decoded(text: $0) }

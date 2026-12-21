@@ -17,23 +17,27 @@ struct IdentityDetailView: View {
 
     // MARK: - Section presence helpers
 
+    /// An empty string from an import or another client counts as absent: it would show a
+    /// label over a blank value.
+    private func present(_ value: String?) -> Bool { value?.isEmpty == false }
+
     private var hasPersonalInfo: Bool {
-        identity.title != nil || identity.firstName != nil ||
-        identity.middleName != nil || identity.lastName != nil || identity.company != nil
+        present(identity.title) || present(identity.firstName) ||
+        present(identity.middleName) || present(identity.lastName) || present(identity.company)
     }
 
     private var hasIDNumbers: Bool {
-        identity.ssn != nil || identity.passportNumber != nil || identity.licenseNumber != nil
+        present(identity.ssn) || present(identity.passportNumber) || present(identity.licenseNumber)
     }
 
     private var hasContact: Bool {
-        identity.email != nil || identity.phone != nil || identity.username != nil
+        present(identity.email) || present(identity.phone) || present(identity.username)
     }
 
     private var hasAddress: Bool {
-        identity.address1 != nil || identity.address2 != nil || identity.address3 != nil ||
-        identity.city != nil || identity.state != nil ||
-        identity.postalCode != nil || identity.country != nil
+        present(identity.address1) || present(identity.address2) || present(identity.address3) ||
+        present(identity.city) || present(identity.state) ||
+        present(identity.postalCode) || present(identity.country)
     }
 
     private var mapsURL: URL? {
@@ -135,7 +139,7 @@ struct IdentityDetailView: View {
     private func fieldRows(_ part: DetailPart, _ pairs: [(String, String?)]) -> some View {
         // Filter to only present values first so dividers are placed correctly.
         let order = DetailLayout.fields(for: .identity, in: part, orders: ItemArrangement.shared.orders)
-        let present = order.compactMap { name in pairs.first { $0.0 == name && $0.1 != nil } }
+        let present = order.compactMap { name in pairs.first { $0.0 == name && $0.1?.isEmpty == false } }
         ForEach(present.indices, id: \.self) { index in
             let (label, value) = present[index]
             if label == "Country", let raw = value {

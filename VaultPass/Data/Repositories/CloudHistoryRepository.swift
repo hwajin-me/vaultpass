@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 
 /// Each installation writes one encrypted value per vault. Independent keys let the KVS
 /// reconcile offline writes from different devices without discarding either device's changes.
@@ -41,11 +42,12 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
             entries = entries.filter { $0.value.time > cleared }
         }
 
-        /// Drops the oldest tenth of the values beyond ten; false when nothing is left to drop.
-        mutating func shrink() -> Bool {
+        /// Keeps about `fraction` of the values (never fewer than ten); false when nothing is
+        /// left to drop.
+        mutating func shrink(keeping fraction: Double) -> Bool {
             let live = ordered.filter { $0.value.value != nil }
             guard live.count > HistoryLimits.items else { return false }
-            let keep = max(HistoryLimits.items, live.count * 9 / 10)
+            let keep = max(HistoryLimits.items, min(live.count - 1, Int(Double(live.count) * fraction)))
             cleared = max(cleared, live[keep].value.time)
             entries = entries.filter { $0.value.time > cleared }
             return true
@@ -80,6 +82,12 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
         var latest: Int64 {
             buckets.values.map { max($0.cleared, $0.entries.values.map(\.time).max() ?? 0) }.max() ?? 0
         }
+        var timesAreInRange: Bool {
+            let range: ClosedRange<Int64> = 0...(Int64.max / 2)
+            return buckets.values.allSatisfy { bucket in
+                range.contains(bucket.cleared) && bucket.entries.values.allSatisfy { range.contains($0.time) }
+            }
+        }
         func values(_ list: HistoryList) -> [String] {
             buckets[list]?.ordered.compactMap { $0.value.value } ?? []
         }
@@ -88,13 +96,15 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
         }
     }
 
+    private let logger = Logger(subsystem: "com.vaultpass", category: "History")
     static let enabledKey = "vaultpass.syncEncryptedHistory.v1"
     /// One sealed record (nonce and tag add 28 bytes to the payload).
     private static let recordLimit = 65_536
     private static let payloadLimit = recordLimit - 64
     /// A record no device has written for this long belongs to a device that is gone (a
     /// reinstall writes under a new name): removed, so the 1 MB iCloud store does not fill up.
-    private static let abandonedAfter: Int64 = 180 * 24 * 3600 * 1_000_000
+    private static let day: Int64 = 24 * 3600 * 1_000_000
+    private static let abandonedAfter: Int64 = 180 * day
     private static let writerKey = "vaultpass.historyWriter.v1"
     private let store: any SettingsKeyValueStore
     private let defaults: UserDefaults
@@ -180,6 +190,7 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
                 if !available { onError?("iCloud history sync is unavailable. Changes may be delayed.") }
             } catch {
                 guard !Task.isCancelled, let self else { return }
+                logger.error("History could not open: \(String(describing: type(of: error)), privacy: .public)")
                 opening = nil
                 pending = []
                 onError?("History sync could not start. Unlock the vault again to retry.")
@@ -262,7 +273,9 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
             var payload = try JSONEncoder().encode(ledger)
             // The byte budget in `trim` estimates; the encoded size decides. JSON escaping of
             // quotes and slashes can still overflow it: the oldest searches go first.
-            while payload.count > Self.payloadLimit, var searches = ledger.buckets[.search], searches.shrink() {
+            // Sized from the overflow at once (5% spare), so it rarely takes a second pass.
+            while payload.count > Self.payloadLimit, var searches = ledger.buckets[.search],
+                  searches.shrink(keeping: Double(Self.payloadLimit) / Double(payload.count) * 0.95) {
                 ledger.buckets[.search] = searches
                 payload = try JSONEncoder().encode(ledger)
             }
@@ -271,6 +284,7 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
             store.set(data, forKey: name)
             received?[name] = data
         } catch {
+            logger.error("History could not be saved: \(String(describing: type(of: error)), privacy: .public)")
             onError?("History could not be saved to iCloud.")
         }
     }
@@ -285,36 +299,62 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
                 payloads[name] = store.data(forKey: name).flatMap { $0.count <= 65536 ? $0 : Data() } ?? Data()
             }
             guard payloads != received else { return }
-            let own = prefix + writer
+            var own = prefix + writer
             let now = Int64(Date().timeIntervalSince1970 * 1_000_000)
             var skipped = 0
-            var abandoned: [String] = []
+            var abandoned: [(name: String, latest: Int64)] = []
+            var newest: Int64 = 0
             for (name, data) in payloads {
                 do {
                     let box = try AES.GCM.SealedBox(combined: data)
                     let bytes = try AES.GCM.open(box, using: key, authenticating: Data(name.utf8))
                     let incoming = try JSONDecoder().decode(Ledger.self, from: bytes)
-                    guard incoming.latest < Int64.max / 2 else { throw CocoaError(.fileReadCorruptFile) }
+                    // Every time must be a plausible clock value: a negative or huge one would
+                    // overflow the time arithmetic below and in `nextTime`.
+                    guard incoming.timesAreInRange else { throw CocoaError(.fileReadCorruptFile) }
+                    // Another device's record from the far future would win every merge and drag
+                    // this device's clock along: refused like a damaged one.
+                    if name != own, incoming.latest > now + Self.day { throw CocoaError(.fileReadCorruptFile) }
                     merged.merge(incoming)
-                    if name != own, now - incoming.latest > Self.abandonedAfter { abandoned.append(name) }
+                    if name != own {
+                        // Other devices only: this device's own record carries its own clock.
+                        newest = max(newest, incoming.latest)
+                        abandoned.append((name, incoming.latest))
+                    }
                 } catch {
-                    // Another device's damaged record is left as it is and skipped, so one bad
-                    // writer does not stop this device's history. This device's own record is
-                    // never overwritten while unreadable: that still pauses (below).
-                    guard name != own else { throw error }
+                    // A damaged record is left as it is and skipped, so one bad writer does not
+                    // stop this device's history. This device's own unreadable record is not
+                    // overwritten either: it writes under a new name from now on.
+                    logger.error("A history record could not be read: \(String(describing: type(of: error)), privacy: .public)")
+                    if name == own {
+                        // What this device last read stays (nothing is lost), and goes out
+                        // under the new name on the next change.
+                        merged.merge(ledger)
+                        defaults.set(UUID().uuidString, forKey: Self.writerKey)
+                        own = prefix + writer
+                    }
                     skipped += 1
                 }
             }
+            // A record unchanged for half a year belongs to a device that is gone. Judged only
+            // when another device wrote within a week by this clock, so a device whose clock
+            // runs far ahead never removes the others.
+            let clockIsPlausible = newest <= now + Self.day && now - newest <= 7 * Self.day
+            let gone = clockIsPlausible ? abandoned.filter { now - $0.latest > Self.abandonedAfter }.map(\.name) : []
             for list in HistoryList.allCases { merged.buckets[list]?.trim(list) }
-            // Their values are merged into this device's record first (published on its next change).
-            for name in abandoned { store.remove(forKey: name); payloads[name] = nil }
             received = payloads
             ledger = merged
             ready = true
+            if !gone.isEmpty {
+                // Their values live on in this device's record, published before they go.
+                publish()
+                for name in gone { store.remove(forKey: name); received?[name] = nil }
+            }
             onSnapshot?(snapshot)
             onError?(skipped > 0 ? "History from another device could not be read and was skipped." : nil)
         } catch {
             // Preserve the last readable snapshot and never replace a damaged cloud record.
+            logger.error("History sync paused: own record unreadable (\(String(describing: type(of: error)), privacy: .public))")
             received = nil
             ready = false
             onError?("An encrypted history update could not be read. History sync is paused.")

@@ -431,7 +431,17 @@ nonisolated enum PasskeySetupOffer {
     /// The website to create the passkey on, or nil when the login gets no offer.
     static func website(for login: LoginContent) -> String? {
         guard login.passkeys.isEmpty else { return nil }
-        return login.uris.lazy.map(\.uri).first { LoginLink.classify($0) == .web }
+        // https only: the site is where the user signs in and enrols the passkey.
+        return login.uris.lazy.map(\.uri).first { uri in
+            guard LoginLink.classify(uri) == .web else { return false }
+            let scheme = uri.range(of: "://").map { uri[..<$0.lowerBound].lowercased() }
+            return scheme == nil || scheme == "https"
+        }
+    }
+
+    /// The host the button names, so the user sees where it goes before trusting the page.
+    static func host(of website: String) -> String? {
+        URL(string: website.contains("://") ? website : "https://" + website)?.host
     }
 }
 
@@ -483,6 +493,10 @@ nonisolated enum RecentSearchPolicy {
     /// characters mixing letters with digits or symbols is skipped, as is anything over 256.
     static func isRememberable(_ term: String) -> Bool {
         guard !term.isEmpty, term.count <= 256 else { return false }
+        // A card or account number (12 or more digits, spaces and dashes allowed) is a secret,
+        // not a search to keep.
+        let digits = term.filter(\.isNumber)
+        if digits.count >= 12, term.allSatisfy({ $0.isNumber || $0 == " " || $0 == "-" }) { return false }
         guard term.count >= 16, !term.contains(where: \.isWhitespace) else { return true }
         let classes = [term.contains(where: \.isLetter), term.contains(where: \.isNumber),
                        term.contains { !$0.isLetter && !$0.isNumber }].filter { $0 }.count

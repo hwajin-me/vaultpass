@@ -203,6 +203,12 @@ final class CustomFieldFormatTests: XCTestCase {
         XCTAssertNil(CustomFieldKind.ipAddress.valueBadge("nope"))
     }
 
+    func testHugeValuesGetNoDecodedForm() {
+        let huge = String(repeating: "QUJD", count: CustomFieldFormat.decodableBytes / 4 + 1)
+        XCTAssertNil(CustomFieldFormat.base64Text(huge), "a shared item's huge value must not stall every render")
+        XCTAssertEqual(CustomFieldFormat.base64Text("QUJD"), "ABC")
+    }
+
     func testMACAddresses() {
         for mac in ["00:1A:2b:3C:4d:5E", "00-1A-2B-3C-4D-5E", "001a.2b3c.4d5e", "001A2B3C4D5E"] {
             XCTAssertTrue(CustomFieldFormat.isMACAddress(mac), mac)

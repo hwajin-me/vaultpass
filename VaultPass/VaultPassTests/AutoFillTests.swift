@@ -117,6 +117,9 @@ final class AutoFillTests: XCTestCase {
         XCTAssertFalse(RecentSearchPolicy.isRememberable("Xk9#mP2$vL8@qR4!"))
         XCTAssertFalse(RecentSearchPolicy.isRememberable("ghp_1a2b3c4d5e6f7g8h9i0j"))
         XCTAssertFalse(RecentSearchPolicy.isRememberable(""))
+        XCTAssertFalse(RecentSearchPolicy.isRememberable("4111 1111 1111 1111"), "a card number")
+        XCTAssertFalse(RecentSearchPolicy.isRememberable("4111-1111-1111-1111"))
+        XCTAssertTrue(RecentSearchPolicy.isRememberable("2024"), "a short number is a search")
         XCTAssertFalse(RecentSearchPolicy.isRememberable(String(repeating: "a ", count: 200)))
     }
 

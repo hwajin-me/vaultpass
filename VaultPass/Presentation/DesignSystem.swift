@@ -874,6 +874,17 @@ extension View {
             .overlay { shape.strokeBorder(.separator, lineWidth: ControlMetrics.cardBorderWidth) }
     }
 
+    /// An icon button in a section header: a full 44-point square to tap on iPhone and iPad
+    /// (the bare icon was about 22 points), unchanged on the Mac.
+    func headerActionTarget() -> some View {
+        #if os(iOS)
+        frame(minWidth: ControlMetrics.listRowMinHeight, minHeight: ControlMetrics.listRowMinHeight)
+            .contentShape(Rectangle())
+        #else
+        self
+        #endif
+    }
+
     /// Keep empty space inside the button label's hit target.
     func detailActionTarget() -> some View {
         #if os(iOS)

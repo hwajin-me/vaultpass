@@ -27,6 +27,7 @@ struct LoginDetailView: View {
     @Environment(\.loginLinkOpener) private var linkOpener
     @Environment(\.passkeySetup) private var passkeySetup
     @State private var passkeySetupNote: String?
+    @Environment(\.scenePhase) private var scenePhase
     @State private var pendingRemoval: Data?
     @State private var removalError: String?
     @State private var removing = false
@@ -235,7 +236,9 @@ struct LoginDetailView: View {
             Button {
                 Task { await setUpPasskey() }
             } label: {
-                Label("Set Up Passkey…", systemImage: "person.badge.key")
+                // Names the site: an edited item could point a trusted-looking button elsewhere.
+                Label(passkeySetupHost.map { "Set Up Passkey on \($0)…" } ?? "Set Up Passkey…",
+                      systemImage: "person.badge.key")
                     .detailActionTarget()
             }
             // A row action inside a content card: an accent row, like Settings, not a glass
@@ -243,31 +246,47 @@ struct LoginDetailView: View {
             .accentLinkButton()
             .frame(maxWidth: .infinity, alignment: .leading)
             .help("Opens the website to create a passkey there; VaultPass saves it. Turns on VaultPass in AutoFill & Passwords first if needed.")
-            .accessibilityLabel("Set up a passkey on the website")
+            // The visible name first, so Voice Control's "Tap Set Up Passkey" finds it.
+            .accessibilityLabel("Set Up Passkey on the website")
             .font(Typography.fieldValue)
             if let passkeySetupNote {
                 Text(passkeySetupNote)
-                    .font(Typography.utility)
+                    .font(Typography.fieldLabel)
                     .secondaryText()
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.vertical, Spacing.formRowVertical)
+        // A note about the setting is stale once the user comes back from it.
+        .onChange(of: scenePhase) { if scenePhase == .active { passkeySetupNote = nil } }
+    }
+
+    private var passkeySetupHost: String? {
+        PasskeySetupOffer.website(for: login).flatMap(PasskeySetupOffer.host(of:))
     }
 
     private func setUpPasskey() async {
-        guard let passkeySetup else { return }
+        guard let passkeySetup, let linkOpener else {
+            showPasskeyNote("Passkey setup is not available here.")
+            return
+        }
         guard await passkeySetup.isProviderEnabled() else {
-            passkeySetupNote = "Turn on VaultPass in AutoFill & Passwords, then choose Set Up Passkey again."
+            showPasskeyNote("Turn on VaultPass in AutoFill & Passwords, then choose Set Up Passkey again.")
             await passkeySetup.openProviderSettings()
             return
         }
-        guard let website = PasskeySetupOffer.website(for: login) else { return }
-        if let problem = linkOpener?.open(website) {
-            passkeySetupNote = problem
-        } else {
-            passkeySetupNote = "On the website, sign in and add a passkey in its security settings. VaultPass offers to save it."
+        guard let website = PasskeySetupOffer.website(for: login) else {
+            showPasskeyNote("Add the website to this login first.")
+            return
         }
+        showPasskeyNote(linkOpener.open(website)
+            ?? "On the website, sign in and add a passkey in its security settings. VaultPass offers to save it.")
+    }
+
+    /// Shown under the button and read out, as VoiceOver otherwise hears nothing after the tap.
+    private func showPasskeyNote(_ note: String) {
+        passkeySetupNote = note
+        AccessibilityNotification.Announcement(note).post()
     }
 }
 

@@ -7,6 +7,9 @@ import Foundation
 /// and nothing here verifies a signature or checks a key against its provider.
 nonisolated enum CustomFieldFormat {
 
+    /// Values longer than this get no decoded form (Base64 text, JWT claims).
+    static let decodableBytes = 16 * 1024
+
     // MARK: - Base64
 
     /// Bytes of a Base64 value (RFC 4648 §4), or of its URL-safe alphabet (§5).
@@ -15,6 +18,9 @@ nonisolated enum CustomFieldFormat {
     /// values (JWT segments) both decode. A single leftover character encodes no byte and is
     /// rejected rather than silently dropped.
     static func base64Data(_ value: String) -> Data? {
+        // A decoded form is for reading: a value of many megabytes (from a shared item) would
+        // stall every render that decodes it.
+        guard value.utf8.count <= decodableBytes else { return nil }
         let compact = value.filter { !$0.isWhitespace }
         let body = compact.prefix { $0 != "=" }
         let padding = compact.count - body.count
@@ -202,6 +208,7 @@ nonisolated enum CustomFieldFormat {
     /// is intentionally NOT verified — there is no key here, and a decoded token proves nothing
     /// about who issued it. Callers must never treat the claims as trusted.
     static func jwt(_ value: String) -> JWT? {
+        guard value.utf8.count <= decodableBytes else { return nil }
         let segments = value.split(separator: ".", omittingEmptySubsequences: false)
         let alphabet = { (character: Character) in character.isASCII && (character.isLetter || character.isNumber || character == "-" || character == "_") }
         guard segments.count == 3, !segments[0].isEmpty, !segments[1].isEmpty,

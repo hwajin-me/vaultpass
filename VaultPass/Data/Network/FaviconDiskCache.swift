@@ -27,6 +27,13 @@ nonisolated final class FaviconDiskCache: @unchecked Sendable {
     private let directory: URL
     private let lock = NSLock()
     private var cachedKey: SymmetricKey?
+    /// Known to have no key yet: reads skip the Keychain until a write creates one.
+    private var knownMissing = false
+    /// Advanced by `clear()`: a write begun before it must not bring the key or a file back.
+    private var epoch = 0
+
+    /// Pass to `write`, taken when the icon was requested.
+    var currentEpoch: Int { lock.withLock { epoch } }
     private let logger = Logger(subsystem: "com.vaultpass", category: "FaviconDiskCache")
 
     init(keychain: any KeychainService & Sendable, directory: URL) {
@@ -45,8 +52,16 @@ nonisolated final class FaviconDiskCache: @unchecked Sendable {
     func read(host: String, server: String, now: Date = Date()) -> Data? {
         guard let key = key(creating: false) else { return nil }
         let url = fileURL(host: host, server: server, key: key)
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
-        if let modified = attributes[.modificationDate] as? Date, now.timeIntervalSince(modified) > Self.lifetime {
+        let modified: Date?
+        do {
+            modified = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            return nil
+        } catch {
+            logger.error("Icon cache entry unreadable: \(String(describing: type(of: error)), privacy: .public)")
+            return nil
+        }
+        if let modified, now.timeIntervalSince(modified) > Self.lifetime {
             remove(url)
             return nil
         }
@@ -63,8 +78,11 @@ nonisolated final class FaviconDiskCache: @unchecked Sendable {
         }
     }
 
-    func write(_ png: Data, host: String, server: String) {
-        guard png.count <= Self.maximumBytes, let key = key(creating: true) else { return }
+    func write(_ png: Data, host: String, server: String, epoch requested: Int? = nil) {
+        guard png.count <= Self.maximumBytes else { return }
+        // Under the lock throughout, as `clear()` is: no write lands between its two halves.
+        lock.lock(); defer { lock.unlock() }
+        guard requested == nil || requested == epoch, let key = lockedKey(creating: true) else { return }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let sealed = try AES.GCM.seal(png, using: key, authenticating: Self.associatedData(host: host, server: server))
@@ -84,7 +102,9 @@ nonisolated final class FaviconDiskCache: @unchecked Sendable {
     func clear() {
         // Under the lock throughout: a read meanwhile must not cache the key being deleted.
         lock.lock(); defer { lock.unlock() }
+        epoch += 1
         cachedKey = nil
+        knownMissing = false
         do {
             if FileManager.default.fileExists(atPath: directory.path) {
                 try FileManager.default.removeItem(at: directory)
@@ -100,8 +120,14 @@ nonisolated final class FaviconDiskCache: @unchecked Sendable {
     // MARK: - Private
 
     private func key(creating: Bool) -> SymmetricKey? {
-        lock.withLock {
+        lock.withLock { lockedKey(creating: creating) }
+    }
+
+    /// Call with `lock` held.
+    private func lockedKey(creating: Bool) -> SymmetricKey? {
+        do {
             if let cachedKey { return cachedKey }
+            if knownMissing, !creating { return nil }
             do {
                 let data = try keychain.read(key: Self.keychainKey)
                 if data.count == 32 {
@@ -110,6 +136,7 @@ nonisolated final class FaviconDiskCache: @unchecked Sendable {
                 }
             } catch KeychainError.itemNotFound {
                 // First use: created below when writing.
+                knownMissing = true
             } catch {
                 // Keychain unavailable (locked device, signing change): no cache this time,
                 // and no new key that would orphan the files of the existing one.
@@ -125,6 +152,7 @@ nonisolated final class FaviconDiskCache: @unchecked Sendable {
                 return nil
             }
             cachedKey = key
+            knownMissing = false
             return key
         }
     }

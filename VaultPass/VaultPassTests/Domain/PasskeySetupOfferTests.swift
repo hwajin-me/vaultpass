@@ -16,6 +16,8 @@ final class PasskeySetupOfferTests: XCTestCase {
 
     func testTheFirstWebsiteIsUsedNotAnAppLink() {
         XCTAssertEqual(PasskeySetupOffer.website(for: login(["androidapp://com.example", "https://example.com"])), "https://example.com")
+        XCTAssertNil(PasskeySetupOffer.website(for: login(["http://plain.example.com"])), "https only")
+        XCTAssertEqual(PasskeySetupOffer.host(of: "example.org/login"), "example.org")
     }
 
     func testNoOfferWithAPasskeyOrWithoutAWebsite() {

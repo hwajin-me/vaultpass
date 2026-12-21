@@ -753,7 +753,7 @@ final class VaultBrowserViewModel: ObservableObject {
     }
 
     func removeSearch(_ term: String) {
-        searchHistory.removeAll { $0 == term }
+        searchHistory.removeAll { $0.caseInsensitiveCompare(term) == .orderedSame }
         history?.remove(term, from: .search)
     }
 

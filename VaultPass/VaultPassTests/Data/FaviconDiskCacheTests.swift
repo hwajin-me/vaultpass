@@ -49,6 +49,15 @@ final class FaviconDiskCacheTests: XCTestCase {
         XCTAssertNil(makeCache().read(host: "github.com", server: server))
     }
 
+    func testAWriteBegunBeforeSignOutLeavesNothing() throws {
+        let cache = makeCache()
+        let epoch = cache.currentEpoch
+        cache.clear()
+        cache.write(png, host: "github.com", server: server, epoch: epoch)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "no file after sign-out")
+        XCTAssertThrowsError(try keychain.read(key: FaviconDiskCache.keychainKey), "and no new key")
+    }
+
     func testAnExpiredIconIsDropped() {
         let cache = makeCache()
         cache.write(png, host: "github.com", server: server)

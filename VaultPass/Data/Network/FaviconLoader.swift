@@ -242,6 +242,8 @@ actor FaviconLoader {
 
     private func load(_ host: String, generation requestGeneration: Int) async -> Outcome {
         guard requestGeneration == generation, !Task.isCancelled, let base = iconsBase else { return .skipped }
+        // Taken before the download: a sign-out meanwhile makes the disk copy refuse the write.
+        let diskEpoch = disk?.currentEpoch
         let url = base.appendingPathComponent(host).appendingPathComponent("icon.png")
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.timeoutInterval = 10
@@ -258,7 +260,10 @@ actor FaviconLoader {
                 let server = base.absoluteString
                 Task.detached(priority: .utility) {
                     guard let png = Self.pngData(thumbnail) else { return }
-                    await self.save(png, to: disk, host: host, server: server, generation: requestGeneration)
+                    // Checked on the actor, written off it: file and Keychain work never holds up
+                    // the lookups every row makes.
+                    guard await self.isCurrent(requestGeneration) else { return }
+                    disk.write(png, host: host, server: server, epoch: diskEpoch)
                 }
             }
             return .image(image)
@@ -317,10 +322,7 @@ actor FaviconLoader {
     }
 
     /// Not after sign-out or a server change meanwhile: that would leave a site on disk.
-    private func save(_ png: Data, to disk: FaviconDiskCache, host: String, server: String, generation saved: Int) {
-        guard saved == generation else { return }
-        disk.write(png, host: host, server: server)
-    }
+    private func isCurrent(_ saved: Int) -> Bool { saved == generation }
 
     @concurrent private static func diskThumbnail(_ disk: FaviconDiskCache, host: String, server: String) async -> CGImage? {
         guard let png = disk.read(host: host, server: server) else { return nil }

@@ -14,6 +14,10 @@ struct CardDetailView: View {
     /// The sections to show: `ItemDetailView` asks for one at a time, between its own sections.
     var parts: [DetailPart]? = nil
 
+    /// An empty string from an import or another client counts as absent: it would show a
+    /// label over a blank value.
+    private static func shown(_ value: String?) -> String? { value?.isEmpty == false ? value : nil }
+
     var body: some View {
         ForEach(parts ?? DetailLayout.parts(for: .card, in: ItemArrangement.shared.orders), id: \.self) { part in
             switch part {
@@ -22,29 +26,29 @@ struct CardDetailView: View {
                         ForEach(DetailLayout.fields(for: .card, in: .main, orders: ItemArrangement.shared.orders), id: \.self) { field in
                             switch field {
                             case "Cardholder Name":
-                    if let name = card.cardholderName {
+                    if let name = Self.shown(card.cardholderName) {
                         FieldRowView(label: "Cardholder Name", value: name, itemId: item.id, onCopy: onCopy)
                     }
                             case "Brand":
-                    if let brand = card.brand {
+                    if let brand = Self.shown(card.brand) {
                         FieldRowView(label: "Brand", value: brand, itemId: item.id, onCopy: onCopy)
                     }
                             case "Card Number":
-                    if let number = card.number {
+                    if let number = Self.shown(card.number) {
                         FieldRowView(
                             label: "Card Number", value: number,
                             itemId: item.id, isMasked: true, onCopy: onCopy
                         )
                     }
                             case "Expiration":
-                    if card.expMonth != nil || card.expYear != nil {
+                    if Self.shown(card.expMonth) != nil || Self.shown(card.expYear) != nil {
                         let expiry = [card.expMonth, card.expYear]
-                            .compactMap { $0 }
+                            .compactMap(Self.shown)
                             .joined(separator: "/")
                         FieldRowView(label: "Expiration", value: expiry, itemId: item.id, onCopy: onCopy)
                     }
                             case "Security Code":
-                    if let code = card.code {
+                    if let code = Self.shown(card.code) {
                         FieldRowView(
                             label: "Security Code", value: code,
                             itemId: item.id, isMasked: true, onCopy: onCopy

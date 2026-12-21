@@ -480,13 +480,16 @@ final class SettingsSyncRepositoryTests: XCTestCase {
         store.values[key] = Data([0, 1])
         store.onExternalChange?()
         XCTAssertNotNil(error)
-        XCTAssertEqual(repo.snapshot.search, ["term"])
+        XCTAssertEqual(repo.snapshot.search, ["term"], "the local copy stays")
+        // History goes on under a new name instead of pausing for good; the damaged record is
+        // never overwritten.
         repo.record("another", in: .search)
         XCTAssertEqual(store.values[key], Data([0, 1]))
+        XCTAssertEqual(Set(store.values.keys).count, 2)
         store.values[key] = original
         store.onExternalChange?()
         XCTAssertNil(error)
-        XCTAssertEqual(repo.snapshot.search, ["term"])
+        XCTAssertEqual(repo.snapshot.search, ["another", "term"])
     }
 
     /// Another device's damaged record is skipped; this device keeps recording.

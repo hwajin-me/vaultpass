@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Review round (red team, peer, UI, crash points):
+  - "Set Up Passkey" names the website it opens ("Set Up Passkey on example.com…"), opens https sites
+    only, explains what happens (also to VoiceOver) and says why when it cannot proceed.
+  - A search that looks like a card or account number is not kept.
+  - A Base64 or JWT value over 16 KB gets no decoded form, so a huge value in a shared item cannot stall
+    the detail view; the decoded row no longer flashes empty before it fills in.
+  - Synced history: a damaged record from this device no longer stops history for good (it continues
+    under a new record name and keeps what it had); records dated in the future or impossible times are
+    refused; old devices' records are removed only when this device's clock is plausible, and only after
+    their entries are saved; failures are logged.
+  - The icon cache cannot be recreated by a download that finishes during sign-out; disk writes no
+    longer hold up icon lookups.
+  - Two crash points fixed: an impossible timestamp in a synced record, and a server listing one
+    attachment twice when sharing an item.
+  - iPhone and iPad: section header buttons and recent-search labels have 44-point tap targets; empty
+    card and identity values no longer show as blank rows; the AutoFill picker keeps the same 200
+    searches as the app.
 - Search keeps your last 200 searches, always (on by default; Settings can still turn it off), encrypted
   and synced across your devices through iCloud. On iPhone and iPad the 10 newest show as labels under
   Search: tap one to search again, long-press to remove it; "All Searches" lists the rest. The Mac's

@@ -246,9 +246,10 @@ extension VaultPassAPIClientImpl {
             OrgCipherCreateRequest(cipher: cipher, collectionIds: collectionIds), nestedIn: "cipher")) as? [String: Any],
               var nested = object["cipher"] as? [String: Any] else { throw APIError.decodingFailed }
         nested["lastKnownRevisionDate"] = cipher.revisionDate
-        nested["attachments2"] = Dictionary(uniqueKeysWithValues: (cipher.attachments ?? []).map {
+        // A server could list one attachment id twice; the first wins instead of a crash.
+        nested["attachments2"] = Dictionary((cipher.attachments ?? []).map {
             ($0.id, ["fileName": $0.fileName, "key": $0.key])
-        })
+        }, uniquingKeysWith: { first, _ in first })
         object["cipher"] = nested
         request.httpBody = try JSONSerialization.data(withJSONObject: object)
         do { return try await perform(request: request) }

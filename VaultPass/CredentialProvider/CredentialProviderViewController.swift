@@ -503,15 +503,16 @@ final class CredentialPickerModel {
     /// Adds the search that found the chosen login, as the app's search field does on submit.
     /// Not for a term that looks like a pasted secret (`RecentSearchPolicy`).
     func rememberSearch(_ text: String? = nil) {
-        let term = (text ?? search).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Canonical form, as the app stores it, so one search is one synced entry.
+        let term = (text ?? search).trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
         guard RecentSearchPolicy.isRememberable(term), let history = vault.history else { return }
         recentSearches = Array(([term] + recentSearches.filter { $0.caseInsensitiveCompare(term) != .orderedSame })
-            .prefix(RecentSearchLimit.stored))
+            .prefix(HistoryLimits.searches))
         history.record(term, in: .search)
     }
 
     func removeSearch(_ term: String) {
-        recentSearches.removeAll { $0 == term }
+        recentSearches.removeAll { $0.caseInsensitiveCompare(term) == .orderedSame }
         vault.history?.remove(term, from: .search)
     }
 
@@ -667,9 +668,6 @@ fileprivate extension CredentialPickerView {
     }
 }
 
-/// As many recent searches as the app keeps (`RecentItems.limit`, not compiled into this extension).
-enum RecentSearchLimit { static let stored = 10 }
-
 struct RequestedApp: Equatable, Sendable {
     let id: String
     let name: String?
@@ -763,7 +761,7 @@ fileprivate struct CredentialPickerView: View {
                     .searchSuggestions {
                         if model.search.isEmpty && !model.recentSearches.isEmpty {
                             Section("Recent Searches") {
-                                ForEach(model.recentSearches, id: \.self) { term in
+                                ForEach(model.recentSearches.prefix(HistoryLimits.shownSearches), id: \.self) { term in
                                     Label(term, systemImage: "clock.arrow.circlepath")
                                         .searchCompletion(term)
                                         .contextMenu {
