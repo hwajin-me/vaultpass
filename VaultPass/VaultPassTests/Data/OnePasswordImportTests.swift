@@ -57,8 +57,7 @@ final class OnePasswordImportTests: XCTestCase {
         let metadata = try CustomFieldSections.decode(try XCTUnwrap(note.customFields[storage].value))
         XCTAssertEqual(metadata.ungrouped.map(\.name), ["Phone", "Mail"], "the odd phone stays plain text")
         XCTAssertEqual(metadata.ungrouped.map(\.kind), [.phone, .email])
-        XCTAssertEqual(metadata.sections.first?.fields.map(\.kind), [.date, .choice])
-        XCTAssertEqual(metadata.sections.first?.fields.last?.choices, ["Visa"])
+        XCTAssertEqual(metadata.sections.first?.fields.map(\.kind), [.date, nil], "a menu stays text")
     }
 
     func testOversizedSectionMetadataFallsBackToOrdinaryFields() throws {

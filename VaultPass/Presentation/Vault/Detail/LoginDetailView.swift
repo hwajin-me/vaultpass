@@ -37,7 +37,6 @@ struct LoginDetailView: View {
     /// The item's own "Sign in with" link (`ItemDetailView.signInRow`), shown under the password.
     var signInRow: AnyView? = nil
 
-    /// Imported 1Password "sign in with" sections, shown in the card instead of as custom fields.
     /// A positive priority with websites to apply to: the Websites card says so, and Custom
     /// Fields leaves its field out. Zero, negative or unreadable values stay ordinary fields;
     /// the editor always lists the field (and its Prefer on this site switch).
@@ -49,6 +48,7 @@ struct LoginDetailView: View {
         return field
     }
 
+    /// Imported 1Password "sign in with" sections, shown in the card instead of as custom fields.
     private var importedSignIns: [SignInWithFields] {
         faviconLoader == nil ? [] : SignInWithFields.entries(in: login.customFields)
     }
@@ -155,7 +155,8 @@ struct LoginDetailView: View {
                                   systemImage: "star.circle")
                                 .font(Typography.utility)
                                 .foregroundStyle(.secondary)
-                                .padding(.vertical, Spacing.formRowVertical)
+                                .padding(.horizontal, Spacing.rowHorizontal)
+                                .padding(.vertical, Spacing.rowVertical)
                                 .accessibilityHint(LoginPreference.help)
                         }
                     }

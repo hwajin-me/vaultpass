@@ -102,7 +102,8 @@ nonisolated enum OnePasswordExportMapper {
     nonisolated static func fieldKind(_ onePasswordType: String) -> CustomFieldKind? {
         switch onePasswordType {
         case "phone": .phone
-        case "menu", "creditCardType": .choice
+        // Menus and card types stay text: the export has only the chosen option, and a
+        // one-option picker would leave the user unable to choose another.
         case "creditCardNumber": .creditCard
         default: nil
         }
@@ -297,13 +298,10 @@ nonisolated enum OnePasswordExportMapper {
             var result: [CustomField] = []
             var members: [Int?] = Array(repeating: nil, count: priorFields.count)
             var kinds: [CustomFieldKind?] = Array(repeating: nil, count: priorFields.count)
-            var choices: [[String]] = Array(repeating: [], count: priorFields.count)
             for index in fields.indices where !consumed.contains(index) {
                 let field = fields[index]
                 members.append(field.section)
                 kinds.append(field.fieldKind)
-                // 1Password exports only the chosen option of a menu; it is the one choice known.
-                choices.append(field.fieldKind == .choice ? [field.value] : [])
                 switch field.kind {
                 case .totp:
                     result.append(CustomField(name: field.title, value: field.value, type: .hidden, linkedId: nil))
@@ -320,11 +318,14 @@ nonisolated enum OnePasswordExportMapper {
             if members.contains(where: { $0 != nil }) || kinds.contains(where: { $0 != nil }) {
                 var metadata = CustomFieldSections.references(
                     names: sectionNames, member: members, fields: priorFields + result, storage: nil,
-                    kinds: kinds, choices: choices).encoded()
+                    kinds: kinds).encoded()
                 // Kinds are the extra: at the size limit keep the sections without them.
                 if !CustomFieldSections.fits(metadata), members.contains(where: { $0 != nil }) {
                     metadata = CustomFieldSections.references(
                         names: sectionNames, member: members, fields: priorFields + result, storage: nil).encoded()
+                }
+                if !CustomFieldSections.fits(metadata) {
+                    notConverted["field types on items with very many fields (kept as text)", default: 0] += 1
                 }
                 if CustomFieldSections.fits(metadata) {
                     result.append(CustomField(name: CustomFieldSections.fieldName, value: metadata, type: .text, linkedId: nil))

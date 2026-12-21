@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- 1Password import: phone, email, website, date, month/year, address, menu, card type and card number,
+- 1Password import: phone, email, website, date, month/year, address, card number,
   password and one-time password fields keep their type, so they show and edit as such (formatted,
   validated, with their own controls) instead of as plain text.
 - Login detail: a login preferred for AutoFill says so under its websites (with the priority when it is
