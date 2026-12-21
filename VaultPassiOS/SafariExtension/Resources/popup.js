@@ -21,7 +21,15 @@ let limit = pageSize;
 let working = false;
 let lockEpoch = 0;
 let pendingLocks = 0;
-const status = key => { $('status').textContent = key ? text(key) : ''; };
+// With nothing listed, the message stands as a panel of its own instead of a small line.
+const status = key => {
+    $('status').textContent = key ? text(key) : '';
+    updatePanel();
+};
+// Rechecked after rendering too: a message set before the rows arrived must not stay a panel.
+function updatePanel() {
+    $('status').classList.toggle('panel', Boolean($('status').textContent) && !$('items').children.length);
+}
 async function current() {
     let tab;
     try { [tab] = await bounded(browser.tabs.query({active: true, currentWindow: true})); }
@@ -165,7 +173,9 @@ function scanPage(query, focusIndex) {
         main.setAttribute('aria-label', `${text('fill')}: ${row.name}`);
         main.addEventListener('click', () => run('fill', row.id));
         if (row.code !== false) {
-            const code = element('button', 'code', text('codeShort'));
+            // A 44-point target around the small capsule (`.code span`).
+            const code = element('button', 'code');
+            code.append(element('span', '', text('codeShort')));
             code.setAttribute('aria-label', `${text('code')}: ${row.name}`);
             code.addEventListener('click', () => run('code', row.id));
             item.append(code);
@@ -180,6 +190,7 @@ function scanPage(query, focusIndex) {
     if (!pending && document.body.dataset.state === 'unlocked' && !matches.length) {
         status(query ? 'noSearchResults' : 'empty');
     }
+    updatePanel();
 }
 /** Filling keeps the list on screen; only a listing or a lost session changes what is shown. */
 function show(reply) {

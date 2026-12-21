@@ -228,7 +228,8 @@ final class AttachmentIconService {
         guard let thumbnail = await Self.displayThumbnail(data) else { throw MetadataIconError.notAnImage }
         guard currentGeneration == generation, !Task.isCancelled else { throw CancellationError() }
         let image = PlatformImage(retinaImage: thumbnail)
-        cache.setObject(image, forKey: key, cost: data.count)
+        // Decoded size, like the attachment icons: the cache limit is about memory, not downloads.
+        cache.setObject(image, forKey: key, cost: thumbnail.bytesPerRow * thumbnail.height)
         return image
     }
 

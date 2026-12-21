@@ -56,7 +56,8 @@ struct ItemMetadataIcon: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
-        .task(id: "\(item?.id ?? ""):\(item?.revisionDate.timeIntervalSince1970 ?? 0):\(icon)") {
+        // A typed key: building a string from the enum on every redraw cost time while scrolling.
+        .task(id: LoadKey(itemID: item?.id, revision: item?.revisionDate, icon: icon)) {
             // In memory already (the row was drawn before): shown at once, no fallback flash.
             if let cached = cachedImage() { image = cached; onFailure?(nil); return }
             image = nil
@@ -92,5 +93,12 @@ struct ItemMetadataIcon: View {
                 onFailure?(nil)
             }
         }
+    }
+
+    /// What the load depends on: the item's revision and the icon.
+    private struct LoadKey: Equatable {
+        let itemID: String?
+        let revision: Date?
+        let icon: ItemMetadata.Icon
     }
 }

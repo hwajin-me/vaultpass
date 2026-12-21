@@ -72,19 +72,31 @@ extension VaultBrowserViewModel {
                (self.list.pane != pane || self.list.items.isEmpty) {
                 self.list = preview
             }
-            guard let snapshot = await ItemListSnapshot.build(input, cache: cache),
-                  let self, generation == self.listGeneration else { return }
+            // Compared off the main actor: a large list's items are many to compare.
+            guard let previous = self?.list, let snapshot = await ItemListSnapshot.build(input, cache: cache) else { return }
+            let unchanged = await Self.sameContent(snapshot, previous)
+            guard let self, generation == self.listGeneration else { return }
             listTask = nil
-            publish(snapshot)
+            publish(snapshot, unchangedFrom: unchanged ? previous.id : nil)
             if !isGlobalSearch && searchQuery.isEmpty && contentRevision == vaultContentRevision {
                 paneCache.store(snapshot, options: input.options, generation: cacheGeneration, revision: contentRevision)
             }
         }
     }
 
-    private func publish(_ snapshot: ItemListSnapshot) {
-        // A sync or revision bump that changed nothing on screen keeps the list as it is.
-        if !snapshot.hasSameContent(as: list) { list = snapshot }
+    @concurrent nonisolated private static func sameContent(_ snapshot: ItemListSnapshot,
+                                                             _ previous: ItemListSnapshot) async -> Bool {
+        snapshot.hasSameContent(as: previous)
+    }
+
+    /// - Parameter unchangedFrom: the list a background build already found equal to `snapshot`.
+    private func publish(_ snapshot: ItemListSnapshot, unchangedFrom previousID: UUID? = nil) {
+        // A sync or revision bump that changed nothing on screen keeps the list as it is. Only
+        // small lists are compared here on the main actor; large ones were compared while built.
+        let unchanged = if let previousID { previousID == list.id }
+            else { snapshot.id == list.id
+                   || (snapshot.items.count < Self.backgroundListThreshold && snapshot.hasSameContent(as: list)) }
+        if !unchanged { list = snapshot }
         if isListLoadingDelayed { isListLoadingDelayed = false }
         loadingIndicatorTask?.cancel()
         // A running search may be about to add the selected item (just created or restored); it

@@ -357,23 +357,26 @@ struct SidebarActionRow<Content: View, Actions: View>: View {
         // so the sidebar jumped while scrolling.
         .padding(.trailing, showsMenu ? ControlMetrics.sidebarRowMenuWidth : Spacing.none)
         .overlay(alignment: .trailing) {
-            if showsMenu {
-                Menu {
-                    actions
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .imageScale(.small)
-                        .foregroundStyle(HierarchicalShapeStyle.secondary)
-                }
-                .menuStyle(.button)
-                .buttonStyle(.borderless)
-                .menuIndicator(.hidden)
-                .controlSize(.small)
-                .fixedSize()
-                .focused($menuFocused)
-                .help("Actions")
-                .accessibilityLabel(actionsLabel)
+            // Always built, only hidden: keyboard users (Full Keyboard Access) reach it on every row.
+            Menu {
+                actions
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .imageScale(.small)
+                    .foregroundStyle(HierarchicalShapeStyle.secondary)
             }
+            .menuStyle(.button)
+            .buttonStyle(.borderless)
+            .menuIndicator(.hidden)
+            .controlSize(.small)
+            .fixedSize()
+            .focused($menuFocused)
+            .help("Actions")
+            .accessibilityLabel(actionsLabel)
+            .opacity(showsMenu ? 1 : 0)
+            .allowsHitTesting(showsMenu)
+            // VoiceOver has the same actions on the row (`accessibilityActions`): no invisible control.
+            .accessibilityHidden(!showsMenu)
         }
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }

@@ -52,6 +52,10 @@ h1 { flex: 1; margin: 0; font: 600 17px/1.2 -apple-system, sans-serif; }
 
 #status { margin: 6px 4px; font-size: 13px; color: var(--secondary); }
 #status:empty { display: none; }
+#status.panel {
+    margin: 8px 0 0; padding: 20px 16px; border-radius: 10px; background: var(--cell);
+    font-size: 15px; text-align: center; color: var(--secondary);
+}
 
 /* One inset-grouped list: rows separated by hairlines, the whole row fills. */
 ul { list-style: none; margin: 4px 0 0; padding: 0; background: var(--cell); border-radius: 10px; overflow: hidden; }
@@ -68,7 +72,11 @@ button.row:active { background: var(--pressed); }
 .detail { font-size: 13px; color: var(--secondary); margin-top: 1px; }
 li.inert .name { color: var(--secondary); }
 .code {
-    flex: none; margin-right: 12px; min-height: 30px; padding: 0 12px; border-radius: 15px;
+    flex: none; display: flex; align-items: center; justify-content: center;
+    min-width: 44px; min-height: 44px; margin-right: 8px; padding: 0 4px; background: none;
+}
+.code span {
+    display: flex; align-items: center; min-height: 30px; padding: 0 12px; border-radius: 15px;
     background: var(--fill); color: var(--accent); font-size: 13px; font-weight: 600;
 }
 .code:active { filter: brightness(1.2); }

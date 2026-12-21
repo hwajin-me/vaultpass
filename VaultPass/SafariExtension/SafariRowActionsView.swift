@@ -66,6 +66,8 @@ private struct SafariRowActionControls: View {
             Image(systemName: shown ? "eye.slash" : "eye")
                 .foregroundStyle(.secondary)
                 .frame(width: ControlMetrics.iconSmall, height: ControlMetrics.iconSmall)
+                // The symbol stays small; the area that takes the click is a row action's size.
+                .frame(width: ControlMetrics.rowAction, height: ControlMetrics.rowAction)
                 .contentShape(Rectangle())
                 // A drag of zero distance reports the press and its release, and, being the
                 // child's gesture, keeps the row's own tap (which fills the page) from firing.

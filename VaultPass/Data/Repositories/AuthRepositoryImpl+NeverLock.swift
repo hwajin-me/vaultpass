@@ -138,7 +138,8 @@ extension AuthRepositoryImpl {
 /// signed without a prompt never report user verification (WebAuthn §6.1, UV = 0).
 extension AuthRepositoryImpl {
     /// How long a grant lasts without renewal: a crash, kill or quit without a lock ends silent
-    /// AutoFill within this time. Renewed at half of it while the app runs unlocked.
+    /// AutoFill within this time. Renewed at a third of it while the app runs unlocked, so a
+    /// renewal delayed by App Nap or a short sleep still lands in time.
     static let autoFillGrantLifetime: TimeInterval = 10 * 60
     /// The longest a grant lasts while the app is suspended and cannot renew it (iOS).
     static let autoFillGrantSuspendedLimit: TimeInterval = 12 * 60 * 60
@@ -189,7 +190,7 @@ extension AuthRepositoryImpl {
     /// Renews only the grant this refresh wrote: any newer refresh or removal stops it.
     private func scheduleAutoFillGrantRenewal(revision: UInt64) {
         autoFillGrantRenewal = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(Self.autoFillGrantLifetime / 2)) } catch { return }
+            do { try await Task.sleep(for: .seconds(Self.autoFillGrantLifetime / 3)) } catch { return }
             guard let self, revision == self.autoFillGrantRevision else { return }
             await self.refreshAutoFillGrant()
         }
@@ -208,7 +209,18 @@ extension AuthRepositoryImpl {
         for userId in Set(others + granted) {
             do { try keychain.delete(key: KeychainKey.user(userId, SilentAutoFillGrant.entry)) }
             catch KeychainError.itemNotFound { /* Already gone: the wanted end state. */ }
-            catch { logger.error("AutoFill grant could not be deleted") }
+            // The next lock's new revocation generation still voids it (`SilentAutoFillGrant`).
+            catch { logger.error("AutoFill grant could not be deleted: \(String(describing: type(of: error)), privacy: .public)") }
         }
+    }
+
+    /// At launch the app is locked: delete any grant left by a crash or kill, and write a new
+    /// revocation generation, so a grant whose delete failed is refused by the extensions too.
+    func revokeAutoFillAtLaunch() async {
+        removeAutoFillGrants()
+        do { try await offlineCache?.revokeCredentials() }
+        catch { logger.error("AutoFill revocation at launch failed: \(String(describing: type(of: error)), privacy: .public)") }
+        // Already unlocked meanwhile ("Never lock" opens at launch): a grant for the new generation.
+        if await crypto.isUnlocked { await refreshAutoFillGrant() }
     }
 }

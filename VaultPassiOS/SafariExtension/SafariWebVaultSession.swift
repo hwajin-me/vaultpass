@@ -207,6 +207,8 @@ nonisolated struct WebVaultRequest {
                     // "Fill without verification" for the Safari extension, while VaultPass is
                     // unlocked; otherwise Face ID or Touch ID as before.
                     do { return try await self.vault.unlockWithoutVerification(kinds: [.browserForms], scope: scope) } catch {
+                        // A cancelled or timed-out request must not go on to Face ID.
+                        if Task.isCancelled || error is CancellationError { throw error }
                         // Expected when not allowed or VaultPass is locked: ask instead.
                         Logger(subsystem: "com.vaultpass", category: "SafariWebVault")
                             .debug("No AutoFill grant: \(String(describing: type(of: error)), privacy: .public)")

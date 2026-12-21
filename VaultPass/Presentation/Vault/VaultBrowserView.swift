@@ -398,9 +398,9 @@ struct VaultBrowserView: View {
                     selection: Binding(
                         get: { viewModel.isGlobalSearch ? nil : viewModel.sidebarSelection },
                         set: { newValue in
-                            // Deferred out of the view update; only the latest pick is applied, so a
-                            // quick run of clicks does not replay every category in between.
-                            guard let value = newValue, value != viewModel.sidebarSelection else { return }
+                            // Deferred out of the view update; a pick equal to the current category by
+                            // then changes nothing (compared when applied, so a quick A-then-B lands on B).
+                            guard let value = newValue else { return }
                             Task { @MainActor in
                                 if viewModel.sidebarSelection != value { viewModel.sidebarSelection = value }
                             }
@@ -1177,7 +1177,12 @@ private struct SearchFieldAutoFocus: ViewModifier {
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
                 guard let resigned = note.object as? NSWindow, let window, resigned !== window else { return }
-                lastResignedWasChild = resigned.sheetParent === window || resigned.parent === window
+                // Sheets, popovers and panels (open and save panels) chose where focus goes back to.
+                lastResignedWasChild = resigned.sheetParent === window || resigned.parent === window || resigned is NSPanel
+            }
+            // Leaving the app forgets which window lost focus last: activation decides on return.
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+                lastResignedWasChild = false
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
                 guard let window, note.object as? NSWindow === window else { return }

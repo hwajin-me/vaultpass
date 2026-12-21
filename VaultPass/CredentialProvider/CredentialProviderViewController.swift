@@ -647,10 +647,17 @@ final class CredentialPickerModel {
         busy = true; error = nil
         let attempt = generation
         await lockBarrier.wait()
-        guard attempt == generation, !Task.isCancelled else { busy = false; return }
+        // A superseded attempt leaves `busy` to the current one (`clear()` already reset it).
+        guard attempt == generation, !Task.isCancelled else {
+            if attempt == generation { busy = false }
+            return
+        }
         var bytes = Data(password.utf8)
         password = ""
-        defer { bytes.wipe(); busy = false }
+        defer {
+            bytes.wipe()
+            if attempt == generation { busy = false }
+        }
         do {
             let result: [VaultItem]
             switch method {
@@ -683,7 +690,13 @@ final class CredentialPickerModel {
                 self?.clear()
             }
         } catch {
-            Logger(subsystem: "com.vaultpass", category: "CredentialProvider").error("Unlock failed: \(String(describing: type(of: error)), privacy: .public)")
+            // No grant (not allowed, or VaultPass locked) is the expected path to the prompt.
+            let logger = Logger(subsystem: "com.vaultpass", category: "CredentialProvider")
+            if method == .withoutVerification, error is CredentialVaultVerificationRequired {
+                logger.debug("Unlock without verification not available")
+            } else {
+                logger.error("Unlock failed: \(String(describing: type(of: error)), privacy: .public)")
+            }
             if !automatic { self.error = "Unable to unlock. Open VaultPass and sync, or try your master password." }
         }
     }
@@ -727,7 +740,8 @@ final class CredentialPickerModel {
     /// - Parameter confirmed: the user chose a login a search found and confirmed filling it
     ///   although it is not saved for this site or app. Never for a QuickType record.
     func credential(record: String?, services: [String], confirmed: Bool = false) async -> ASPasswordCredential? {
-        guard unlocked, let record, let item = items.first(where: { $0.id == record }),
+        // Reprompt items are never listed; checked here too, as the code path does.
+        guard unlocked, let record, let item = items.first(where: { $0.id == record }), item.reprompt == 0,
               case .login(let metadata) = item.content,
               (confirmed && requestedRecord == nil)
                 || CredentialSelectionPolicy.matches(record: record, requestedRecord: requestedRecord,

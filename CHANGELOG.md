@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- AutoFill without verification (opt-in, Settings): while VaultPass is unlocked, verification codes,
+  passwords, passkeys and (iPhone) the Safari extension can fill without Touch ID, Face ID or the master
+  password, each chosen separately. It ends when VaultPass locks, quits or signs out; items that ask for
+  the master password again, saving and creating passkeys always ask; passkeys filled this way report no
+  user verification, and sites that require it still get the prompt.
+- Mac: the search field has the cursor when VaultPass opens and whenever it comes to the front.
+- Item list and sidebar: steadier scrolling (fixed row heights, no redraw for an unchanged list, the
+  sidebar's "…" button no longer resizes rows), and Sends no longer add and remove rows while loading.
+- Icons: the icon row in the editor reads "Automatic" with its detail underneath; a missing custom icon
+  falls back to the letter tile instead of a bare key; the paperclip in the list ignores the icon file.
+- Safari (Mac): the search field takes typing as soon as results arrive and ⌘F returns to it; rows keep
+  one secondary line (a passkey shows as a symbol); the eye has a larger click target; "Save Login from
+  Page…" says what it does.
+- Safari (iPhone): the Code button has a full-size tap target; an empty or failed list shows a clear panel.
+
 - 1Password import: phone, email, website, date, month/year, address, card number,
   password and one-time password fields keep their type, so they show and edit as such (formatted,
   validated, with their own controls) instead of as plain text.

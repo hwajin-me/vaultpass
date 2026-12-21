@@ -230,6 +230,7 @@ final class AppContainer: ObservableObject {
         auth.onVaultLocked = { await vault.clearVault() }
         // A grant left by a crash or a kill while unlocked: the app starts locked, so does AutoFill.
         auth.removeAutoFillGrants()
+        Task { await auth.revokeAutoFillAtLaunch() }
         // Quitting ends the unlocked session: AutoFill asks again at once (a crash is bounded by
         // the grant's short lifetime instead).
         _ = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,

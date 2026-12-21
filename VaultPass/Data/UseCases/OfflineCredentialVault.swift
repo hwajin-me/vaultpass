@@ -130,9 +130,9 @@ final class OfflineCredentialVault: CredentialVault {
             keys.encryptionKey.wipe()
             keys.macKey.wipe()
         }
-        let items = try await decrypt(snapshot(id), accountID: id, keys: keys, nonce: nonce, revocation: revocation, scope: scope)
+        let items = try await decrypt(snapshot(id), accountID: id, keys: keys, nonce: nonce, revocation: revocation,
+                                      scope: scope, grantKinds: kinds)
         // Never longer than the grant: an iOS app suspended past its lock timeout counts as locked.
-        session?.grantKinds = kinds
         let end = Date().addingTimeInterval(grant.remaining())
         if let current = session?.expires, end < current { session?.expires = end }
         return items
@@ -155,7 +155,7 @@ final class OfflineCredentialVault: CredentialVault {
     /// session and queued passkey changes are bound to it, not to the server's UUID, which
     /// two accounts on different servers can share.
     private func decrypt(_ response: SyncResponse, accountID id: String, keys: CryptoKeys, nonce: UUID, revocation: Data,
-                         scope: CredentialListScope) async throws -> [VaultItem] {
+                         scope: CredentialListScope, grantKinds: Set<SilentAutoFill.Kind>? = nil) async throws -> [VaultItem] {
         do {
             // The listing below matches URIs, so this account's equivalent domains go first.
             URIMatchConfiguration.apply(EquivalentDomainsMapper.map(response.domains))
@@ -169,11 +169,15 @@ final class OfflineCredentialVault: CredentialVault {
                 throw OfflineCredentialError.unavailable
             }
             hasPartialVault = result.partial
-            session = (id, revocation, Date().addingTimeInterval(CredentialSessionPolicy.timeout), nil)
+            // Marked as opened with a grant from the start: no call meanwhile sees a prompted session.
+            session = (id, revocation, Date().addingTimeInterval(CredentialSessionPolicy.timeout), grantKinds)
             await openHistory(accountID: id, email: response.profile.email, keys: keys, nonce: nonce)
+            // A lock while the history opened must not hand out the items it just ended.
+            guard nonce == attempt, !Task.isCancelled else { throw OfflineCredentialError.unavailable }
             return result.items
         } catch {
-            await lock()
+            // Only while this attempt still owns the session: a newer unlock's must survive it.
+            if nonce == attempt { await lock() }
             throw error
         }
     }
@@ -232,6 +236,8 @@ final class OfflineCredentialVault: CredentialVault {
         // A skipped cipher may hold an excluded credential (WebAuthn §6.3.2 step 3), so an
         // incomplete listing cannot prove the exclusion list is clear: refuse to register.
         guard registration == nil || !hasPartialVault else { throw OfflineCredentialError.incompleteVault }
+        // Writes always follow a prompt: a session opened with the app's grant only fills.
+        guard registration == nil || session?.grantKinds == nil else { throw OfflineCredentialError.unavailable }
         guard !credentialWriteBusy else { throw OfflineCredentialError.unavailable }
         credentialWriteBusy = true
         defer { credentialWriteBusy = false }
@@ -251,7 +257,8 @@ final class OfflineCredentialVault: CredentialVault {
     }
 
     func savePassword(_ draft: DraftVaultItem) async throws {
-        guard !credentialWriteBusy, let session else { throw OfflineCredentialError.unavailable }
+        // Writes always follow a prompt: a session opened with the app's grant only fills.
+        guard !credentialWriteBusy, let session, session.grantKinds == nil else { throw OfflineCredentialError.unavailable }
         credentialWriteBusy = true
         defer { credentialWriteBusy = false }
         let nonce = attempt
@@ -697,10 +704,16 @@ nonisolated struct SilentAutoFillGrant: Codable, Sendable {
     func remaining(clock: SilentAutoFillClock = .system) -> TimeInterval { max(0, validUntil - clock.now()) }
 
     /// Nil for anything that is not a usable grant: unreadable, no kinds, or not a 64-byte key.
-    /// Decoding errors mean "no grant" (the caller asks the user), so they are not surfaced.
+    /// The caller then asks the user, so a damaged grant is logged, not surfaced.
     static func decode(_ data: Data) -> SilentAutoFillGrant? {
-        guard data.count <= 4096, let grant = try? JSONDecoder().decode(Self.self, from: data),
-              !grant.kinds.isEmpty, grant.key.count == 64 else { return nil }
+        guard data.count <= 4096 else { return nil }
+        let grant: SilentAutoFillGrant
+        do { grant = try JSONDecoder().decode(Self.self, from: data) } catch {
+            Logger(subsystem: "com.vaultpass", category: "AutoFill")
+                .error("AutoFill grant unreadable: \(String(describing: type(of: error)), privacy: .public)")
+            return nil
+        }
+        guard !grant.kinds.isEmpty, grant.key.count == 64 else { return nil }
         return grant
     }
 }

@@ -131,6 +131,7 @@ final class AppContainer: ObservableObject {
         auth.onVaultLocked = { await vault.clearVault() }
         // A grant left by a crash or a kill while unlocked: the app starts locked, so does AutoFill.
         auth.removeAutoFillGrants()
+        Task { await auth.revokeAutoFillAtLaunch() }
         // `vault` is held weakly because it owns this handler.
         Task {
             await vault.setOnItemsChanged { [weak vault] in

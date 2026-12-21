@@ -194,6 +194,22 @@ struct SafariPopoverView: View {
             if model.offersLoginActions { loginActions }
         }
         .onAppear { focus = model.rows.isEmpty ? nil : .search }
+        // Rows often arrive after the popover opened (the app lists them): typing searches then too,
+        // unless the user already moved into the list.
+        .onChange(of: model.rows.isEmpty) { _, empty in
+            if !empty, focus == nil { focus = .search }
+        }
+        // ⌘F returns to the search field from the list, as in the app.
+        .background {
+            Button("Find") { if !model.rows.isEmpty { focus = .search } }
+                .keyboardShortcut("f", modifiers: .command)
+                // Without a list there is no search field: ⌘F then goes on to Safari.
+                .disabled(model.rows.isEmpty)
+                // Invisible but in the view tree: a `.hidden()` button may not take its shortcut.
+                .opacity(0)
+                .frame(width: Spacing.none, height: Spacing.none)
+                .accessibilityHidden(true)
+        }
     }
 
     /// A glass search capsule, like Quick Access and the system search fields on macOS 26. The
@@ -399,21 +415,19 @@ struct SafariPopoverView: View {
                         Image(systemName: "star.fill").foregroundStyle(.yellow).font(Typography.listSubtitle)
                             .accessibilityLabel("Favorite")
                     }
+                    if row.passkey && model.passkeyRows.isEmpty {
+                        Image(systemName: "person.badge.key").foregroundStyle(.secondary).font(Typography.listSubtitle)
+                            .help("Has a passkey for this site")
+                            .accessibilityLabel("Has a passkey for this site")
+                    }
                 }
-                if let detail = row.signIn ?? row.subtitle {
-                    Text(detail).font(Typography.listSubtitle).foregroundStyle(.secondary).lineLimit(1)
-                }
-                if let host = row.savedHost {
-                    Text("Saved for \(host)").font(Typography.listSubtitle).foregroundStyle(.secondary).lineLimit(1)
+                // One secondary line, so every row keeps the same compact height: the account, then
+                // where it was saved and the badge. The passkey shows as a symbol by the title.
+                if let line = secondaryLine(row) {
+                    Text(line).font(Typography.listSubtitle).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if let note = row.automaticNote {
-                    Text(note).font(Typography.utility).fixedSize(horizontal: false, vertical: true)
-                }
-                if row.passkey && model.passkeyRows.isEmpty {
-                    Text("Has a passkey for this site").font(Typography.utility).foregroundStyle(.secondary)
-                }
-                if let badge = row.badge {
-                    Text(badge).font(Typography.utility).foregroundStyle(.secondary)
+                    Text(note).font(Typography.utility).lineLimit(2).help(note)
                 }
             }
         }
@@ -421,6 +435,12 @@ struct SafariPopoverView: View {
         .padding(.vertical, display.showIcons ? Spacing.compact : Spacing.none)
         .accessibilityElement(children: .combine)
         .accessibilityHint(row.used ? "Already used. Choose Refresh for a new list." : "Fills this item into the page.")
+    }
+
+    private func secondaryLine(_ row: SafariPopoverModel.Row) -> String? {
+        let parts = [row.signIn ?? row.subtitle, row.savedHost.map { "Saved for \($0)" }, row.badge]
+            .compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private static func icon(_ kind: SafariFillKind) -> String {
@@ -437,8 +457,8 @@ struct SafariPopoverView: View {
     private var loginActions: some View {
         GlassEffectContainer(spacing: Spacing.headerGap) {
             HStack(spacing: Spacing.headerGap) {
-                Button("Save Login…") { model.perform { await $0.saveLogin() } }
-                    .help("Reads the username and password you typed on this page and opens VaultPass’s Save Login window.")
+                Button("Save Login from Page…") { model.perform { await $0.saveLogin() } }
+                    .help("Reads the username and password you typed on this page; you finish saving in VaultPass.")
                 if !model.suggestsNewPassword {
                     Button("Generate Password") { model.perform { await $0.generatePassword() } }
                         .help("Fills a new password from VaultPass’s generator into this sign-up form, then offers to save it.")

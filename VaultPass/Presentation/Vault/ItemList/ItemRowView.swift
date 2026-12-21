@@ -27,15 +27,17 @@ struct ItemRowView: View {
     }
 
     var body: some View {
-        HStack(spacing: Spacing.itemRowGap) {
+        // Parsed once per redraw, for the title and the subtitle.
+        let words = searchQuery.flatMap { $0.isEmpty ? nil : Self.highlightWords(in: $0) }
+        return HStack(spacing: Spacing.itemRowGap) {
             VaultItemIcon(row: row, faviconLoader: faviconLoader, size: Spacing.itemRowIconSize)
 
             VStack(alignment: .leading, spacing: Spacing.itemRowTextGap) {
-                Text(styled(row.name.isEmpty ? "Untitled" : row.name))
+                Text(styled(row.name.isEmpty ? "Untitled" : row.name, words: words))
                     .font(Typography.listTitle)
                     .lineLimit(1)
                 if let subtitle = displayedSubtitle {
-                    Text(styled(subtitle))
+                    Text(styled(subtitle, words: words))
                         .font(Typography.listSubtitle)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -81,18 +83,23 @@ struct ItemRowView: View {
         return parts.joined(separator: ", ")
     }
 
-    private func styled(_ text: String) -> AttributedString {
-        guard let query = searchQuery, !query.isEmpty else { return AttributedString(text) }
-        return Self.highlightedText(text, query: query)
+    private func styled(_ text: String, words: [String]?) -> AttributedString {
+        guard let words else { return AttributedString(text) }
+        return Self.highlightedText(text, words: words)
     }
 
     /// Returns an `AttributedString` with the first case-insensitive match of `query` rendered in bold.
     /// Bolds the first match of each search word (case, accent and width insensitive, like the
     /// search itself). Operators such as `type:login` are not words and are not highlighted.
     static func highlightedText(_ text: String, query: String) -> AttributedString {
+        highlightedText(text, words: highlightWords(in: query))
+    }
+
+    /// `highlightedText(_:query:)` with the query's words already parsed.
+    static func highlightedText(_ text: String, words: [String]) -> AttributedString {
         var result = AttributedString(text)
         let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
-        for word in highlightWords(in: query) {
+        for word in words {
             guard let range = text.range(of: word, options: options) else { continue }
             let lower = text.distance(from: text.startIndex, to: range.lowerBound)
             let upper = text.distance(from: text.startIndex, to: range.upperBound)
