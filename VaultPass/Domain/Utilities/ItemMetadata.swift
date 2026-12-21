@@ -36,9 +36,12 @@ nonisolated struct FieldIntegrationSettings: Codable, Equatable, Sendable {
         }
 
         /// Consumed by an item feature and therefore hidden from the custom field list.
-        /// Item type fields are hidden by their template; expiry and priority stay visible
-        /// and editable as ordinary fields.
-        var hidesField: Bool { [.signIn, .icon, .related].contains(self) }
+        /// Item type fields are hidden by their template. Priority is hidden only while it holds
+        /// a positive whole number: that is what the login editor's "Prefer on this site" switch
+        /// and the detail's "Preferred for AutoFill" row show; any other value stays an ordinary
+        /// field, so nothing is hidden without a control. Expiry stays an ordinary (date) field:
+        /// documents keep it next to their other dates.
+        var hidesField: Bool { [.signIn, .icon, .related, .priority].contains(self) }
     }
 
     struct Integration: Codable, Equatable, Sendable {
@@ -332,19 +335,29 @@ nonisolated struct ItemMetadata: Equatable {
     /// ordinary custom field.
     static func isReserved(_ field: CustomField,
                            configuration: FieldIntegrationSettings) -> Bool {
-        field.type == .text && isReserved(field.name, configuration: configuration)
+        field.type == .text && (isReserved(field.name, configuration: configuration)
+                                || isShownPriority(field.name, field.value, configuration: configuration))
     }
 
     static func isReserved(_ field: DraftCustomField,
                            configuration: FieldIntegrationSettings) -> Bool {
-        field.type == .text && isReserved(field.name, configuration: configuration)
+        field.type == .text && (isReserved(field.name, configuration: configuration)
+                                || isShownPriority(field.name, field.value, configuration: configuration))
+    }
+
+    /// A priority the login's own controls show (a positive whole number); see `hidesField`.
+    private static func isShownPriority(_ name: String, _ value: String?, configuration: FieldIntegrationSettings) -> Bool {
+        configuration.feature(reading: name) == .priority
+            && (value.flatMap { Int($0.trimmingCharacters(in: .whitespaces)) } ?? 0) > 0
     }
 
     /// Name-only check for callers without the field type. Prefer the field overloads:
     /// this one also matches a hidden or Boolean field that happens to share the name.
     static func isReserved(_ name: String,
                            configuration: FieldIntegrationSettings) -> Bool {
-        name == CustomFieldSections.fieldName || (configuration.feature(reading: name)?.hidesField ?? false)
+        // Priority depends on its value, so a name alone never reserves it.
+        name == CustomFieldSections.fieldName
+            || (configuration.feature(reading: name).map { $0.hidesField && $0 != .priority } ?? false)
     }
 
     /// Index of the text field a feature reads: the first non-empty one in read order
@@ -356,7 +369,14 @@ nonisolated struct ItemMetadata: Equatable {
             if let index = fields.firstIndex(where: {
                 name($0) == candidate && type($0) == .text
                     && !(value($0)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-            }) { return index }
+            }) {
+                // Priority counts only as a whole number, as ranking reads it; see `hidesField`.
+                if feature == .priority {
+                    let number = value(fields[index]).flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+                    return (number ?? 0) > 0 ? index : nil
+                }
+                return index
+            }
         }
         return nil
     }

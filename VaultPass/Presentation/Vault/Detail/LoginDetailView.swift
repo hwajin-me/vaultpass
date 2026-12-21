@@ -136,6 +136,15 @@ struct LoginDetailView: View {
                                     .padding(.horizontal, Spacing.rowHorizontal)
                             }
                         }
+                        // The priority field is hidden from Custom Fields (`Feature.hidesField`);
+                        // this is where the detail says what it does.
+                        if LoginMatchRanking.priority(of: item, fieldNames: FieldIntegrations.current.readNames(.priority)) > 0 {
+                            Label("Preferred for AutoFill on these websites", systemImage: "star.circle")
+                                .font(Typography.utility)
+                                .foregroundStyle(.secondary)
+                                .padding(.vertical, Spacing.formRowVertical)
+                                .accessibilityHint(LoginPreference.help)
+                        }
                     }
                 }
             case .notes:

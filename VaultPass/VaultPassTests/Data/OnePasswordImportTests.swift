@@ -41,6 +41,26 @@ final class OnePasswordImportTests: XCTestCase {
         XCTAssertEqual(fields[storage].type, .text)
     }
 
+    /// 1Password's field types become VaultPass kinds, inside a section or not; a value the
+    /// kind would reject stays plain text.
+    func testImportedFieldTypesKeepTheirKinds() throws {
+        let result = try batch([item("003", "Kinds", details: ["sections": [
+            ["title": "", "fields": [field("p", "Phone", ["phone": "+1 415 555 0100"]),
+                                     field("e", "Mail", ["email": ["email_address": "a@example.com"]]),
+                                     field("x", "Odd phone", ["phone": "call me"])]],
+            ["title": "Card", "fields": [field("d", "Issued", ["date": 1_700_000_000]),
+                                         field("m", "Type", ["menu": "Visa"])]]
+        ]])])
+        let (item, _) = try XCTUnwrap(content(result, "Kinds"))
+        guard case .secureNote(let note) = item.content else { return XCTFail("Expected note") }
+        let storage = try XCTUnwrap(CustomFieldSections.storageIndex(in: note.customFields))
+        let metadata = try CustomFieldSections.decode(try XCTUnwrap(note.customFields[storage].value))
+        XCTAssertEqual(metadata.ungrouped.map(\.name), ["Phone", "Mail"], "the odd phone stays plain text")
+        XCTAssertEqual(metadata.ungrouped.map(\.kind), [.phone, .email])
+        XCTAssertEqual(metadata.sections.first?.fields.map(\.kind), [.date, .choice])
+        XCTAssertEqual(metadata.sections.first?.fields.last?.choices, ["Visa"])
+    }
+
     func testOversizedSectionMetadataFallsBackToOrdinaryFields() throws {
         let longName = String(repeating: "x", count: CustomFieldSections.maximumBytes)
         let result = try batch([item("003", "Large", details: ["sections": [

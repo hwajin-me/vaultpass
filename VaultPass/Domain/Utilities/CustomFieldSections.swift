@@ -201,15 +201,24 @@ nonisolated struct CustomFieldSections: Equatable, Sendable {
     }
 
     /// References for the fields of each section, taken from the fields' current names and order.
-    static func references(names: [String], member: [Int?], fields: [CustomField], storage: Int?) -> CustomFieldSections {
+    /// - Parameter kinds: each field's kind by position (an importer's type, e.g. 1Password's
+    ///   phone or date); a field outside every section is listed as ungrouped to keep it.
+    static func references(names: [String], member: [Int?], fields: [CustomField], storage: Int?,
+                           kinds: [CustomFieldKind?] = [], choices: [[String]] = []) -> CustomFieldSections {
         var result = CustomFieldSections(sections: names.map { Section(name: $0, fields: []) })
         var seen: [String: Int] = [:]
         for (index, field) in fields.enumerated() {
             let occurrence = seen[field.name, default: 0]
             seen[field.name] = occurrence + 1
-            guard index != storage, member.indices.contains(index), let section = member[index],
-                  result.sections.indices.contains(section) else { continue }
-            result.sections[section].fields.append(Reference(name: field.name, occurrence: occurrence))
+            guard index != storage else { continue }
+            let kind = kinds.indices.contains(index) ? kinds[index] : nil
+            let options = choices.indices.contains(index) ? choices[index] : []
+            let reference = Reference(name: field.name, occurrence: occurrence, kind: kind, choices: options)
+            if member.indices.contains(index), let section = member[index], result.sections.indices.contains(section) {
+                result.sections[section].fields.append(reference)
+            } else if kind != nil {
+                result.ungrouped.append(reference)
+            }
         }
         return result
     }
