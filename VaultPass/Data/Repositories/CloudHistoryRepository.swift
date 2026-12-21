@@ -13,6 +13,10 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
     private struct Bucket: Codable, Equatable {
         var cleared: Int64 = 0
         var entries: [String: Entry] = [:]
+        /// How many values the writer keeps (`HistoryLimits`). Nil from builds that kept ten
+        /// searches: their trim cutoff is in `cleared`, and taking it would cut every device's
+        /// searches back to ten.
+        var keeps: Int?
 
         var ordered: [(key: String, value: Entry)] {
             entries.sorted { a, b in
@@ -25,8 +29,10 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
             return Data(SHA256.hash(data: Data(normalized.utf8))).base64EncodedString()
         }
 
-        mutating func merge(_ other: Bucket) {
-            cleared = max(cleared, other.cleared)
+        mutating func merge(_ other: Bucket, list: HistoryList) {
+            // A user's "Clear" on an older build is not distinguishable from its trim cutoff;
+            // only its entries are taken for searches until that device updates.
+            if list != .search || other.keeps != nil { cleared = max(cleared, other.cleared) }
             entries.merge(other.entries) { a, b in
                 if a.time != b.time { return a.time > b.time ? a : b }
                 if a.value == nil || b.value == nil { return a.value == nil ? a : b }
@@ -35,12 +41,30 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
             entries = entries.filter { $0.value.time > cleared }
         }
 
-        mutating func trim() {
-            // Retain only the newest ten values. A cutoff also prevents stale replicas
-            // from bringing back evicted rows after a later deletion.
+        /// Drops the oldest tenth of the values beyond ten; false when nothing is left to drop.
+        mutating func shrink() -> Bool {
             let live = ordered.filter { $0.value.value != nil }
-            if live.count > 10 {
-                cleared = max(cleared, live[10].value.time)
+            guard live.count > HistoryLimits.items else { return false }
+            let keep = max(HistoryLimits.items, live.count * 9 / 10)
+            cleared = max(cleared, live[keep].value.time)
+            entries = entries.filter { $0.value.time > cleared }
+            return true
+        }
+
+        mutating func trim(_ list: HistoryList) {
+            keeps = HistoryLimits.count(list)
+            // Retain only the newest values (`HistoryLimits`). A cutoff also prevents stale
+            // replicas from bringing back evicted rows after a later deletion.
+            let live = ordered.filter { $0.value.value != nil }
+            var keep = min(live.count, HistoryLimits.count(list))
+            // Long searches in a 3-byte script must still fit one sealed record (65,536 bytes).
+            var bytes = 0
+            for (index, entry) in live.prefix(keep).enumerated() {
+                bytes += (entry.value.value?.utf8.count ?? 0) + 96
+                if bytes > HistoryLimits.listBytes { keep = index; break }
+            }
+            if live.count > keep, keep >= 0 {
+                cleared = max(cleared, live[keep].value.time)
                 entries = entries.filter { $0.value.time > cleared }
             }
             let removed = ordered.filter { $0.value.value == nil }
@@ -60,11 +84,17 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
             buckets[list]?.ordered.compactMap { $0.value.value } ?? []
         }
         mutating func merge(_ other: Ledger) {
-            for (list, bucket) in other.buckets { buckets[list, default: Bucket()].merge(bucket) }
+            for (list, bucket) in other.buckets { buckets[list, default: Bucket()].merge(bucket, list: list) }
         }
     }
 
     static let enabledKey = "vaultpass.syncEncryptedHistory.v1"
+    /// One sealed record (nonce and tag add 28 bytes to the payload).
+    private static let recordLimit = 65_536
+    private static let payloadLimit = recordLimit - 64
+    /// A record no device has written for this long belongs to a device that is gone (a
+    /// reinstall writes under a new name): removed, so the 1 MB iCloud store does not fill up.
+    private static let abandonedAfter: Int64 = 180 * 24 * 3600 * 1_000_000
     private static let writerKey = "vaultpass.historyWriter.v1"
     private let store: any SettingsKeyValueStore
     private let defaults: UserDefaults
@@ -98,7 +128,8 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
         self.defaults = defaults
         self.crypto = crypto
         self.shared = shared
-        enabled = defaults.bool(forKey: Self.enabledKey)
+        // On unless turned off: searches are always kept (and synced, encrypted, through iCloud).
+        enabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? true
         // Also copies an opt-in made before AutoFill shared the history.
         if let shared, shared.bool(forKey: Self.enabledKey) != enabled { shared.set(enabled, forKey: Self.enabledKey) }
         let settingsChanged = store.onExternalChange
@@ -185,7 +216,7 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
         }
         guard ready else { return }
         let time = nextTime
-        for list in lists { ledger.buckets[list] = Bucket(cleared: time) }
+        for list in lists { ledger.buckets[list] = Bucket(cleared: time, keeps: HistoryLimits.count(list)) }
         publish()
         onSnapshot?(snapshot)
     }
@@ -211,9 +242,9 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
         if let value {
             bucket.entries[bucket.id(value, list: list)] = Entry(time: now, value: removing ? nil : value)
         } else {
-            bucket = Bucket(cleared: now)
+            bucket = Bucket(cleared: now, keeps: HistoryLimits.count(list))
         }
-        bucket.trim()
+        bucket.trim(list)
         ledger.buckets[list] = bucket
     }
 
@@ -228,9 +259,15 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
         guard let key else { return }
         do {
             let name = prefix + writer
-            let payload = try JSONEncoder().encode(ledger)
+            var payload = try JSONEncoder().encode(ledger)
+            // The byte budget in `trim` estimates; the encoded size decides. JSON escaping of
+            // quotes and slashes can still overflow it: the oldest searches go first.
+            while payload.count > Self.payloadLimit, var searches = ledger.buckets[.search], searches.shrink() {
+                ledger.buckets[.search] = searches
+                payload = try JSONEncoder().encode(ledger)
+            }
             let box = try AES.GCM.seal(payload, using: key, authenticating: Data(name.utf8))
-            guard let data = box.combined, data.count <= 65536 else { throw CocoaError(.fileWriteOutOfSpace) }
+            guard let data = box.combined, data.count <= Self.recordLimit else { throw CocoaError(.fileWriteOutOfSpace) }
             store.set(data, forKey: name)
             received?[name] = data
         } catch {
@@ -249,7 +286,9 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
             }
             guard payloads != received else { return }
             let own = prefix + writer
+            let now = Int64(Date().timeIntervalSince1970 * 1_000_000)
             var skipped = 0
+            var abandoned: [String] = []
             for (name, data) in payloads {
                 do {
                     let box = try AES.GCM.SealedBox(combined: data)
@@ -257,6 +296,7 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
                     let incoming = try JSONDecoder().decode(Ledger.self, from: bytes)
                     guard incoming.latest < Int64.max / 2 else { throw CocoaError(.fileReadCorruptFile) }
                     merged.merge(incoming)
+                    if name != own, now - incoming.latest > Self.abandonedAfter { abandoned.append(name) }
                 } catch {
                     // Another device's damaged record is left as it is and skipped, so one bad
                     // writer does not stop this device's history. This device's own record is
@@ -265,7 +305,9 @@ final class CloudHistoryRepository: ActivityHistoryRepository {
                     skipped += 1
                 }
             }
-            for list in HistoryList.allCases { merged.buckets[list]?.trim() }
+            for list in HistoryList.allCases { merged.buckets[list]?.trim(list) }
+            // Their values are merged into this device's record first (published on its next change).
+            for name in abandoned { store.remove(forKey: name); payloads[name] = nil }
             received = payloads
             ledger = merged
             ready = true

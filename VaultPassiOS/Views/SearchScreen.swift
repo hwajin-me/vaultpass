@@ -24,22 +24,18 @@ struct SearchScreen: View {
         List {
             if empty {
                 if !vault.searchHistory.isEmpty {
-                    Section("Recent Searches") {
-                        ForEach(vault.searchHistory, id: \.self) { term in
-                            Button { query = term } label: {
-                                Label {
-                                    Text(term).lineLimit(2).foregroundStyle(.primary)
-                                } icon: {
-                                    Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .swipeActions {
-                                Button("Delete", role: .destructive) { vault.removeSearch(term) }
+                    Section {
+                        RecentSearchLabels(terms: vault.recentSearchLabels, search: { query = $0 },
+                                           remove: { vault.removeSearch($0) })
+                        if vault.searchHistory.count > HistoryLimits.shownSearches {
+                            NavigationLink {
+                                AllSearchesScreen(vault: vault, search: { query = $0 })
+                            } label: {
+                                Label("All Searches (\(vault.searchHistory.count))", systemImage: "clock.arrow.circlepath")
                             }
                         }
+                    } header: {
+                        Text("Recent Searches")
                     }
                 }
                 let viewed = vault.recentlyViewed
@@ -202,5 +198,68 @@ struct SearchScreen: View {
             suggestions = SearchOperators.suggestions(for: text, folderNames: vault.folders.map(\.name),
                                                       tagNames: vault.tagTree.flatMap(\.allPaths))
         }
+    }
+}
+
+/// The newest searches as labels: a tap searches again, a long press removes one.
+private struct RecentSearchLabels: View {
+    let terms: [String]
+    let search: (String) -> Void
+    let remove: (String) -> Void
+
+    var body: some View {
+        DetailTagLayout {
+            ForEach(terms, id: \.self) { term in
+                Button { search(term) } label: {
+                    Text(term)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .contextMenu {
+                    Button("Remove from Recent Searches", systemImage: "trash", role: .destructive) { remove(term) }
+                }
+                .accessibilityLabel(term)
+                .accessibilityHint("Searches again")
+                .accessibilityAction(named: "Remove from Recent Searches") { remove(term) }
+            }
+        }
+        .padding(.vertical, Spacing.compact)
+    }
+}
+
+/// Every kept search (up to `HistoryLimits.searches`), newest first.
+private struct AllSearchesScreen: View {
+    @ObservedObject var vault: VaultBrowserViewModel
+    let search: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            ForEach(vault.searchHistory, id: \.self) { term in
+                Button { search(term); dismiss() } label: {
+                    Label {
+                        Text(term).lineLimit(2).foregroundStyle(.primary)
+                    } icon: {
+                        Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .swipeActions {
+                    Button("Delete", role: .destructive) { vault.removeSearch(term) }
+                }
+            }
+        }
+        .overlay {
+            if vault.searchHistory.isEmpty {
+                ContentUnavailableView("No Recent Searches", systemImage: "clock.arrow.circlepath")
+            }
+        }
+        .navigationTitle("All Searches")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

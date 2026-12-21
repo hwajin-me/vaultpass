@@ -46,6 +46,13 @@ struct VaultTabs: View {
                       coordinator.path(.home).wrappedValue.isEmpty, coordinator.tab == .home else { return }
                 coordinator.push(.list(.verificationCodes))
             }
+            // `--ui-test-open-item <id>`: open one sample item to look at its layout.
+            .task {
+                let arguments = CommandLine.arguments
+                guard UITestFixtures.isEnabled, let flag = arguments.firstIndex(of: "--ui-test-open-item"),
+                      arguments.indices.contains(flag + 1) else { return }
+                coordinator.push(.item(arguments[flag + 1]))
+            }
             #endif
             .onChange(of: ItemListOptions(sort: sortField, descending: sortDescending, filter: listFilter), initial: true) { _, options in
                 vault.listOptions = options

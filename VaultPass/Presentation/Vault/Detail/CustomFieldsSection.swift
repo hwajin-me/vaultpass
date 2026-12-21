@@ -117,7 +117,11 @@ struct CustomFieldsSection: View {
                 monospacedValue: kind.prefersMonospaced,
                 onCopy: { _ in onCopy(useful) }
             )
-            DecodedValueDisclosure(kind: kind, value: raw)
+            // Only kinds with a decoded form get the row: in an iOS list even an empty view is
+            // a row of its own, which showed as a blank band with a separator under each field.
+            if DecodedValueDisclosure.decodes(kind, raw) {
+                DecodedValueDisclosure(kind: kind, value: raw)
+            }
 
         case .hidden:
             FieldRowView(
@@ -130,7 +134,7 @@ struct CustomFieldsSection: View {
             )
             // A concealed value's decoded form is as secret as the value: re-prompt and
             // "hide passwords" collections withhold it the same way.
-            if !codeGate.isLocked, codeGate.hiddenReason == nil {
+            if DecodedValueDisclosure.decodes(kind, raw), !codeGate.isLocked, codeGate.hiddenReason == nil {
                 DecodedValueDisclosure(kind: kind, value: raw)
             }
 
@@ -317,6 +321,15 @@ private struct DecodedValueDisclosure: View {
             }
             .onChange(of: phase) { if phase != .active { expanded = false } }
             .onReceive(NotificationCenter.default.publisher(for: .vaultDidLock)) { _ in expanded = false }
+        }
+    }
+
+    /// Whether the row has anything to show. Only Base64 and JWT fields pay for the check.
+    static func decodes(_ kind: CustomFieldKind, _ value: String) -> Bool {
+        switch kind {
+        case .base64: CustomFieldFormat.base64Text(value) != nil
+        case .jwt: CustomFieldFormat.jwt(value) != nil
+        default: false
         }
     }
 

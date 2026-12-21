@@ -852,7 +852,7 @@ struct VaultBrowserView: View {
     @ViewBuilder private var historySuggestions: some View {
         if !viewModel.searchHistory.isEmpty {
             Section("Recent Searches") {
-                ForEach(viewModel.searchHistory, id: \.self) { term in
+                ForEach(viewModel.recentSearchLabels, id: \.self) { term in
                     Label(term, systemImage: "clock.arrow.circlepath").searchCompletion(term)
                 }
             }

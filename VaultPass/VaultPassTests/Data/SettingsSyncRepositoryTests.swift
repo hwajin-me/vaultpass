@@ -10,6 +10,7 @@ final class SettingsSyncRepositoryTests: XCTestCase {
         var onExternalChange: (@MainActor () -> Void)?
         func data(forKey key: String) -> Data? { values[key] }
         func set(_ data: Data, forKey key: String) { values[key] = data; writtenKeys.append(key) }
+        func remove(forKey key: String) { values[key] = nil }
         func synchronize() -> Bool { available }
         func keys(withPrefix prefix: String) -> [String] { values.keys.filter { $0.hasPrefix(prefix) } }
     }
@@ -305,7 +306,13 @@ final class SettingsSyncRepositoryTests: XCTestCase {
         XCTAssertEqual(defaults.integer(forKey: "pwgen.length"), 128)
     }
 
-    private func history(_ store: Store, _ defaults: UserDefaults = InMemoryDefaults()) async -> CloudHistoryRepository {
+    /// - Parameter turnedOff: starts with history turned off, as the opt-in tests below need
+    ///   (it is on by default since searches are always kept).
+    private func history(_ store: Store, _ defaults: UserDefaults = InMemoryDefaults(),
+                         turnedOff: Bool = true) async -> CloudHistoryRepository {
+        if turnedOff, defaults.object(forKey: CloudHistoryRepository.enabledKey) == nil {
+            defaults.set(false, forKey: CloudHistoryRepository.enabledKey)
+        }
         let crypto = VaultPassCryptoServiceImpl()
         await crypto.unlockWith(keys: CryptoKeys(encryptionKey: Data(repeating: 4, count: 32),
                                                  macKey: Data(repeating: 5, count: 32)))
@@ -350,6 +357,57 @@ final class SettingsSyncRepositoryTests: XCTestCase {
         let writes = store.writtenKeys.count
         other.record("disabled", in: .search)
         XCTAssertEqual(store.writtenKeys.count, writes)
+    }
+
+    func testSearchesAreKeptByDefaultUpTo200AndItemListsTo10() async {
+        let store = Store()
+        let repo = await history(store, turnedOff: false)
+        XCTAssertTrue(repo.enabled, "searches are always kept unless turned off")
+        repo.open(historyAccount)
+        await repo.waitUntilReady()
+        for index in 0..<230 { repo.record("search \(index)", in: .search) }
+        for index in 0..<15 { repo.record("item-\(index)", in: .viewed) }
+        XCTAssertEqual(repo.snapshot.search.count, HistoryLimits.searches)
+        XCTAssertEqual(repo.snapshot.search.first, "search 229", "newest first")
+        XCTAssertEqual(repo.snapshot.viewed.count, HistoryLimits.items)
+        let reopened = await history(store, turnedOff: false)
+        reopened.open(historyAccount)
+        await reopened.waitUntilReady()
+        XCTAssertEqual(reopened.snapshot.search.count, HistoryLimits.searches, "another device sees all 200 through iCloud")
+    }
+
+    func testLongSearchesStillFitOneSealedRecord() async throws {
+        let store = Store()
+        let repo = await history(store, turnedOff: false)
+        repo.open(historyAccount)
+        await repo.waitUntilReady()
+        // 250 characters of a three-byte script: 200 of them would far exceed 65,536 bytes.
+        for index in 0..<200 { repo.record("\(index) " + String(repeating: "검", count: 250), in: .search) }
+        XCTAssertGreaterThan(repo.snapshot.search.count, 10)
+        XCTAssertEqual(repo.snapshot.search.first?.hasPrefix("199 "), true)
+        let record = try XCTUnwrap(store.values.values.first)
+        XCTAssertLessThanOrEqual(record.count, 65_536, "still saved")
+    }
+
+    func testSearchesFullOfEscapedCharactersStillSync() async throws {
+        let store = Store()
+        let repo = await history(store, turnedOff: false)
+        var errors: [String] = []
+        repo.onError = { if let message = $0 { errors.append(message) } }
+        repo.open(historyAccount)
+        await repo.waitUntilReady()
+        // Slashes and quotes take two bytes each once encoded: the raw byte budget alone
+        // would let this record pass 65,536 bytes and stop syncing.
+        for index in 0..<200 { repo.record("\(index) " + String(repeating: "/\"", count: 120), in: .search) }
+        XCTAssertTrue(errors.isEmpty, "\(errors)")
+        let record = try XCTUnwrap(store.values.values.first)
+        XCTAssertLessThanOrEqual(record.count, 65_536)
+        XCTAssertGreaterThan(repo.snapshot.search.count, 10)
+        XCTAssertEqual(repo.snapshot.search.first?.hasPrefix("199 "), true)
+        let other = await history(store, turnedOff: false)
+        other.open(historyAccount)
+        await other.waitUntilReady()
+        XCTAssertEqual(other.snapshot.search.first, repo.snapshot.search.first, "the newest reached iCloud")
     }
 
     /// AutoFill reads the app's opt-in from the App Group and the same encrypted history.
@@ -399,9 +457,9 @@ final class SettingsSyncRepositoryTests: XCTestCase {
         a.onExternalChange?()
         XCTAssertTrue(first.snapshot.search.isEmpty)
         XCTAssertTrue(first.snapshot.viewed.isEmpty)
-        for i in 0...14 { first.record("term-\(i)", in: .search) }
-        XCTAssertEqual(first.snapshot.search.count, 10)
-        XCTAssertEqual(first.snapshot.search.first, "term-14")
+        for i in 0...14 { first.record("term-\(i)", in: .viewed) }
+        XCTAssertEqual(first.snapshot.viewed.count, HistoryLimits.items)
+        XCTAssertEqual(first.snapshot.viewed.first, "term-14")
         first.open(historyAccount)
         first.close()
         await first.waitUntilReady()
@@ -504,7 +562,7 @@ final class SettingsSyncRepositoryTests: XCTestCase {
         repo.record("selected", in: .viewed)
         await repo.waitUntilReady()
         XCTAssertEqual(store.writtenKeys.count, 1)
-        XCTAssertEqual(repo.snapshot.search.count, 10)
+        XCTAssertEqual(repo.snapshot.search.count, 20, "all kept (up to 200)")
         XCTAssertEqual(repo.snapshot.viewed, ["selected"])
     }
 

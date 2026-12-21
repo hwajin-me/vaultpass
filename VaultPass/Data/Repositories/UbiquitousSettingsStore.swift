@@ -7,6 +7,7 @@ protocol SettingsKeyValueStore: AnyObject {
     var onExternalChange: (@MainActor () -> Void)? { get set }
     func data(forKey key: String) -> Data?
     func set(_ data: Data, forKey key: String)
+    func remove(forKey key: String)
     func synchronize() -> Bool
     func keys(withPrefix prefix: String) -> [String]
 }
@@ -29,6 +30,7 @@ final class UbiquitousSettingsStore: SettingsKeyValueStore {
 
     func data(forKey key: String) -> Data? { store.data(forKey: key) }
     func set(_ data: Data, forKey key: String) { store.set(data, forKey: key) }
+    func remove(forKey key: String) { store.removeObject(forKey: key) }
     func synchronize() -> Bool { store.synchronize() }
     func keys(withPrefix prefix: String) -> [String] {
         store.dictionaryRepresentation.keys.filter { $0.hasPrefix(prefix) }

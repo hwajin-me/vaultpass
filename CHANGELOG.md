@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Search keeps your last 200 searches, always (on by default; Settings can still turn it off), encrypted
+  and synced across your devices through iCloud. On iPhone and iPad the 10 newest show as labels under
+  Search: tap one to search again, long-press to remove it; "All Searches" lists the rest. The Mac's
+  search suggestions show the 10 newest. A device on an older build no longer cuts the synced history
+  back to ten, records of devices unused for 180 days are removed so iCloud's 1 MB does not fill up, and
+  long searches still fit their encrypted record.
+- iPhone and iPad: custom fields no longer show a blank row with a separator under each field (the
+  decoded-value row now appears only for Base64 and JWT values that decode).
 - "Set Up Passkey…" shows for every login without a passkey that has a website, not only where VaultPass
   already knew of a passkey for the site. It now works: with VaultPass turned on in AutoFill & Passwords
   it opens the login's website, where the site's own "add a passkey" asks VaultPass to save it;

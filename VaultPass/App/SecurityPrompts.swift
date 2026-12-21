@@ -8,6 +8,7 @@ final class InMemorySettingsStore: SettingsKeyValueStore {
     private var values: [String: Data] = [:]
     func data(forKey key: String) -> Data? { values[key] }
     func set(_ data: Data, forKey key: String) { values[key] = data }
+    func remove(forKey key: String) { values[key] = nil }
     func keys(withPrefix prefix: String) -> [String] { values.keys.filter { $0.hasPrefix(prefix) } }
     func synchronize() -> Bool { true }
 }

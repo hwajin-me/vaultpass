@@ -737,15 +737,18 @@ final class VaultBrowserViewModel: ObservableObject {
     }
 
     @Published var viewedIDs: [String] = []
+    /// Up to `HistoryLimits.searches`, newest first; the first `shownSearches` show as labels.
     @Published var searchHistory: [String] = []
+    var recentSearchLabels: [String] { Array(searchHistory.prefix(HistoryLimits.shownSearches)) }
     var recentlyViewed: [VaultItem] { RecentItems.resolve(viewedIDs, in: metadataByID) }
 
     func rememberSearch() {
         guard !includeConcealedInSearch, !excludedFromHistory else { return }
-        let term = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Canonical form, so the same text typed as composed or decomposed characters is one entry.
+        let term = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
         guard RecentSearchPolicy.isRememberable(term) else { return }
         let others = searchHistory.filter { $0.caseInsensitiveCompare(term) != .orderedSame }
-        searchHistory = Array(([term] + others).prefix(RecentItems.limit))
+        searchHistory = Array(([term] + others).prefix(HistoryLimits.searches))
         history?.record(term, in: .search)
     }
 

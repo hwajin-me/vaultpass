@@ -211,7 +211,7 @@ final class OfflineCredentialVault: CredentialVault {
 
     private func openHistory(accountID id: String, email: String, keys: CryptoKeys, nonce: UUID) async {
         guard sharesHistory, let shared = SharedPreferences.store else { return }
-        guard shared.bool(forKey: CloudHistoryRepository.enabledKey) else { return }
+        guard shared.object(forKey: CloudHistoryRepository.enabledKey) as? Bool ?? true else { return }
         let environment: ServerEnvironment
         do {
             environment = try JSONDecoder().decode(ServerEnvironment.self,

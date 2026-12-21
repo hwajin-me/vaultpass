@@ -3,6 +3,20 @@ import Foundation
 /// History travels separately from non-secret settings. Values are available only while unlocked.
 nonisolated enum HistoryList: String, CaseIterable, Codable { case search, viewed, used }
 
+/// How much of each list is kept. Searches keep a long record for searching again; the item
+/// lists stay short, as only their newest rows are ever shown.
+nonisolated enum HistoryLimits {
+    static let searches = 200
+    static let items = 10
+    /// The 10 newest searches show as labels to search again.
+    static let shownSearches = 10
+    /// The values of one list stay within this many bytes, so a device's sealed record of all
+    /// three lists stays under the 65,536-byte cap.
+    static let listBytes = 40_000
+
+    static func count(_ list: HistoryList) -> Int { list == .search ? searches : items }
+}
+
 nonisolated struct HistorySnapshot: Equatable {
     var search: [String] = []
     var viewed: [String] = []

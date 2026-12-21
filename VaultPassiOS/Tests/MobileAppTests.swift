@@ -170,8 +170,11 @@ final class VaultCoordinatorTests: XCTestCase {
         for i in 0...12 { model.searchQuery = "term-\(i)"; model.rememberSearch() }
         model.searchQuery = " TERM-8 "
         model.rememberSearch()
-        XCTAssertEqual(model.searchHistory.count, 10)
+        XCTAssertEqual(model.searchHistory.count, 13, "every search is kept, up to 200")
+        XCTAssertEqual(model.recentSearchLabels.count, HistoryLimits.shownSearches, "the newest 10 show as labels")
         XCTAssertEqual(model.searchHistory.first, "TERM-8")
+        for i in 0..<250 { model.searchQuery = "more-\(i)"; model.rememberSearch() }
+        XCTAssertEqual(model.searchHistory.count, HistoryLimits.searches)
         XCTAssertFalse(model.searchHistory.contains("term-8"))
         model.includeConcealedInSearch = true
         model.searchQuery = "excluded"

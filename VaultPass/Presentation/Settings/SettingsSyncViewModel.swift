@@ -341,7 +341,7 @@ struct SettingsSyncSection: View {
                     get: { viewModel.historyEnabled }, set: { viewModel.setHistoryEnabled($0) }
                 ))
                 .disabled(!viewModel.syncAvailable && !viewModel.historyEnabled)
-                Text("Sync recent searches, views and uses across devices for this vault. Searches in hidden fields are excluded.")
+                Text("Keeps your last 200 searches and your recently viewed and used items for this vault, encrypted, and syncs them across your devices through iCloud. Searches in hidden fields are excluded.")
                     .font(Typography.utility)
                 if viewModel.historyEnabled {
                     Text("Turning this off keeps your existing history in iCloud.")

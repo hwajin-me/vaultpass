@@ -47,6 +47,11 @@ enum UITestFixtures {
                           address2: nil, address3: nil, city: "Yongsan-gu", state: "Seoul", postalCode: "04342", country: "KR",
                           company: nil, email: #"{"email_address":"sample@example.com","provider":null}"#, phone: nil, ssn: nil,
                           username: nil, passportNumber: nil, licenseNumber: nil, notes: nil, customFields: []))),
+            VaultItem(id: "license", name: "Sample License", isFavorite: false, isDeleted: false, creationDate: date, revisionDate: date,
+                      content: .secureNote(SecureNoteContent(notes: nil, customFields: [
+                          CustomField(name: "license key", value: "SAMPLE-0000", type: .hidden, linkedId: nil),
+                          CustomField(name: "Type", value: "Software license", type: .text, linkedId: nil),
+                          CustomField(name: "Migration reference", value: "sample-ref", type: .hidden, linkedId: nil)]))),
         ]
     }
 
