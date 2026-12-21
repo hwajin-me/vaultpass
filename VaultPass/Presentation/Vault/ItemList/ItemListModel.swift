@@ -71,24 +71,41 @@ nonisolated struct ItemListRow: Identifiable, Equatable {
         self.hasFiles = ItemIconAttachment.hasFiles(item.attachments, icon: customIcon)
         self.type = item.displayType
         self.symbol = template?.symbol ?? item.displayType.sfSymbol
-        var websites: [String] = []
-        if case .login(let login) = item.content { websites = login.uris.map(\.uri) }
-        // The host goes to the icon service, so only a field the user marked as a URL counts;
-        // ordinary text that merely looks like a host name must never leave the device.
-        websites += CustomFieldSections.urlValues(in: item.metadataFields)
         let brand: String?
         if case .card(let card) = item.content {
             let stored = card.brand?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             brand = stored.isEmpty ? CardBranding.brand(number: card.number) : stored
-            // The issuer's own public site, never anything the user typed.
-            if let issuer = CardBranding.issuerHost(cardName: item.name) { websites.append("https://" + issuer) }
         } else { brand = nil }
-        automaticIcon = ItemAutomaticIcon.choose(type: item.displayType, websites: websites,
+        automaticIcon = ItemAutomaticIcon.choose(type: item.displayType, websites: Self.iconWebsites(for: item),
                                                 name: item.name, brand: brand, symbol: symbol)
         if case .website(let domain) = automaticIcon { host = domain } else { host = nil }
         self.monogram = Monogram(name: item.name)
         if case .login(let login) = item.content { hasPasskey = !login.passkeys.isEmpty } else { hasPasskey = false }
         self.subtitle = Self.subtitle(for: item, template: template)
+    }
+
+    private static func iconWebsites(for item: VaultItem) -> [String] {
+        var websites: [String] = []
+        if case .login(let login) = item.content { websites = login.uris.map(\.uri) }
+        // The host goes to the icon service, so only a field the user marked as a URL counts;
+        // ordinary text that merely looks like a host name must never leave the device.
+        websites += CustomFieldSections.urlValues(in: item.metadataFields)
+        if case .card = item.content, let issuer = CardBranding.issuerHost(cardName: item.name) {
+            websites.append("https://" + issuer)
+        }
+        return websites
+    }
+
+    /// Preserve list order and URL-field policy without constructing full display rows.
+    @concurrent static func iconHosts(_ items: [VaultItem]) async -> [String] {
+        var hosts: [String] = []
+        for item in items where !item.isDeleted {
+            if Task.isCancelled { return [] }
+            if let host = ItemAutomaticIcon.websiteHost(in: iconWebsites(for: item)) {
+                hosts.append(host)
+            }
+        }
+        return hosts
     }
 
     /// FR-021 type-specific subtitle, FR-046/FR-047 fallbacks.

@@ -506,6 +506,20 @@ private struct ItemHistorySettingsSection: View {
     }
 }
 
+private struct SearchHistorySuggestionsSection: View {
+    @AppStorage(SearchHistorySuggestions.defaultsKey, store: AppDefaults.store) private var enabled = false
+
+    var body: some View {
+        Section {
+            Toggle("Suggest recent searches and items", isOn: $enabled)
+        } header: {
+            Text("Search")
+        } footer: {
+            Text("Lists recent searches and recently viewed items when the vault search field is empty.")
+        }
+    }
+}
+
 private struct GeneralSettingsTab: View {
     @ObservedObject var viewModel: SettingsSyncViewModel
     let quickAccessStatus: QuickAccessShortcutStatus?
@@ -588,6 +602,7 @@ private struct GeneralSettingsTab: View {
             } footer: {
                 Text("Best match puts logins with a higher Login Priority first, then the closest matching subdomain, favorites and recently used logins. Applies in Safari, Passwords AutoFill and Quick Access.")
             }
+            SearchHistorySuggestionsSection()
             SafariDisplaySettingsSection()
             if let quickAccessStatus {
                 QuickAccessShortcutSection(viewModel: viewModel, status: quickAccessStatus)

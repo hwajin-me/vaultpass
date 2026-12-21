@@ -799,6 +799,32 @@ extension VaultJourneyTests {
 }
 
 extension VaultJourneyTests {
+    func testMassiveVaultScrollAndReturn() {
+        launch("--ui-test-vault", "--ui-test-large")
+        XCTAssertTrue(app.buttons["home.allFavorites"].firstMatch.waitForExistence(timeout: 45))
+        app.tabBars.buttons["Items"].tap()
+        let first = app.staticTexts["Bank 1"].firstMatch
+        expect(first, "First login in All Items")
+        let initial = first.frame.minY
+        shoot("large-0-all")
+        first.tap()
+        expect(app.buttons["Edit"].firstMatch, "First login detail")
+        shoot("large-1-detail")
+        app.navigationBars.buttons.firstMatch.tap()
+        expect(first, "Return to All Items")
+        XCTAssertEqual(first.frame.minY, initial, accuracy: 1)
+        for _ in 0..<3 { app.swipeUp() }
+        shoot("large-2-scrolled")
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.48))
+        middle.tap()
+        expect(app.buttons["Edit"].firstMatch, "Scrolled login detail")
+        shoot("large-3-open")
+        app.navigationBars.buttons.firstMatch.tap()
+        expect(app.navigationBars["All Items"].firstMatch, "Returned to the scrolled list")
+        shoot("large-4-return")
+        XCTAssertFalse(first.isHittable, "Returning should not reset the list to the first item")
+    }
+
     func testLargeHomeOpensAllFavorites() {
         launch("--ui-test-vault", "--ui-test-large")
         let header = app.buttons["home.allFavorites"].firstMatch

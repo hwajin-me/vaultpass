@@ -56,6 +56,7 @@ nonisolated enum AccessibilityID {
         static let lastSyncedLabel   = "vault.lastSynced"
         static let syncStatusLabel   = "vault.syncStatus"
         static let settingsButton    = "vault.settings"
+        static let detailLoading     = "vault.detailLoading"
     }
 
     // MARK: - Sidebar (US3)

@@ -18,6 +18,7 @@ struct VaultBrowserView: View {
     @AppStorage(ItemListSort.defaultsKey, store: AppDefaults.store) private var sortField = ItemListSort.name
     @AppStorage(ItemListSort.descendingKey, store: AppDefaults.store) private var sortDescending = false
     @AppStorage(ItemListFilter.defaultsKey, store: AppDefaults.store) private var listFilter = ItemListFilter.all
+    @AppStorage(SearchHistorySuggestions.defaultsKey, store: AppDefaults.store) private var showsSearchHistory = false
     @ObservedObject var viewModel: VaultBrowserViewModel
     let faviconLoader: FaviconLoader
     let makeEditViewModel: (VaultItem) -> ItemEditViewModel
@@ -42,6 +43,8 @@ struct VaultBrowserView: View {
     var makeAuthenticatorImport: (() -> AuthenticatorImportViewModel)? = nil
 
     @State private var createViewModel: ItemEditViewModel?
+    /// The item whose detail is built; see `DetailReveal`.
+    @State private var shownDetailID: String?
     @State private var sharingItem: VaultItem?
     @State private var menuCodeTask: Task<Void, Never>?
     @State private var showCreateSend = false
@@ -221,6 +224,15 @@ struct VaultBrowserView: View {
                 )
             }
             .contextMenu { mergeButton }
+        } else if DetailReveal.isPending(selectedID: viewModel.itemSelection?.id, shownID: shownDetailID) {
+            DetailLoadingPlaceholder()
+                .task(id: viewModel.itemSelection?.id) {
+                    guard let id = viewModel.itemSelection?.id else { return }
+                    // Cancelled when another item is picked first: only the last pick is built.
+                    try? await Task.sleep(for: DetailReveal.delay)
+                    guard !Task.isCancelled, viewModel.itemSelection?.id == id else { return }
+                    shownDetailID = id
+                }
         } else {
             ItemDetailView(
                 passkeyAlias: viewModel.passkeyAlias, renamePasskeyAlias: viewModel.renamePasskeyAlias,
@@ -447,7 +459,7 @@ struct VaultBrowserView: View {
                 .searchFocused($searchFieldKeyFocus)
                 .onSubmit(of: .search) { viewModel.rememberSearch() }
                 .searchSuggestions {
-                    if viewModel.searchQuery.isEmpty {
+                    if SearchHistorySuggestions.shows(enabled: showsSearchHistory, query: viewModel.searchQuery) {
                         historySuggestions
                     }
                     ForEach(SearchOperators.suggestions(for: viewModel.searchQuery,
@@ -522,7 +534,7 @@ struct VaultBrowserView: View {
         )
         .navigationSplitViewStyle(.balanced)
         .toolbar(removing: .title)
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
         .scrollEdgeEffectStyle(.soft, for: .top)
         .alert("Action Failed", isPresented: Binding(
             get:  { viewModel.actionError != nil },
@@ -552,7 +564,7 @@ struct VaultBrowserView: View {
         // memory while scrolling. Only public website hosts; nothing secret is sent.
         .task(id: viewModel.itemsRevision) {
             let items = viewModel.metadataItems
-            let hosts = await Self.iconHosts(items)
+            let hosts = await ItemListRow.iconHosts(items)
             await faviconLoader.prefetch(hosts)
         }
         .onChange(of: ItemListOptions(sort: sortField, descending: sortDescending, filter: listFilter), initial: true) { _, options in
@@ -1164,10 +1176,49 @@ struct VaultActionHover: ViewModifier {
     }
 }
 
-extension VaultBrowserView {
-    /// The website hosts rows would show icons for, in list order, worked out off the main actor.
-    @concurrent nonisolated static func iconHosts(_ items: [VaultItem]) async -> [String] {
-        items.lazy.filter { !$0.isDeleted }.compactMap { ItemListRow(item: $0, orgName: nil).host }
+// MARK: - Detail reveal
+
+/// A newly selected item's detail is built one frame after the selection: the list draws its
+/// highlight and a loading placeholder at once instead of waiting for the detail Form, and
+/// quick successive picks (scrolling, arrow keys) build only the last one.
+nonisolated enum DetailReveal {
+    /// About one display frame, long enough for the placeholder to be committed first.
+    static let delay: Duration = .milliseconds(16)
+
+    static func isPending(selectedID: String?, shownID: String?) -> Bool {
+        guard let selectedID else { return false }
+        return selectedID != shownID
+    }
+}
+
+/// Shown in the detail column while a newly selected item's detail is being built.
+private struct DetailLoadingPlaceholder: View {
+    var body: some View {
+        ProgressView()
+            .controlSize(.small)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .detailSurface()
+            .accessibilityLabel("Loading item")
+            .accessibilityIdentifier(AccessibilityID.Vault.detailLoading)
+    }
+}
+
+// MARK: - Search history suggestions
+
+/// Whether the empty macOS search field offers Recent Searches and Recently Viewed. Off by
+/// default: the field takes focus whenever the window opens, so the list popped up unasked, and
+/// rebuilding it on every selection (it tracks viewed items) slowed clicks in a large vault.
+nonisolated enum SearchHistorySuggestions {
+    /// Bool in `AppDefaults.store`, default false.
+    static let defaultsKey = "searchSuggestionsShowHistory"
+
+    static func isEnabled(in defaults: UserDefaults) -> Bool {
+        defaults.bool(forKey: defaultsKey)
+    }
+
+    /// Operator completions still show for a typed query; history only for an empty one.
+    static func shows(enabled: Bool, query: String) -> Bool {
+        enabled && query.isEmpty
     }
 }
 

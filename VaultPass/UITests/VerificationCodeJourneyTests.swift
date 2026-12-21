@@ -263,3 +263,53 @@ final class VerificationCodeJourneyTests: XCTestCase {
                        "No code may be visible after lock")
     }
 }
+
+@MainActor
+final class LargeVaultSelectionJourneyTests: XCTestCase {
+    func testScrollAndSwitchDetails() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-test-vault", "--ui-test-large"]
+        app.launch()
+        app.activate()
+        let window = app.windows.firstMatch
+        if !window.waitForExistence(timeout: 3) {
+            app.typeKey("o", modifierFlags: [.command, .shift])
+        }
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+        // Compare only the detail title area, excluding the running TOTP and scroll bars.
+        func capture(_ name: String) throws -> Data {
+            let screenshot = window.screenshot()
+            let shot = XCTAttachment(screenshot: screenshot)
+            shot.name = "large-" + name
+            shot.lifetime = .keepAlways
+            add(shot)
+            let image = try XCTUnwrap(screenshot.image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            let scale = CGFloat(image.width) / window.frame.width
+            let rect = CGRect(x: CGFloat(image.width) * 0.5, y: 70 * scale,
+                              width: CGFloat(image.width) * 0.32, height: 70 * scale)
+            let header = try XCTUnwrap(image.cropping(to: rect.integral))
+            return try XCTUnwrap(NSBitmapImageRep(cgImage: header).representation(using: .png, properties: [:]))
+        }
+        let sidebar = app.outlines["Sidebar"].staticTexts["Codes"].firstMatch
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 45))
+        let baseline = sidebar.frame
+        // Querying every descendant makes XCTest instantiate thousands of offscreen cells.
+        // Exercise the visible middle column with window-relative mouse input instead.
+        let list = window.coordinate(withNormalizedOffset: CGVector(dx: 0.31, dy: 0.45))
+        let empty = try capture("0-all")
+        list.click()
+        var previous = try capture("1-detail")
+        XCTAssertNotEqual(empty, previous)
+        list.scroll(byDeltaX: 0, deltaY: -1400)
+        _ = try capture("2-scrolled")
+        for step in 0..<3 {
+            list.withOffset(CGVector(dx: 0, dy: CGFloat(step) * 52)).click()
+            let header = try capture("switch-\(step)")
+            XCTAssertNotEqual(header, previous, "Click should replace the detail header")
+            previous = header
+            XCTAssertEqual(sidebar.frame.minY, baseline.minY, accuracy: 1)
+            XCTAssertEqual(sidebar.frame.height, baseline.height, accuracy: 1)
+        }
+    }
+}

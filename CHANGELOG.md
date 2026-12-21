@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Mac: picking an item answers at once. The list highlights the row and the detail pane shows a loading
+  spinner while the item's details are built, and quick successive picks while scrolling build only the
+  last one.
+- Mac: the empty search field no longer lists recent searches and recently viewed items unless you turn
+  on Settings ▸ General ▸ Search ▸ "Suggest recent searches and items".
+
 - AutoFill without verification (opt-in, Settings): while VaultPass is unlocked, verification codes,
   passwords, passkeys and (iPhone) the Safari extension can fill without Touch ID, Face ID or the master
   password, each chosen separately. It ends when VaultPass locks, quits or signs out; items that ask for

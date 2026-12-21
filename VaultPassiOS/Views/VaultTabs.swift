@@ -33,9 +33,7 @@ struct VaultTabs: View {
             // letter tile. Only public website hosts; nothing secret is sent.
             .task(id: vault.itemsRevision) {
                 let items = vault.metadataItems
-                let hosts = await Task.detached(priority: .utility) {
-                    items.lazy.filter { !$0.isDeleted }.compactMap { ItemListRow(item: $0, orgName: nil).host }
-                }.value
+                let hosts = await ItemListRow.iconHosts(items)
                 await coordinator.container.faviconLoader.prefetch(hosts)
             }
             #if DEBUG && targetEnvironment(simulator)

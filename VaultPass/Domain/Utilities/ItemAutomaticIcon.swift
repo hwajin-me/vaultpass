@@ -9,14 +9,7 @@ nonisolated enum ItemAutomaticIcon: Equatable {
 
     static func choose(type: ItemType, websites: [String] = [], name: String,
                        brand: String? = nil, symbol: String? = nil) -> Self {
-        for website in websites {
-            let trimmed = website.trimmingCharacters(in: .whitespacesAndNewlines)
-            let candidate = trimmed.contains(":") ? trimmed : "https://" + trimmed
-            guard let url = URL(string: candidate),
-                  let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
-                  let host = url.host, !host.isEmpty else { continue }
-            return .website(host)
-        }
+        if let host = websiteHost(in: websites) { return .website(host) }
         if type == .card, let brand = brand?.trimmingCharacters(in: .whitespacesAndNewlines), !brand.isEmpty {
             return .text(String(brand.prefix(16)).uppercased())
         }
@@ -27,5 +20,17 @@ nonisolated enum ItemAutomaticIcon: Equatable {
             if !initials.isEmpty { return .text(String(initials).uppercased()) }
         }
         return .symbol(symbol ?? type.sfSymbol)
+    }
+
+    static func websiteHost(in websites: [String]) -> String? {
+        for website in websites {
+            let trimmed = website.trimmingCharacters(in: .whitespacesAndNewlines)
+            let candidate = trimmed.contains(":") ? trimmed : "https://" + trimmed
+            guard let url = URL(string: candidate),
+                  let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
+                  let host = url.host, !host.isEmpty else { continue }
+            return host
+        }
+        return nil
     }
 }

@@ -19,6 +19,18 @@ final class LargeVaultPerformanceTests: XCTestCase {
                                                       totp: nil, notes: "note \(index)", customFields: fields)))
     }
 
+    func testIconPrefetchMatchesLargeVaultRows() async {
+        let items = Self.items + Self.items
+        let start = ContinuousClock.now
+        let expected = items.compactMap { ItemListRow(item: $0, orgName: nil).host }
+        let full = start.duration(to: .now)
+        let begin = ContinuousClock.now
+        let hosts = await ItemListRow.iconHosts(items)
+        let elapsed = begin.duration(to: .now)
+        XCTAssertEqual(hosts, expected)
+        XCTContext.runActivity(named: "10k icon hosts: full rows \(full), prefetch \(elapsed)") { _ in }
+    }
+
     func testListBuildFor5000Items() {
         measure {
             let sections = ItemListBuilder.sections(for: Self.items, organizations: [], options: ItemListOptions())

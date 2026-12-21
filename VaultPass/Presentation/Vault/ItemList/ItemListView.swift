@@ -227,7 +227,7 @@ struct ItemListView: View {
         // Estimate offscreen rows at the item height. Using the shorter letter height
         // moves the viewport when selection forces a fresh measurement.
         .environment(\.defaultMinListRowHeight, ControlMetrics.listRowHeight)
-        .scrollEdgeEffectHidden(true, for: .top)
+        .scrollEdgeEffectStyle(.hard, for: .top)
         .focused(focus)
         .contextMenu(forSelectionType: String.self) { ids in
             contextMenu(for: ids)
