@@ -134,6 +134,12 @@ protocol AuthRepository: AnyObject {
 
     /// Keeps the key again after an unlock. Does nothing when "Never lock" is off.
     func resumeAutomaticUnlock() async throws
+
+    /// "Fill without verification" (`SilentAutoFill`): lets AutoFill open the vault without a
+    /// prompt while it is unlocked, for the kinds chosen in settings, or takes that away.
+    /// `expires`: when the app will treat the session as locked although it is not running
+    /// (iOS in the background); nil while the app itself locks on time.
+    func refreshAutoFillGrant(expires: Date?) async
 }
 
 extension AuthRepository {
@@ -147,6 +153,7 @@ extension AuthRepository {
     func unlockAutomatically() async throws -> Account { throw AuthError.biometricItemNotFound }
     func pauseAutomaticUnlock() throws {}
     func resumeAutomaticUnlock() async throws {}
+    func refreshAutoFillGrant(expires: Date?) async {}
 }
 
 // MARK: - Supporting types

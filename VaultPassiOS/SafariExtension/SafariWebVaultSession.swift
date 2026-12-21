@@ -203,7 +203,15 @@ nonisolated struct WebVaultRequest {
                 // Build static dictionaries while the system presents biometric authentication.
                 Task(priority: .utility) { await SafariPageAnalysis.prepare() }
                 items = try await bounded(deadline: deadline) {
-                    try await self.vault.unlockWithBiometrics(scope: CredentialListScope(includesAll: true, formItems: true))
+                    let scope = CredentialListScope(includesAll: true, formItems: true)
+                    // "Fill without verification" for the Safari extension, while VaultPass is
+                    // unlocked; otherwise Face ID or Touch ID as before.
+                    do { return try await self.vault.unlockWithoutVerification(kinds: [.browserForms], scope: scope) } catch {
+                        // Expected when not allowed or VaultPass is locked: ask instead.
+                        Logger(subsystem: "com.vaultpass", category: "SafariWebVault")
+                            .debug("No AutoFill grant: \(String(describing: type(of: error)), privacy: .public)")
+                    }
+                    return try await self.vault.unlockWithBiometrics(scope: scope)
                 }
                 touch()
             }

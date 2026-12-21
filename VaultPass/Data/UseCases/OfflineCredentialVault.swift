@@ -12,7 +12,9 @@ final class OfflineCredentialVault: CredentialVault {
     private let cache: EncryptedVaultCache
     private let crypto: any VaultPassCryptoService
     private let worker = OfflineCredentialDecryptor()
-    private var session: (account: String, revocation: Data, expires: Date)?
+    /// `grantKinds`: opened with the app's grant (`unlockWithoutVerification`), which is then
+    /// rechecked on every use; nil after a password or biometric unlock.
+    private var session: (account: String, revocation: Data, expires: Date, grantKinds: Set<SilentAutoFill.Kind>?)?
     private var attempt = UUID()
     private var credentialWriteBusy = false
     private(set) var hasPartialVault = false
@@ -105,6 +107,50 @@ final class OfflineCredentialVault: CredentialVault {
         return try await decrypt(snapshot(id), accountID: id, keys: keys, nonce: nonce, revocation: revocation, scope: scope)
     }
 
+    /// "Fill without verification" (`SilentAutoFill`): opens the cached vault with the key the
+    /// app granted while it is unlocked, without any prompt.
+    ///
+    /// Security goal: none is added; the user gives up the prompt on purpose, per kind. What
+    /// still holds: the grant exists only while VaultPass is unlocked (`SilentAutoFillGrant`),
+    /// names the kinds the user allowed, and is bound to the revocation generation the app had
+    /// when it wrote it, so a grant left behind by a failed delete stops working at the next lock.
+    /// The snapshot is still authenticated (HMAC) by `decrypt`, exactly as after a prompt.
+    func unlockWithoutVerification(kinds: Set<SilentAutoFill.Kind>, scope: CredentialListScope) async throws -> [VaultItem] {
+        await lock()
+        let nonce = attempt
+        let id = try accountID()
+        let revocation = try await cache.revocationGeneration()
+        guard var grant = currentGrant(accountID: id) else { throw CredentialVaultVerificationRequired() }
+        defer { grant.key.wipe() }
+        guard !kinds.isEmpty, kinds.isSubset(of: grant.kinds), grant.generation == revocation, grant.isCurrent() else {
+            throw CredentialVaultVerificationRequired()
+        }
+        var keys = CryptoKeys(encryptionKey: Data(grant.key.prefix(32)), macKey: Data(grant.key.suffix(32)))
+        defer {
+            keys.encryptionKey.wipe()
+            keys.macKey.wipe()
+        }
+        let items = try await decrypt(snapshot(id), accountID: id, keys: keys, nonce: nonce, revocation: revocation, scope: scope)
+        // Never longer than the grant: an iOS app suspended past its lock timeout counts as locked.
+        session?.grantKinds = kinds
+        let end = Date().addingTimeInterval(grant.remaining())
+        if let current = session?.expires, end < current { session?.expires = end }
+        return items
+    }
+
+    /// The app's grant for `accountID`, or nil when there is none or it is unreadable.
+    private func currentGrant(accountID id: String) -> SilentAutoFillGrant? {
+        var stored: Data
+        do { stored = try keychain.read(key: KeychainKey.user(id, SilentAutoFillGrant.entry)) }
+        catch KeychainError.itemNotFound { return nil }
+        catch {
+            Logger(subsystem: "com.vaultpass", category: "AutoFill").error("AutoFill grant unreadable: \(String(describing: type(of: error)), privacy: .public)")
+            return nil
+        }
+        defer { stored.wipe() }
+        return SilentAutoFillGrant.decode(stored)
+    }
+
     /// `accountID` is the local account ID (see `KeychainKey.serverUserID(ofLocalID:)`): the
     /// session and queued passkey changes are bound to it, not to the server's UUID, which
     /// two accounts on different servers can share.
@@ -123,7 +169,7 @@ final class OfflineCredentialVault: CredentialVault {
                 throw OfflineCredentialError.unavailable
             }
             hasPartialVault = result.partial
-            session = (id, revocation, Date().addingTimeInterval(CredentialSessionPolicy.timeout))
+            session = (id, revocation, Date().addingTimeInterval(CredentialSessionPolicy.timeout), nil)
             await openHistory(accountID: id, email: response.profile.email, keys: keys, nonce: nonce)
             return result.items
         } catch {
@@ -136,6 +182,14 @@ final class OfflineCredentialVault: CredentialVault {
         guard let session, session.expires > Date(), try accountID() == session.account,
               try await cache.revocationGeneration() == session.revocation else {
             throw OfflineCredentialError.sessionExpired
+        }
+        // Turned off, locked or timed out in the app meanwhile: the session ends with the grant.
+        if let kinds = session.grantKinds {
+            guard var grant = currentGrant(accountID: session.account) else { throw OfflineCredentialError.sessionExpired }
+            defer { grant.key.wipe() }
+            guard kinds.isSubset(of: grant.kinds), grant.generation == session.revocation, grant.isCurrent() else {
+                throw OfflineCredentialError.sessionExpired
+            }
         }
     }
 
@@ -595,6 +649,79 @@ private actor OfflineCredentialDecryptor {
 
 /// `unavailable`: no active account, cache or session. `incompleteVault`: some ciphers
 /// could not be decrypted, so registration cannot honor an exclusion list.
+/// The app's permission for AutoFill to open the vault without a prompt, kept in this device's
+/// Keychain (`WhenUnlockedThisDeviceOnly`, the team's access group, no biometric gate) only while
+/// VaultPass is unlocked and "Fill without verification" allows at least one kind.
+///
+/// `key` is the 64-byte vault key (`CryptoKeys.toData()`, encryption then MAC key). `generation`
+/// is `EncryptedVaultCache.revocationGeneration()` when written: every lock writes a new one, so
+/// the grant cannot outlive the session even if deleting it failed. `kinds` is the user's choice
+/// at the time; the extensions read it from here, never from the shared App Group.
+///
+/// Every grant also has a short lifetime (`AuthRepositoryImpl.autoFillGrantLifetime`) that the
+/// running app renews, so a crash, kill or quit without a lock ends it soon. The window is kept on
+/// the monotonic clock of this boot (`SilentAutoFillClock`): setting the date back does not extend it.
+nonisolated struct SilentAutoFillGrant: Codable, Sendable {
+    static let entry = "autoFillWithoutVerification"
+
+    let kinds: Set<SilentAutoFill.Kind>
+    let generation: Data
+    var key: Data
+    /// `SilentAutoFillClock.boot` when written; nil where the system does not tell (never current).
+    let boot: String?
+    /// Monotonic seconds (`SilentAutoFillClock.now`) the grant is valid from and until.
+    let validFrom: Double
+    let validUntil: Double
+
+    init(kinds: Set<SilentAutoFill.Kind>, generation: Data, key: Data, lifetime: TimeInterval,
+         clock: SilentAutoFillClock = .system) {
+        self.kinds = kinds; self.generation = generation; self.key = key
+        boot = clock.boot()
+        validFrom = clock.now()
+        validUntil = validFrom + lifetime
+    }
+
+    func encoded() throws -> Data { try JSONEncoder().encode(self) }
+
+    /// Within its window on this boot. A restart resets the monotonic clock: another boot, or a
+    /// time before `validFrom`, is refused.
+    /// Fails closed when the boot cannot be told: the monotonic clock alone could re-enter an
+    /// old window after a restart.
+    func isCurrent(clock: SilentAutoFillClock = .system) -> Bool {
+        let now = clock.now()
+        guard let boot, boot == clock.boot() else { return false }
+        return now >= validFrom && now < validUntil
+    }
+
+    /// Seconds left, for capping a session opened with this grant.
+    func remaining(clock: SilentAutoFillClock = .system) -> TimeInterval { max(0, validUntil - clock.now()) }
+
+    /// Nil for anything that is not a usable grant: unreadable, no kinds, or not a 64-byte key.
+    /// Decoding errors mean "no grant" (the caller asks the user), so they are not surfaced.
+    static func decode(_ data: Data) -> SilentAutoFillGrant? {
+        guard data.count <= 4096, let grant = try? JSONDecoder().decode(Self.self, from: data),
+              !grant.kinds.isEmpty, grant.key.count == 64 else { return nil }
+        return grant
+    }
+}
+
+/// Time for `SilentAutoFillGrant`, shared by the app and its extensions: seconds since boot
+/// including sleep (`CLOCK_MONOTONIC`, system-wide on Darwin), and the boot's session UUID.
+nonisolated struct SilentAutoFillClock: Sendable {
+    let now: @Sendable () -> Double
+    let boot: @Sendable () -> String?
+
+    static let system = SilentAutoFillClock(
+        now: { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000 },
+        boot: {
+            var size = 0
+            guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 0 else { return nil }
+            var buffer = [CChar](repeating: 0, count: size)
+            guard sysctlbyname("kern.bootsessionuuid", &buffer, &size, nil, 0) == 0 else { return nil }
+            return String(cString: buffer)
+        })
+}
+
 nonisolated enum OfflineCredentialError: Error, Equatable { case unavailable, incompleteVault, noVaultOnDevice, sessionExpired }
 
 nonisolated enum OfflinePasskeyResult: Sendable {

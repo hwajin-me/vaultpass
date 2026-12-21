@@ -183,8 +183,10 @@ final class ListLoadingRegressionTests: XCTestCase {
         let observation = sut.$list.dropFirst().sink { publications.append($0) }
         sut.rebuildListSections()
         await finish(sut)
-        XCTAssertFalse(publications.isEmpty)
+        // Nothing changed, so the full list on screen stays published as it is; a shorter
+        // preview must never replace it either.
         XCTAssertTrue(publications.allSatisfy { !$0.isPartial && $0.items.count == items.count })
+        XCTAssertEqual(sut.list.items.count, items.count)
         XCTAssertEqual(sut.selectedItemIDs, [items.last!.id])
         XCTAssertNotNil(sut.item(withID: items.last!.id))
         observation.cancel()

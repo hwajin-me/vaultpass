@@ -103,3 +103,94 @@ final class AuthRepositoryImplNeverLockTests: XCTestCase {
         XCTAssertFalse(sut.canUnlockAutomatically)
     }
 }
+
+private struct GrantTestLocation: EncryptedVaultCacheLocation { let directory: URL }
+
+/// "Fill without verification": the app keeps a grant for AutoFill only while unlocked and allowed.
+@MainActor
+final class AuthRepositoryImplAutoFillGrantTests: XCTestCase {
+    private var crypto: MockVaultPassCryptoService!
+    private var keychain: MockKeychainService!
+    private var cache: EncryptedVaultCache!
+    private var directory: URL!
+    private var sut: AuthRepositoryImpl!
+    private let userID = "grant-user"
+    private var entry: String { KeychainKey.user(userID, SilentAutoFillGrant.entry) }
+
+    override func setUp() async throws {
+        try await super.setUp()
+        crypto = MockVaultPassCryptoService()
+        keychain = MockKeychainService()
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        cache = EncryptedVaultCache(location: GrantTestLocation(directory: directory))
+        try keychain.write(data: Data(userID.utf8), key: KeychainKey.activeUserId)
+        sut = AuthRepositoryImpl(apiClient: MockVaultPassAPIClient(), crypto: crypto, keychain: keychain,
+                                 biometricKeychain: MockBiometricKeychainService(), offlineCache: cache)
+        SilentAutoFill.set([], in: AppDefaults.store)
+    }
+
+    override func tearDown() async throws {
+        SilentAutoFill.set([], in: AppDefaults.store)
+        try? FileManager.default.removeItem(at: directory)
+        try await super.tearDown()
+    }
+
+    private func storedGrant() -> SilentAutoFillGrant? {
+        (try? keychain.read(key: entry)).flatMap(SilentAutoFillGrant.decode)
+    }
+
+    func testNoGrantUntilAKindIsAllowedAndTheVaultIsUnlocked() async {
+        crypto._isUnlocked = true
+        await sut.refreshAutoFillGrant(expires: nil)
+        XCTAssertNil(storedGrant(), "nothing allowed")
+        SilentAutoFill.set([.oneTimeCodes], in: AppDefaults.store)
+        crypto._isUnlocked = false
+        await sut.refreshAutoFillGrant(expires: nil)
+        XCTAssertNil(storedGrant(), "locked")
+        crypto._isUnlocked = true
+        await sut.refreshAutoFillGrant(expires: nil)
+        XCTAssertEqual(storedGrant()?.kinds, [.oneTimeCodes])
+        XCTAssertEqual(storedGrant()?.key.count, 64)
+    }
+
+    func testLockingRemovesTheGrantAndTurningEverythingOffDoesToo() async throws {
+        crypto._isUnlocked = true
+        SilentAutoFill.set([.passwords], in: AppDefaults.store)
+        await sut.refreshAutoFillGrant(expires: nil)
+        XCTAssertNotNil(storedGrant())
+        await sut.lockVault()
+        XCTAssertNil(storedGrant())
+
+        crypto._isUnlocked = true
+        await sut.refreshAutoFillGrant(expires: nil)
+        XCTAssertNotNil(storedGrant())
+        SilentAutoFill.set([], in: AppDefaults.store)
+        await sut.refreshAutoFillGrant(expires: nil)
+        XCTAssertNil(storedGrant())
+    }
+
+    /// A deadline in the past (iOS suspended beyond its lock timeout) leaves no grant.
+    func testAnElapsedDeadlineLeavesNoGrant() async {
+        crypto._isUnlocked = true
+        SilentAutoFill.set([.passwords], in: AppDefaults.store)
+        await sut.refreshAutoFillGrant(expires: Date().addingTimeInterval(-1))
+        XCTAssertNil(storedGrant())
+        await sut.refreshAutoFillGrant(expires: Date().addingTimeInterval(3_600))
+        XCTAssertGreaterThan(storedGrant()?.remaining() ?? 0, 3_000)
+    }
+
+    /// Suspended with "never" as lock timeout, the grant still ends: nothing renews it then.
+    func testASuspendedGrantIsCapped() async {
+        crypto._isUnlocked = true
+        SilentAutoFill.set([.passwords], in: AppDefaults.store)
+        await sut.refreshAutoFillGrant(expires: .distantFuture)
+        let remaining = storedGrant()?.remaining() ?? 0
+        XCTAssertGreaterThan(remaining, 0)
+        XCTAssertLessThanOrEqual(remaining, AuthRepositoryImpl.autoFillGrantSuspendedLimit)
+    }
+
+    /// The app and its extensions must both be able to tell the boot, or no grant ever works.
+    func testTheBootCanBeToldInTheSandbox() {
+        XCTAssertNotNil(SilentAutoFillClock.system.boot())
+    }
+}

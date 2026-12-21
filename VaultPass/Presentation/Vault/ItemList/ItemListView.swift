@@ -197,11 +197,14 @@ struct ItemListView: View {
                         .foregroundStyle(.secondary)
                         .accessibilityLabel("Section \(section.letter)")
                         .accessibilityAddTraits(.isHeader)
+                        .lineLimit(1)
+                        // Fixed like the item rows, so no row is measured differently than estimated.
+                        .frame(height: ControlMetrics.listLetterMinHeight)
                         .selectionDisabled()
                         .listRowSeparator(.hidden)
                     ForEach(section.rows) { row in
                         ItemRowView(row: row, faviconLoader: faviconLoader, searchQuery: searchQuery)
-                            .frame(minHeight: ControlMetrics.listRowMinHeight)
+                            .frame(height: ControlMetrics.listRowHeight)
                             .tag(row.id)
                             // Dragging a selected row carries the whole selection to a folder;
                             // dropped in another app, a single row is its website.

@@ -936,3 +936,24 @@ extension VaultBrowserViewModelGlobalSearchTests {
         XCTAssertEqual(sut.actionError, "1 item was not moved: it is in Trash, read-only or no longer in the vault.")
     }
 }
+
+// MARK: - Search field focus on launch and activation (macOS)
+
+final class SearchFieldAutoFocusPolicyTests: XCTestCase {
+    func testLaunchAndActivationFocusTheSearchField() {
+        XCTAssertTrue(SearchFieldAutoFocusPolicy.shouldFocus(.appeared, modalOpen: false))
+        XCTAssertTrue(SearchFieldAutoFocusPolicy.shouldFocus(.appActivated, modalOpen: false))
+        XCTAssertTrue(SearchFieldAutoFocusPolicy.shouldFocus(.windowBecameKey(fromChild: false), modalOpen: false),
+                      "coming back from another window (Settings) counts as the window getting focus")
+    }
+
+    func testClosingASheetOrPopoverKeepsTheFocusItChose() {
+        XCTAssertFalse(SearchFieldAutoFocusPolicy.shouldFocus(.windowBecameKey(fromChild: true), modalOpen: false))
+    }
+
+    func testAnOpenSheetOrEditorIsNeverInterrupted() {
+        XCTAssertFalse(SearchFieldAutoFocusPolicy.shouldFocus(.appeared, modalOpen: true))
+        XCTAssertFalse(SearchFieldAutoFocusPolicy.shouldFocus(.appActivated, modalOpen: true))
+        XCTAssertFalse(SearchFieldAutoFocusPolicy.shouldFocus(.windowBecameKey(fromChild: false), modalOpen: true))
+    }
+}

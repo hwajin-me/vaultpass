@@ -99,9 +99,19 @@ final class MobileLifetime: ObservableObject {
             lastActivity = Date()
             startTimer()
             syncIfDue()
+            // Running again: back to the short, renewed lifetime; the app locks on time itself.
+            Task { await container.authRepository.refreshAutoFillGrant(expires: nil) }
         case .background:
             timer?.invalidate()
             beginBackgroundTask()
+            // Suspended, the app cannot lock on time; AutoFill without verification ends when
+            // it would have (`SilentAutoFillGrant.expires`).
+            if root.isVaultUnlocked {
+                let timeout = lockTimeout
+                // Never on time: no end while suspended either; the next launch or lock removes it.
+                let deadline = timeout > 0 ? lastActivity.addingTimeInterval(timeout) : Date.distantFuture
+                Task { await container.authRepository.refreshAutoFillGrant(expires: deadline) }
+            }
         default: break
         }
     }

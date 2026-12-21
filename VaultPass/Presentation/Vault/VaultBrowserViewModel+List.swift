@@ -83,7 +83,8 @@ extension VaultBrowserViewModel {
     }
 
     private func publish(_ snapshot: ItemListSnapshot) {
-        list = snapshot
+        // A sync or revision bump that changed nothing on screen keeps the list as it is.
+        if !snapshot.hasSameContent(as: list) { list = snapshot }
         if isListLoadingDelayed { isListLoadingDelayed = false }
         loadingIndicatorTask?.cancel()
         // A running search may be about to add the selected item (just created or restored); it

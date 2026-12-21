@@ -29,6 +29,7 @@ extension AuthRepositoryImpl {
     /// active (locked), and only the signed-out account's tokens and keys are removed.
     func signOut() async throws {
         unlockGeneration &+= 1
+        removeAutoFillGrants(allAccounts: false)
         await crypto.lockVault()
         await onVaultLocked?()
         // Only this account's refresh is cancelled; another account's may still be saving
@@ -133,7 +134,8 @@ extension AuthRepositoryImpl {
     private static let accountEntrySuffixes = ["accessToken", "refreshToken", "encUserKey", "kdfParams",
                                                "email", "name", "serverEnvironment", "biometricUnlock", "avatarColor",
                                                AuthRepositoryImpl.passwordUnlockEntry,
-                                               AuthRepositoryImpl.neverLockEntry, AuthRepositoryImpl.neverLockKeyEntry]
+                                               AuthRepositoryImpl.neverLockEntry, AuthRepositoryImpl.neverLockKeyEntry,
+                                               SilentAutoFillGrant.entry]
 
     /// Deletes one account's entries and its place in the account list; returns the first failure.
     private func removeAccountEntries(_ userId: String, updatingList: Bool = true) -> Error? {
@@ -162,6 +164,9 @@ extension AuthRepositoryImpl {
 
     func lockVault() async {
         unlockGeneration &+= 1
+        // First: AutoFill must not open the vault without a prompt once locking has begun. Only the
+        // loaded account ever holds a grant; locking reads nothing (sign-out ends with this).
+        removeAutoFillGrants(allAccounts: false)
         await crypto.lockVault()
         await onVaultLocked?()
         // A token refresh in flight is not awaited: it may hang until the request times

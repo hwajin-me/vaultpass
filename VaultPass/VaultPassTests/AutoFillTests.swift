@@ -337,6 +337,52 @@ final class OfflineCredentialVaultTests: XCTestCase {
         }
     }
 
+    /// The app's grant opens the cached vault without a prompt, but only for a kind it names
+    /// and only in the app session it was written in (a lock writes a new generation).
+    func testUnlockWithoutVerificationNeedsAMatchingGrant() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = EncryptedVaultCache(location: AutoFillTestLocation(directory: directory))
+        let keychain = MockKeychainService()
+        let keys = CryptoKeys(encryptionKey: Data(repeating: 1, count: 32), macKey: Data(repeating: 2, count: 32))
+        func encrypted(_ string: String) throws -> String { try EncString.encrypt(data: Data(string.utf8), keys: keys).toString() }
+        let cipher: [String: Any] = ["id": "cipher", "type": 1, "favorite": false, "name": try encrypted("Example"),
+                                     "login": ["username": try encrypted("alice"), "password": try encrypted("vault-password"),
+                                               "uris": [["uri": try encrypted("https://example.com"), "match": 1]]]]
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "profile": ["id": "account", "email": "user@example.com", "key": try encrypted("unused")], "ciphers": [cipher]])
+        try await cache.write(.init(accountID: "account", revisionDate: Date(), payload: payload))
+        keychain.seed(key: KeychainKey.activeUserId, value: "account")
+        let vault = OfflineCredentialVault(keychain: keychain, biometric: MockBiometricKeychainService(), cache: cache)
+        let entry = KeychainKey.user("account", SilentAutoFillGrant.entry)
+
+        do { _ = try await vault.unlockWithoutVerification(kinds: [.passwords]); XCTFail("No grant") } catch {}
+
+        let generation = try await cache.revocationGeneration()
+        let grant = SilentAutoFillGrant(kinds: [.passwords], generation: generation, key: keys.toData(), lifetime: 600)
+        keychain.seed(key: entry, data: try grant.encoded())
+        let items = try await vault.unlockWithoutVerification(kinds: [.passwords])
+        XCTAssertEqual(items.map(\.id), ["cipher"])
+        let login = try await vault.credential(record: "cipher")
+        XCTAssertEqual(login.password, "vault-password")
+
+        do { _ = try await vault.unlockWithoutVerification(kinds: [.passkeys]); XCTFail("Kind not granted") } catch {}
+
+        let lapsed = SilentAutoFillGrant(kinds: [.passwords], generation: generation, key: keys.toData(), lifetime: -1)
+        keychain.seed(key: entry, data: try lapsed.encoded())
+        do { _ = try await vault.unlockWithoutVerification(kinds: [.passwords]); XCTFail("Lock timeout passed") } catch {}
+        keychain.seed(key: entry, data: try grant.encoded())
+
+        // A session opened with the grant ends when the grant does (turned off in the app).
+        _ = try await vault.unlockWithoutVerification(kinds: [.passwords])
+        try keychain.delete(key: entry)
+        do { _ = try await vault.credential(record: "cipher"); XCTFail("Grant removed") } catch {}
+        keychain.seed(key: entry, data: try grant.encoded())
+
+        try await cache.revokeCredentials()
+        do { _ = try await vault.unlockWithoutVerification(kinds: [.passwords]); XCTFail("Grant from before a lock") } catch {}
+    }
+
     func testOfflinePasswordAndBiometricUnlockAuthenticateEncryptedSnapshot() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

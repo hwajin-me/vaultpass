@@ -9,6 +9,8 @@ struct ItemMetadataIcon: View {
     var faviconLoader: FaviconLoader? = nil
     var fallbackDomain: String? = nil
     var fallbackType: ItemType = .login
+    /// Shown while the custom image loads or when it cannot be shown, as the row would without it.
+    var fallbackMonogram: Monogram? = nil
     /// Called with the reason a custom web icon failed, or nil once it loaded. Only the detail
     /// header passes this; list rows stay quiet.
     var onFailure: ((String?) -> Void)? = nil
@@ -16,10 +18,11 @@ struct ItemMetadataIcon: View {
 
     init(icon: ItemMetadata.Icon, load: ((URL) async -> Data?)?, item: VaultItem? = nil, fallbackSymbol: String = "key.fill",
          size: CGFloat = Spacing.pageTop, faviconLoader: FaviconLoader? = nil, fallbackDomain: String? = nil,
-         fallbackType: ItemType = .login, onFailure: ((String?) -> Void)? = nil) {
+         fallbackType: ItemType = .login, fallbackMonogram: Monogram? = nil,
+         onFailure: ((String?) -> Void)? = nil) {
         self.icon = icon; self.load = load; self.item = item; self.fallbackSymbol = fallbackSymbol
         self.size = size; self.faviconLoader = faviconLoader; self.fallbackDomain = fallbackDomain
-        self.fallbackType = fallbackType; self.onFailure = onFailure
+        self.fallbackType = fallbackType; self.fallbackMonogram = fallbackMonogram; self.onFailure = onFailure
         _image = State(initialValue: Self.cached(icon, item: item))
     }
 
@@ -44,7 +47,8 @@ struct ItemMetadataIcon: View {
                 } else if let faviconLoader, fallbackType == .login || fallbackDomain != nil {
                     // While loading, or when the image cannot be shown: what the item would show
                     // without a custom icon.
-                    FaviconView(domain: fallbackDomain, itemType: fallbackType, loader: faviconLoader, size: size)
+                    FaviconView(domain: fallbackDomain, itemType: fallbackType, loader: faviconLoader, size: size,
+                                monogram: fallbackMonogram)
                 } else {
                     SymbolTile(symbol: fallbackSymbol, size: size)
                 }

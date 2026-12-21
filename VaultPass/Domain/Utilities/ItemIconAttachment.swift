@@ -50,6 +50,12 @@ nonisolated enum ItemIconAttachment {
         icon(metadata: metadata, attachments: attachments) == .attachment(attachment.id)
     }
 
+    /// Whether the item has attachments other than its icon, for the list's badge and filter.
+    /// `icon` is the resolved icon (`icon(metadata:attachments:)`).
+    static func hasFiles(_ attachments: [Attachment], icon: ItemMetadata.Icon?) -> Bool {
+        attachments.contains { !$0.isItemIcon && icon != .attachment($0.id) }
+    }
+
     /// Bitwarden's EncArrayBuffer adds a 49-byte header and up to 16 bytes of padding.
     static let encryptionOverhead = 1024
 

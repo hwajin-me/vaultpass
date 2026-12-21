@@ -188,6 +188,8 @@ extension AuthRepositoryImpl {
         // A password unlock starts a new "Require master password" interval.
         recordPasswordUnlock(for: userId)
         logger.info("Unlock succeeded")
+        // "Fill without verification": from here AutoFill may answer without a prompt.
+        await refreshAutoFillGrant()
         await MainActor.run {
             NotificationCenter.default.post(name: .vaultDidUnlock, object: nil)
         }
@@ -490,6 +492,8 @@ extension AuthRepositoryImpl {
         try await restoreAPIClient(for: restoredAccount, userId: userId, generation: generation)
 
         logger.info("Biometric unlock succeeded")
+        // "Fill without verification": from here AutoFill may answer without a prompt.
+        await refreshAutoFillGrant()
         await MainActor.run {
             NotificationCenter.default.post(name: .vaultDidUnlock, object: nil)
         }
@@ -557,6 +561,8 @@ extension AuthRepositoryImpl {
         try await restoreAPIClient(for: restoredAccount, userId: userId, generation: generation)
 
         logger.info("Embedded biometric unlock succeeded")
+        // "Fill without verification": from here AutoFill may answer without a prompt.
+        await refreshAutoFillGrant()
         await MainActor.run {
             NotificationCenter.default.post(name: .vaultDidUnlock, object: nil)
         }

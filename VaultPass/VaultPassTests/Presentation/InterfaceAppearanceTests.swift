@@ -81,6 +81,19 @@ final class InterfaceAppearanceTests: XCTestCase {
         XCTAssertGreaterThan(ControlMetrics.listRowMinHeight, 44)
     }
 
+    /// Item rows have one fixed height: rows that sized themselves (a Korean name is taller than
+    /// a Latin one, compact density was shorter than two lines) made the list jump while scrolling.
+    func testItemRowsHaveOneHeightThatFitsTwoLines() {
+        InterfaceAppearance.shared.update(.init())
+        XCTAssertEqual(ControlMetrics.listRowHeight, 44)
+        InterfaceAppearance.shared.update(.init(density: .compact))
+        XCTAssertGreaterThanOrEqual(ControlMetrics.listRowHeight, ControlMetrics.listRowTwoLineHeight)
+        XCTAssertLessThan(ControlMetrics.listRowHeight, 44)
+        InterfaceAppearance.shared.update(.init(density: .comfortable))
+        XCTAssertEqual(ControlMetrics.listRowHeight, ControlMetrics.listRowMinHeight)
+        InterfaceAppearance.shared.update(.init())
+    }
+
     func testChangingTheSizeDoesNotRebuildListRows() {
         let item = VaultItem(id: "1", name: "Bank", isFavorite: false, isDeleted: false,
                              creationDate: .now, revisionDate: .now,

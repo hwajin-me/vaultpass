@@ -195,6 +195,13 @@ private struct SettingsSplitView: View {
                 }
                 if let settingsSync {
                     AutoLockSettingsSection(viewModel: settingsSync, authRepository: authRepository)
+                    Section {
+                        AutoFillWithoutVerificationSettings(authRepository: authRepository)
+                    } header: {
+                        Text("Fill Without Verification")
+                    } footer: {
+                        Text(AutoFillWithoutVerificationSettings.footer)
+                    }
                     SecretVisibilitySettingsSection(viewModel: settingsSync)
                     ClipboardSettingsSection(viewModel: settingsSync)
                 }

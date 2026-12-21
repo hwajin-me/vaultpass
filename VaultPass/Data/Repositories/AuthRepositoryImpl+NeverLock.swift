@@ -96,6 +96,8 @@ extension AuthRepositoryImpl {
             throw SyncError.sessionChanged
         }
         try await restoreAPIClient(for: account, userId: userId, generation: generation)
+        // "Fill without verification": from here AutoFill may answer without a prompt.
+        await refreshAutoFillGrant()
         logger.info("Vault opened without a prompt: never lock is on")
         NotificationCenter.default.post(name: .vaultDidUnlock, object: nil)
         return account
@@ -115,5 +117,98 @@ extension AuthRepositoryImpl {
     private func deleteNeverLockEntry(_ entry: String, userId: String) throws {
         do { try keychain.delete(key: KeychainKey.user(userId, entry)) }
         catch KeychainError.itemNotFound { /* Already gone: the wanted end state. */ }
+    }
+}
+
+// MARK: - Fill without verification
+
+/// Security goal: none is added here; the user gives up the AutoFill prompt on purpose, per kind
+/// (`SilentAutoFill`). While VaultPass is unlocked and at least one kind is allowed, the 64-byte
+/// vault key is kept for the AutoFill and Safari extensions as a `SilentAutoFillGrant`, so they can
+/// open the cached vault without the master password, Touch ID or Face ID.
+///
+/// What still protects the key: the same entry policy as "Never lock" (`WhenUnlockedThisDeviceOnly`,
+/// never in iCloud Keychain, only this team's access group), and the grant lives only as long as
+/// this unlocked session: every lock, sign-out and launch deletes it, and it carries the
+/// revocation generation of the session, which every lock replaces, so a grant whose delete failed
+/// is refused by the extensions anyway (`OfflineCredentialVault.unlockWithoutVerification`).
+///
+/// Intentional limits: no grant is written while locked, so a locked VaultPass always asks; items
+/// that ask for the master password again (reprompt) are never filled without a prompt; passkeys
+/// signed without a prompt never report user verification (WebAuthn §6.1, UV = 0).
+extension AuthRepositoryImpl {
+    /// How long a grant lasts without renewal: a crash, kill or quit without a lock ends silent
+    /// AutoFill within this time. Renewed at half of it while the app runs unlocked.
+    static let autoFillGrantLifetime: TimeInterval = 10 * 60
+    /// The longest a grant lasts while the app is suspended and cannot renew it (iOS).
+    static let autoFillGrantSuspendedLimit: TimeInterval = 12 * 60 * 60
+
+    /// Writes the grant for the current choice while unlocked, or deletes it.
+    /// - Parameter expires: nil while the app runs (rolling `autoFillGrantLifetime`, renewed);
+    ///   a date when it is about to be suspended and cannot renew (iOS: when its lock timeout ends;
+    ///   `.distantFuture` when it never locks on time).
+    func refreshAutoFillGrant(expires: Date? = nil) async {
+        autoFillGrantRevision &+= 1
+        autoFillGrantRenewal?.cancel()
+        autoFillGrantRenewal = nil
+        let revision = autoFillGrantRevision
+        let generation = unlockGeneration
+        guard let userId = activeUserID else { return }
+        let kinds = SilentAutoFill.kinds(in: AppDefaults.store)
+        guard !kinds.isEmpty, await crypto.isUnlocked, let offlineCache else {
+            // Only if no newer refresh or removal decided meanwhile.
+            if revision == autoFillGrantRevision { removeAutoFillGrants() }
+            return
+        }
+        do {
+            let revocation = try await offlineCache.revocationGeneration()
+            var key = try await crypto.currentKeys().toData()
+            defer { key.wipe() }
+            // A lock or account switch during the awaits must not leave a grant behind, and a newer
+            // refresh (settings change, iOS background or foreground) decides instead of this one.
+            guard generation == unlockGeneration, revision == autoFillGrantRevision, activeUserID == userId else { return }
+            // Suspended (iOS) the app cannot renew: its lock timeout decides, but never beyond
+            // `autoFillGrantSuspendedLimit`, also when it never locks on time.
+            let lifetime = expires.map { min($0.timeIntervalSinceNow, Self.autoFillGrantSuspendedLimit) }
+                ?? Self.autoFillGrantLifetime
+            guard lifetime > 0 else {
+                removeAutoFillGrants()
+                return
+            }
+            var data = try SilentAutoFillGrant(kinds: kinds, generation: revocation, key: key, lifetime: lifetime).encoded()
+            defer { data.wipe() }
+            autoFillGrantAccount = userId
+            try keychain.write(data: data, key: KeychainKey.user(userId, SilentAutoFillGrant.entry))
+            if expires == nil { scheduleAutoFillGrantRenewal(revision: revision) }
+        } catch {
+            logger.error("AutoFill grant could not be written: \(String(describing: type(of: error)), privacy: .public)")
+            if revision == autoFillGrantRevision { removeAutoFillGrants() }
+        }
+    }
+
+    /// Renews only the grant this refresh wrote: any newer refresh or removal stops it.
+    private func scheduleAutoFillGrantRenewal(revision: UInt64) {
+        autoFillGrantRenewal = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(Self.autoFillGrantLifetime / 2)) } catch { return }
+            guard let self, revision == self.autoFillGrantRevision else { return }
+            await self.refreshAutoFillGrant()
+        }
+    }
+
+    /// Deletes the grants: the loaded account's at lock, sign-out and account switch (only it is
+    /// ever granted, and those paths must not read the Keychain); every account's at launch, quit
+    /// and when another account signs in beside it (`allAccounts`).
+    func removeAutoFillGrants(allAccounts: Bool = true) {
+        autoFillGrantRevision &+= 1
+        autoFillGrantRenewal?.cancel()
+        autoFillGrantRenewal = nil
+        let others = allAccounts ? accountRegistry.accountIDs() : []
+        let granted = [autoFillGrantAccount, loadedUserId].compactMap { $0 }
+        autoFillGrantAccount = nil
+        for userId in Set(others + granted) {
+            do { try keychain.delete(key: KeychainKey.user(userId, SilentAutoFillGrant.entry)) }
+            catch KeychainError.itemNotFound { /* Already gone: the wanted end state. */ }
+            catch { logger.error("AutoFill grant could not be deleted") }
+        }
     }
 }

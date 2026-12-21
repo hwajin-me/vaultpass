@@ -336,6 +336,19 @@ final class ItemIconEditorModelTests: XCTestCase {
         XCTAssertTrue(makeModel(FakeIconCommitter(value: "attachment:abc")).summary
             .localizedCaseInsensitiveContains("uploaded"))
     }
+
+    /// The edit form shows a short title with the detail beneath it, so neither wraps mid-phrase.
+    func testSummaryTitleAndDetailSplitTheSummary() {
+        let automatic = makeModel(FakeIconCommitter())
+        XCTAssertEqual(automatic.summaryTitle, "Automatic")
+        XCTAssertEqual(automatic.summaryDetail, "Website icon or item type")
+        let symbol = makeModel(FakeIconCommitter(value: "sf:star.fill"))
+        XCTAssertEqual(symbol.summaryTitle, "Symbol")
+        XCTAssertEqual(symbol.summaryDetail, "star.fill")
+        let uploaded = makeModel(FakeIconCommitter(value: "attachment:abc"))
+        XCTAssertEqual(uploaded.summaryTitle, "Uploaded image")
+        XCTAssertNil(uploaded.summaryDetail)
+    }
 }
 
 // MARK: - Commands from menus

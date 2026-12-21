@@ -385,3 +385,63 @@ final class AutofillFollowUpTests: XCTestCase {
         XCTAssertTrue(safari.fills.isEmpty)
     }
 }
+
+
+// MARK: - AutoFill without verification
+
+final class SilentAutoFillSettingTests: XCTestCase {
+    func testNothingFillsWithoutVerificationUntilChosen() {
+        let defaults = AppDefaults.ephemeral()
+        XCTAssertEqual(SilentAutoFill.kinds(in: defaults), [])
+        SilentAutoFill.set([.oneTimeCodes, .passkeys], in: defaults)
+        XCTAssertEqual(SilentAutoFill.kinds(in: defaults), [.oneTimeCodes, .passkeys])
+        SilentAutoFill.set([], in: defaults)
+        XCTAssertEqual(SilentAutoFill.kinds(in: defaults), [])
+    }
+
+    func testUnknownStoredKindsAreIgnored() {
+        let defaults = AppDefaults.ephemeral()
+        defaults.set(["passwords", "somethingNew"], forKey: SilentAutoFill.settingKey)
+        XCTAssertEqual(SilentAutoFill.kinds(in: defaults), [.passwords])
+    }
+}
+
+final class SilentAutoFillGrantTests: XCTestCase {
+    private let key = Data(repeating: 7, count: 64)
+
+    private func clock(_ now: Double, boot: String? = "boot-1") -> SilentAutoFillClock {
+        SilentAutoFillClock(now: { now }, boot: { boot })
+    }
+
+    func testAGrantRoundTrips() throws {
+        let grant = SilentAutoFillGrant(kinds: [.passwords], generation: Data("g1".utf8), key: key, lifetime: 600)
+        let decoded = try XCTUnwrap(SilentAutoFillGrant.decode(try grant.encoded()))
+        XCTAssertEqual(decoded.kinds, [.passwords])
+        XCTAssertEqual(decoded.generation, Data("g1".utf8))
+        XCTAssertEqual(decoded.key, key)
+        XCTAssertTrue(decoded.isCurrent())
+    }
+
+    func testMalformedGrantsAreRejected() throws {
+        XCTAssertNil(SilentAutoFillGrant.decode(Data("not json".utf8)))
+        let short = SilentAutoFillGrant(kinds: [.passwords], generation: Data(), key: Data(repeating: 1, count: 32), lifetime: 600)
+        XCTAssertNil(SilentAutoFillGrant.decode(try short.encoded()), "a vault key is 64 bytes")
+        let empty = SilentAutoFillGrant(kinds: [], generation: Data(), key: key, lifetime: 600)
+        XCTAssertNil(SilentAutoFillGrant.decode(try empty.encoded()), "no kinds is no grant")
+    }
+
+    /// The window is monotonic and per boot: neither a later time, a clock set back before the
+    /// grant, nor another boot keeps it alive.
+    func testAGrantHoldsOnlyWithinItsWindowOnThisBoot() {
+        let grant = SilentAutoFillGrant(kinds: [.oneTimeCodes], generation: Data(), key: key, lifetime: 600, clock: clock(1_000))
+        XCTAssertTrue(grant.isCurrent(clock: clock(1_000)))
+        XCTAssertTrue(grant.isCurrent(clock: clock(1_599)))
+        XCTAssertFalse(grant.isCurrent(clock: clock(1_600)), "lifetime over")
+        XCTAssertFalse(grant.isCurrent(clock: clock(999)), "before it was written: another boot")
+        XCTAssertFalse(grant.isCurrent(clock: clock(1_100, boot: "boot-2")), "after a restart")
+        XCTAssertEqual(grant.remaining(clock: clock(1_500)), 100)
+        let unknownBoot = SilentAutoFillGrant(kinds: [.oneTimeCodes], generation: Data(), key: key, lifetime: 600,
+                                              clock: clock(1_000, boot: nil))
+        XCTAssertFalse(unknownBoot.isCurrent(clock: clock(1_100, boot: nil)), "fails closed without a boot ID")
+    }
+}

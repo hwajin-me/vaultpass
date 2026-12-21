@@ -117,12 +117,38 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         showPicker()
     }
 
-    /// QuickType without UI never unlocks or prompts, and an offline session never outlives
-    /// the picker that unlocked it. So every no-UI request asks for the interactive path,
+    /// QuickType without UI never prompts. It fills only through "Fill without verification"
+    /// (`SilentAutoFill`, while VaultPass is unlocked); otherwise it asks for the interactive path,
     /// where the chosen record completes right after unlock (`completeAfterUnlock`).
     override func provideCredentialWithoutUserInteraction(for credentialIdentity: ASPasswordCredentialIdentity) {
-        begin(.password, services: [Self.service(credentialIdentity.serviceIdentifier)], record: credentialIdentity.recordIdentifier)
-        cancel(.userInteractionRequired)
+        provideWithoutInteraction(.password, service: Self.service(credentialIdentity.serviceIdentifier),
+                                  record: credentialIdentity.recordIdentifier)
+    }
+
+    /// One QuickType record, filled with the app's grant or not at all. The record must still match
+    /// the request's service (`CredentialSelectionPolicy`, checked by the model), exactly as in the
+    /// picker; anything missing ends in `.userInteractionRequired`, so the system shows the picker.
+    private func provideWithoutInteraction(_ mode: Mode, service: String, record: String?,
+                                           request: ASPasskeyCredentialRequest? = nil) {
+        begin(mode, services: [service], record: record, request: request)
+        configureModel()
+        let token = requestToken
+        guard let record = model.requestedRecord, !model.silentKinds.isEmpty else { return cancel(.userInteractionRequired) }
+        Task { @MainActor in
+            guard await model.unlockWithoutVerification(), token == requestToken, !completed,
+                  let item = model.items.first(where: { $0.id == record }) else {
+                if token == requestToken { cancel(.userInteractionRequired) }
+                return
+            }
+            switch mode {
+            case .oneTimeCode: await finishCode(record: record)
+            case .passkeyAssertion: await finishPasskey(record: record)
+            case .password: await finishPassword(item, confirmed: false)
+            case .passkeyRegistration: break
+            }
+            guard token == requestToken else { return }
+            if completed { LoginUsage.record(itemID: item.id) } else { cancel(.userInteractionRequired) }
+        }
     }
 
     #if os(iOS) && compiler(>=6.2.3)
@@ -217,12 +243,23 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     }
 
     override func provideCredentialWithoutUserInteraction(for credentialRequest: any ASCredentialRequest) {
-        // Same rule for passwords, codes and passkeys: no unlocked session exists without UI,
-        // and a passkey signed here could only report UV = 0.
-        begin(.password, services: [])
-        cancel(credentialRequest.credentialIdentity is ASPasswordCredentialIdentity
-               || credentialRequest.credentialIdentity is ASOneTimeCodeCredentialIdentity
-               || credentialRequest.credentialIdentity is ASPasskeyCredentialIdentity ? .userInteractionRequired : .credentialIdentityNotFound)
+        // Same rule for passwords, codes and passkeys: filled without UI only with the app's grant
+        // ("Fill without verification"); a passkey signed so reports UV = 0.
+        switch credentialRequest.credentialIdentity {
+        case let identity as ASOneTimeCodeCredentialIdentity:
+            provideWithoutInteraction(.oneTimeCode, service: Self.service(identity.serviceIdentifier),
+                                      record: identity.recordIdentifier)
+        case let identity as ASPasswordCredentialIdentity:
+            provideCredentialWithoutUserInteraction(for: identity)
+        case let identity as ASPasskeyCredentialIdentity:
+            guard let request = credentialRequest as? ASPasskeyCredentialRequest else { fallthrough }
+            provideWithoutInteraction(.passkeyAssertion, service: "https://" + identity.relyingPartyIdentifier,
+                                      record: identity.recordIdentifier, request: request)
+        default:
+            begin(.password, services: [])
+            cancel(credentialRequest.credentialIdentity is ASPasskeyCredentialIdentity
+                   ? .userInteractionRequired : .credentialIdentityNotFound)
+        }
     }
 
     /// The user already chose one record in QuickType; unlocking is the only step left.
@@ -245,33 +282,39 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             case .passkeyAssertion where model.matchesPasskey(item):
                 await finishPasskey(record: item.id)
             case .password, .passkeyAssertion:
-                guard let credential = await model.credential(record: item.id, services: model.services, confirmed: confirmed),
-                      token == requestToken, !completed else { return }
-                // Read before finishing: completing the request locks this process's vault, and
-                // the app's session ID must be the one in force when the values were handed over.
-                #if os(macOS)
-                let account = vault.unlockedAccountID
-                let appSession = AutofillSessionID.current()
-                #endif
-                finish(credential)
-                // The app copies the code if its setting and the item's permissions allow; this
-                // process ends right after filling and could not clear the clipboard later. The
-                // account and time bind the request to this vault session: the app ignores it for
-                // another account or after a lock (`AutofillCodeRequest.accepts`).
-                // iOS offers the code itself on the next page (`ProvidesOneTimeCodes`), and the app
-                // is suspended while this extension runs, so nothing is copied there.
-                #if os(macOS)
-                if completed, let account, let appSession, case .login(let login) = item.content, login.totp != nil {
-                    AutofillCodeRequest.record(itemID: item.id, accountID: account, sessionID: appSession)
-                    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                                         CFNotificationName(AutofillCodeRequest.notification as CFString), nil, nil, true)
-                }
-                #endif
+                await finishPassword(item, confirmed: confirmed)
             }
             // Only the item ID and the time are shared, for "recently used" ordering.
             guard token == requestToken else { return }
             if completed { LoginUsage.record(itemID: item.id) }
         }
+    }
+
+    /// Fills `item`'s password; on macOS the app then copies its code (`AutofillCodeRequest`).
+    private func finishPassword(_ item: VaultItem, confirmed: Bool) async {
+        let token = requestToken
+        guard let credential = await model.credential(record: item.id, services: model.services, confirmed: confirmed),
+              token == requestToken, !completed else { return }
+        // Read before finishing: completing the request locks this process's vault, and
+        // the app's session ID must be the one in force when the values were handed over.
+        #if os(macOS)
+        let account = vault.unlockedAccountID
+        let appSession = AutofillSessionID.current()
+        #endif
+        finish(credential)
+        // The app copies the code if its setting and the item's permissions allow; this
+        // process ends right after filling and could not clear the clipboard later. The
+        // account and time bind the request to this vault session: the app ignores it for
+        // another account or after a lock (`AutofillCodeRequest.accepts`).
+        // iOS offers the code itself on the next page (`ProvidesOneTimeCodes`), and the app
+        // is suspended while this extension runs, so nothing is copied there.
+        #if os(macOS)
+        if completed, let account, let appSession, case .login(let login) = item.content, login.totp != nil {
+            AutofillCodeRequest.record(itemID: item.id, accountID: account, sessionID: appSession)
+            CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                                 CFNotificationName(AutofillCodeRequest.notification as CFString), nil, nil, true)
+        }
+        #endif
     }
 
     override func prepareInterfaceToProvideCredential(for credentialRequest: any ASCredentialRequest) {
@@ -320,8 +363,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         }
         let allowed = passkeyParameters?.allowedCredentials ?? identity.map { [$0.credentialID] } ?? []
         let preference = passkeyParameters?.userVerificationPreference ?? passkeyRequest?.userVerificationPreference
-        // Signing happens only from the picker, after an unlock in this request.
-        let verified = model.unlocked
+        // UV only when this request's unlock asked the user; never for the app's grant.
+        let verified = model.unlocked && model.verifiedUnlock
         guard preference != .required || verified else { return cancel(.userInteractionRequired) }
         do {
             let result = try await vault.passkey(record: record, rpId: rp, hash: hash, allowed: allowed,
@@ -356,6 +399,12 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     }
 
     private func showPicker() {
+        configureModel()
+        presentPicker()
+    }
+
+    /// What the model needs for this request, with or without a picker on screen.
+    private func configureModel() {
         model.oneTimeCodes = mode == .oneTimeCode
         let identity = passkeyRequest?.credentialIdentity as? ASPasskeyCredentialIdentity
         let passkeys = mode == .passkeyAssertion
@@ -372,6 +421,20 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
                                   // The picker's search looks through every login (CredentialPickerQuery.searchesAllLogins).
                                   listsOthers: !model.oneTimeCodes && model.requestedRecord == nil
                                       && (model.passkeyRP == nil || model.passwordsAllowed))
+        // "Fill without verification": everything this request can fill must be allowed. Saving a
+        // new login or creating a passkey changes the vault and always asks.
+        model.silentKinds = switch mode {
+        case .password: passwordDraft == nil ? [.passwords] : []
+        case .oneTimeCode: [.oneTimeCodes]
+        // A site that requires user verification gets the prompt: without it UV would be 0.
+        case .passkeyAssertion where (passkeyParameters?.userVerificationPreference
+                                      ?? passkeyRequest?.userVerificationPreference) == .required: []
+        case .passkeyAssertion: model.passwordsAllowed ? [.passkeys, .passwords] : [.passkeys]
+        case .passkeyRegistration: []
+        }
+    }
+
+    private func presentPicker() {
         loadViewIfNeeded()
         if let host {
             #if os(iOS)
@@ -436,7 +499,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 @MainActor @Observable
 final class CredentialPickerModel {
     private let vault: any CredentialVault
-    private var items: [VaultItem] = []
+    private(set) var items: [VaultItem] = []
     private var expiresAt: Date?
     private var timeout: Task<Void, Never>?
     private var generation = 0
@@ -470,6 +533,12 @@ final class CredentialPickerModel {
     var error: String?
     var busy = false
     var unlocked: Bool { expiresAt.map { $0 > Date() } ?? false }
+    /// What this request may fill for "Fill without verification" (`SilentAutoFill`): all must be
+    /// allowed. Empty always asks.
+    var silentKinds: Set<SilentAutoFill.Kind> = []
+    /// The last unlock asked the user (master password, Touch ID or Face ID). False after an
+    /// unlock with the app's grant: passkeys then report no user verification.
+    private(set) var verifiedUnlock = false
 
     init(vault: any CredentialVault) { self.vault = vault }
 
@@ -558,6 +627,22 @@ final class CredentialPickerModel {
     /// - Parameter automatic: the prompt shown without a tap. Its failure (Face ID not set up
     ///   for VaultPass, or dismissed) leaves the password field, not an error.
     func unlock(biometric: Bool, automatic: Bool = false) async {
+        await unlock(method: biometric ? .biometric : .password, automatic: automatic)
+    }
+
+    /// Opens the vault with the app's grant, if the user allowed this request's kind and
+    /// VaultPass is unlocked. Says nothing when it cannot: the usual prompt follows.
+    /// - Returns: whether the vault is open now.
+    @discardableResult
+    func unlockWithoutVerification() async -> Bool {
+        guard !silentKinds.isEmpty else { return false }
+        await unlock(method: .withoutVerification, automatic: true)
+        return unlocked
+    }
+
+    enum UnlockMethod { case password, biometric, withoutVerification }
+
+    private func unlock(method: UnlockMethod, automatic: Bool) async {
         guard !busy else { return }
         busy = true; error = nil
         let attempt = generation
@@ -567,8 +652,13 @@ final class CredentialPickerModel {
         password = ""
         defer { bytes.wipe(); busy = false }
         do {
-            let result = try await (biometric ? vault.unlockWithBiometrics(scope: listScope)
-                                              : vault.unlock(password: bytes, scope: listScope))
+            let result: [VaultItem]
+            switch method {
+            case .biometric: result = try await vault.unlockWithBiometrics(scope: listScope)
+            case .password: result = try await vault.unlock(password: bytes, scope: listScope)
+            case .withoutVerification:
+                result = try await vault.unlockWithoutVerification(kinds: silentKinds, scope: listScope)
+            }
             guard attempt == generation, !Task.isCancelled else { await vault.lock(); return }
             // Ranked before the list appears: no empty flash, and a record already chosen in
             // QuickType can be completed as soon as this call returns.
@@ -579,6 +669,7 @@ final class CredentialPickerModel {
                 return
             }
             items = result
+            verifiedUnlock = method != .withoutVerification
             buildSearchIndex(result)
             bindHistory()
             expiresAt = Date().addingTimeInterval(CredentialSessionPolicy.timeout)
@@ -606,6 +697,8 @@ final class CredentialPickerModel {
         indexTask?.cancel(); indexTask = nil; searchIndex = VaultSearchIndex()
         recentSearches = []
         ranked = []; items = []; expiresAt = nil; password = ""; search = ""
+        verifiedUnlock = false
+        silentKinds = []
         lockBarrier.schedule { [vault] in await vault.lock() }
     }
     func oneTimeCode(record: String?, services: [String]) async -> String? {
@@ -973,6 +1066,10 @@ fileprivate struct CredentialPickerView: View {
         // Asked for at once, as the system's own AutoFill does; dismissing it leaves the
         // password, never an error (`automatic`).
         .task {
+            guard !model.busy else { return }
+            // "Fill without verification" first: while VaultPass is unlocked and the user allowed
+            // this kind, nothing is asked at all.
+            if await model.unlockWithoutVerification() { return unlocked() }
             guard biometricsAvailable, !model.busy else { return }
             unlock(biometric: true, automatic: true)
         }

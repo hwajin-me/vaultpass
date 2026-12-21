@@ -390,6 +390,28 @@ final class ItemIconEditorModel {
         }
     }
 
+    /// `summary` as a short title for the edit form's icon row.
+    var summaryTitle: String {
+        if pendingImage != nil { return "New image" }
+        switch ItemMetadata.parseIcon(value) {
+        case .attachment: return "Uploaded image"
+        case .symbol: return "Symbol"
+        case .url: return "Web image"
+        case nil: return "Automatic"
+        }
+    }
+
+    /// The line under `summaryTitle`; nil when the title says it all.
+    var summaryDetail: String? {
+        if pendingImage != nil { return "Uploaded when you save" }
+        switch ItemMetadata.parseIcon(value) {
+        case .attachment: return nil
+        case .symbol(let name): return name
+        case .url(let url): return url.host ?? url.absoluteString
+        case nil: return "Website icon or item type"
+        }
+    }
+
     // MARK: Actions
 
     /// File picker result. The security scope is held only while reading.

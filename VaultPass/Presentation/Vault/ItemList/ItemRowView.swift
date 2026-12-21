@@ -55,7 +55,7 @@ struct ItemRowView: View {
     private var statusSymbols: some View {
         HStack(spacing: Spacing.small) {
             if row.hasPasskey { ItemLabel(kind: .passkey, compact: true) }
-            if !row.item.attachments.isEmpty { ItemLabel(kind: .attachments, compact: true) }
+            if row.hasFiles { ItemLabel(kind: .attachments, compact: true) }
             if let org = row.orgName { ItemLabel(kind: .organization(org), compact: true) }
             if row.item.reprompt != 0 { ItemLabel(kind: .reprompt, compact: true) }
             if row.item.isFavorite { ItemLabel(kind: .favorite, compact: true) }
@@ -75,7 +75,7 @@ struct ItemRowView: View {
         if let subtitle = displayedSubtitle { parts.append(subtitle) }
         if row.item.isFavorite { parts.append("Favorite") }
         if row.hasPasskey { parts.append("Passkey") }
-        if !row.item.attachments.isEmpty { parts.append("Attachments") }
+        if row.hasFiles { parts.append("Attachments") }
         if let org = row.orgName { parts.append("Shared in \(org)") }
         if row.item.reprompt != 0 { parts.append("Master password re-prompt") }
         return parts.joined(separator: ", ")
@@ -149,7 +149,8 @@ struct VaultItemIcon: View {
             if let icon = row.customIcon {
                 ItemMetadataIcon(icon: icon, load: loadMetadataIcon, item: row.item, fallbackSymbol: row.symbol,
                                  size: size, faviconLoader: faviconLoader,
-                                 fallbackDomain: row.host, fallbackType: row.type, onFailure: onIconFailure)
+                                 fallbackDomain: row.host, fallbackType: row.type,
+                                 fallbackMonogram: row.type == .login ? row.monogram : nil, onFailure: onIconFailure)
             } else {
                 switch row.automaticIcon {
                 case .website(let domain):

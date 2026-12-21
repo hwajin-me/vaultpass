@@ -73,6 +73,14 @@ final class AuthRepositoryImpl: AuthRepository, EmbeddedBiometricUnlock {
     var neverLockState: (userId: String, enabled: Bool)?
     /// Accounts locked by hand in this run. Keeps them locked even if deleting the kept key failed.
     var automaticUnlockPaused: Set<String> = []
+    /// Bumped by every AutoFill grant refresh and removal: only the latest may write
+    /// (`refreshAutoFillGrant`), so an older one finishing late cannot restore a stale grant.
+    var autoFillGrantRevision: UInt64 = 0
+    /// Renews the AutoFill grant before its short lifetime ends, while the app runs unlocked.
+    var autoFillGrantRenewal: Task<Void, Never>?
+    /// The account the last AutoFill grant was written for, so a lock deletes exactly that one
+    /// without reading the Keychain.
+    var autoFillGrantAccount: String?
     /// Whether the active account enrolled Touch ID; nil for an account from before
     /// several accounts were supported, where the app-wide preference decides alone.
     /// Cached so `biometricUnlockAvailable` stays a keychain-free check.
@@ -208,6 +216,8 @@ final class AuthRepositoryImpl: AuthRepository, EmbeddedBiometricUnlock {
                 // Another account signs in beside the previous one, which stays signed in.
                 // Its vault must not stay decrypted next to this one (normally already locked
                 // by `beginAddingAccount`); its local data stays for when it is used again.
+                // Its AutoFill grant goes with it; the new account's is written below.
+                removeAutoFillGrants()
                 await onVaultLocked?()
                 await credentialIdentities?.clear()
             } else {
@@ -269,6 +279,9 @@ final class AuthRepositoryImpl: AuthRepository, EmbeddedBiometricUnlock {
         loadedAccountIDs = accountRegistry.accountIDs()
         isAddingAccount = false
         addingFromAccountID = nil
+        // After the active account is recorded: the grant belongs to it.
+        // "Fill without verification": from here AutoFill may answer without a prompt.
+        await refreshAutoFillGrant()
 
         await onAccountChanged?()
         return Account(

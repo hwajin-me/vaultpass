@@ -398,8 +398,11 @@ struct VaultBrowserView: View {
                     selection: Binding(
                         get: { viewModel.isGlobalSearch ? nil : viewModel.sidebarSelection },
                         set: { newValue in
-                            if let value = newValue {
-                                Task { @MainActor in viewModel.sidebarSelection = value }
+                            // Deferred out of the view update; only the latest pick is applied, so a
+                            // quick run of clicks does not replay every category in between.
+                            guard let value = newValue, value != viewModel.sidebarSelection else { return }
+                            Task { @MainActor in
+                                if viewModel.sidebarSelection != value { viewModel.sidebarSelection = value }
                             }
                         }
                     ),
@@ -519,6 +522,11 @@ struct VaultBrowserView: View {
             Text("Items in \"\(folderToDelete?.name ?? "")\" will not be deleted. They will become unfoldered.")
         }
         .task { await viewModel.refreshAccessMode() }
+        // Typing right after opening or switching to the app searches the vault (macOS).
+        .searchFieldAutoFocus(isModalOpen: { viewModel.editSheetOpen || createViewModel != nil || authenticatorImport != nil }) {
+            isSearchFieldFocused = true
+            searchFieldKeyFocus = true
+        }
         // Icons load in the background after unlock and each sync, so rows find them in
         // memory while scrolling. Only public website hosts; nothing secret is sent.
         .task(id: viewModel.itemsRevision) {
@@ -1123,5 +1131,97 @@ extension VaultBrowserView {
     /// The website hosts rows would show icons for, in list order, worked out off the main actor.
     @concurrent nonisolated static func iconHosts(_ items: [VaultItem]) async -> [String] {
         items.lazy.filter { !$0.isDeleted }.compactMap { ItemListRow(item: $0, orgName: nil).host }
+    }
+}
+
+// MARK: - Search field focus
+
+/// When the vault window should put the cursor in the search field: on opening, when the app is
+/// activated and when the window gets focus back from another window, so typing searches at once.
+/// Decided apart from the view so the rules are testable.
+nonisolated enum SearchFieldAutoFocusPolicy {
+    enum Trigger: Equatable {
+        case appeared
+        case appActivated
+        /// `fromChild`: the window that lost focus was this window's sheet or popover, whose
+        /// dismissal already chose where focus goes (usually the list).
+        case windowBecameKey(fromChild: Bool)
+    }
+
+    /// `modalOpen`: a sheet or the item editor is open; typing belongs there.
+    static func shouldFocus(_ trigger: Trigger, modalOpen: Bool) -> Bool {
+        guard !modalOpen else { return false }
+        if case .windowBecameKey(fromChild: true) = trigger { return false }
+        return true
+    }
+}
+
+/// Watches the hosting window's focus and app activation and calls `focus` when
+/// `SearchFieldAutoFocusPolicy` says so. macOS only.
+private struct SearchFieldAutoFocus: ViewModifier {
+    let isModalOpen: () -> Bool
+    let focus: () -> Void
+    @State private var window: NSWindow?
+    /// Whether the window that last lost focus was a sheet or popover of `window`.
+    @State private var lastResignedWasChild = false
+
+    func body(content: Content) -> some View {
+        content
+            .background { HostWindowReader(window: $window).frame(width: 0, height: 0) }
+            // Once the view is in its window: a focus request before the search field exists is lost.
+            .onChange(of: window) { old, new in if old == nil, new != nil { apply(.appeared) } }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                // Only the window that is in front; the menu bar panel or Settings keep their focus.
+                guard let window, window.isKeyWindow || NSApp.keyWindow == nil else { return }
+                apply(.appActivated)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
+                guard let resigned = note.object as? NSWindow, let window, resigned !== window else { return }
+                lastResignedWasChild = resigned.sheetParent === window || resigned.parent === window
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+                guard let window, note.object as? NSWindow === window else { return }
+                let fromChild = lastResignedWasChild
+                lastResignedWasChild = false
+                // Activation also makes the window key; it is handled there.
+                guard NSApp.isActive else { return }
+                apply(.windowBecameKey(fromChild: fromChild))
+            }
+    }
+
+    private func apply(_ trigger: SearchFieldAutoFocusPolicy.Trigger) {
+        let modalOpen = isModalOpen() || window?.attachedSheet != nil
+        guard SearchFieldAutoFocusPolicy.shouldFocus(trigger, modalOpen: modalOpen) else { return }
+        focus()
+    }
+}
+
+/// Reports the window a view is in.
+private struct HostWindowReader: NSViewRepresentable {
+    @Binding var window: NSWindow?
+
+    func makeNSView(context: Context) -> NSView { WindowReportingView(report: { window = $0 }) }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class WindowReportingView: NSView {
+        let report: (NSWindow?) -> Void
+        init(report: @escaping (NSWindow?) -> Void) {
+            self.report = report
+            super.init(frame: .zero)
+        }
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let window = self.window
+            // After the current update: a binding written during layout is ignored.
+            DispatchQueue.main.async { [report] in report(window) }
+        }
+    }
+}
+
+extension View {
+    /// See `SearchFieldAutoFocus`.
+    fileprivate func searchFieldAutoFocus(isModalOpen: @escaping () -> Bool, focus: @escaping () -> Void) -> some View {
+        modifier(SearchFieldAutoFocus(isModalOpen: isModalOpen, focus: focus))
     }
 }

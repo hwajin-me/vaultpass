@@ -219,7 +219,9 @@ struct SidebarSendRows: View {
     let onDelete: (TextSend) -> Void
 
     var body: some View {
-        if list.isLoading && list.sends.isEmpty && !list.hasLoaded {
+        // Not while an error row is shown: a retry that fails again would add and remove a row,
+        // moving every section below it.
+        if list.isLoading && list.sends.isEmpty && !list.hasLoaded && list.errorMessage == nil {
             HStack(spacing: Spacing.headerGap) {
                 ProgressView().controlSize(.small)
                 Text("Loading Sends…").font(Typography.listSubtitle)
@@ -239,7 +241,7 @@ struct SidebarSendRows: View {
                     .vaultMutationControl()
             }
         }
-        if !list.isLoading || list.hasLoaded, list.sends.isEmpty, list.unreadableCount == 0, list.errorMessage == nil || quietErrors {
+        if !list.isLoading || list.hasLoaded || list.errorMessage != nil, list.sends.isEmpty, list.unreadableCount == 0, list.errorMessage == nil || quietErrors {
             // A quiet empty row with the way forward, not a header with nothing under it.
             // New Send is the section header's + and the toolbar button; a second button here
             // crowded the row until "No Sends" was cut off.
@@ -349,6 +351,12 @@ struct SidebarActionRow<Content: View, Actions: View>: View {
         HStack(spacing: Spacing.small) {
             content
             Spacer(minLength: Spacing.none)
+        }
+        // The name makes room for the button, but the button sits over the row rather than in
+        // it: a control inside the row changed the row's height when the pointer crossed it,
+        // so the sidebar jumped while scrolling.
+        .padding(.trailing, showsMenu ? ControlMetrics.sidebarRowMenuWidth : Spacing.none)
+        .overlay(alignment: .trailing) {
             if showsMenu {
                 Menu {
                     actions

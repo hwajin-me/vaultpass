@@ -59,6 +59,18 @@ final class ItemIconAttachmentTests: XCTestCase {
         XCTAssertTrue(ItemIconAttachment.isSVG(attachment("ICON.SVG")))
     }
 
+    /// The list's paperclip badge and Attachments filter count files, not the item's icon.
+    func testIconFilesAreNotCountedAsFiles() {
+        let stored = attachment("vaultpass-icon.png", id: "a1")
+        XCTAssertFalse(ItemIconAttachment.hasFiles([stored], icon: .attachment("a1")))
+        XCTAssertFalse(ItemIconAttachment.hasFiles([stored], icon: nil), "the stored icon is never a file")
+        XCTAssertFalse(ItemIconAttachment.hasFiles([attachment("icon.png")], icon: .attachment("icon.png")))
+        XCTAssertTrue(ItemIconAttachment.hasFiles([attachment("icon.png")], icon: .symbol("star")),
+                      "an icon.* file that is not the icon is an ordinary file")
+        XCTAssertTrue(ItemIconAttachment.hasFiles([stored, attachment("report.pdf")], icon: .attachment("a1")))
+        XCTAssertFalse(ItemIconAttachment.hasFiles([], icon: nil))
+    }
+
     func testOtherFilesIncompleteUploadsAndLargeFilesAreIgnored() {
         XCTAssertNil(ItemIconAttachment.candidate(in: [attachment("icon.pdf"), attachment("icons.png"),
                                                        attachment("vaultpass-icon.png"), attachment("icon")]))

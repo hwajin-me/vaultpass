@@ -49,10 +49,9 @@ struct FaviconView: View {
             } else if let monogram {
                 MonogramTile(monogram: monogram, size: size)
             } else {
-                Image(systemName: itemType.sfSymbol)
-                    .resizable()
-                    .scaledToFill()
-                    .foregroundStyle(.secondary)
+                // The same tile as every other symbol icon; a bare symbol filled the frame and
+                // looked out of place next to tiles.
+                SymbolTile(symbol: itemType.sfSymbol, size: size)
             }
         }
         .frame(width: size, height: size)

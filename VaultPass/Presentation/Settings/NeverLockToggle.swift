@@ -53,3 +53,52 @@ struct NeverLockToggle: View {
         }
     }
 }
+
+/// "Fill without verification": which AutoFill requests are answered without the master
+/// password, Touch ID or Face ID while VaultPass is unlocked (`SilentAutoFill`). Asks before the
+/// first kind is allowed. Shared by the macOS and iOS security settings.
+struct AutoFillWithoutVerificationSettings: View {
+    let authRepository: any AuthRepository
+    @State private var kinds = SilentAutoFill.kinds(in: AppDefaults.store)
+    @State private var pending: SilentAutoFill.Kind?
+
+    /// The Mac's Safari extension fills through the running app and never asks; only iOS's does.
+    private var shownKinds: [SilentAutoFill.Kind] {
+        #if os(macOS)
+        SilentAutoFill.Kind.allCases.filter { $0 != .browserForms }
+        #else
+        SilentAutoFill.Kind.allCases
+        #endif
+    }
+
+    static let footer = "While VaultPass is unlocked, AutoFill fills these without asking for Touch ID, Face ID "
+        + "or your master password. When VaultPass locks, AutoFill asks again. Items that ask for the "
+        + "master password again always ask."
+
+    var body: some View {
+        ForEach(shownKinds, id: \.self) { kind in
+            Toggle(kind.title, isOn: Binding(
+                get: { kinds.contains(kind) },
+                set: { on in
+                    if on, kinds.isEmpty { pending = kind } else { change(kind, to: on) }
+                }))
+        }
+        .alert("Fill without verification?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
+            Button("Allow", role: .destructive) {
+                if let pending { change(pending, to: true) }
+                pending = nil
+            }
+            Button("Cancel", role: .cancel) { pending = nil }
+        } message: {
+            Text("While VaultPass is unlocked, anyone who can use this device can fill what you allow here "
+                 + "without Touch ID, Face ID or your master password.")
+        }
+    }
+
+    private func change(_ kind: SilentAutoFill.Kind, to enabled: Bool) {
+        if enabled { kinds.insert(kind) } else { kinds.remove(kind) }
+        SilentAutoFill.set(kinds, in: AppDefaults.store)
+        // Written now while unlocked; deleted when nothing is left.
+        Task { await authRepository.refreshAutoFillGrant(expires: nil) }
+    }
+}

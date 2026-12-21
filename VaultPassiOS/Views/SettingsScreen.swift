@@ -202,6 +202,11 @@ private struct SecuritySettings: View {
                 Text(neverLocks ? NeverLockToggle.footer : "Time without using VaultPass, also while other apps are open. Device locking is controlled separately by “Lock when the device locks”.")
             }
             Section {
+                AutoFillWithoutVerificationSettings(authRepository: container.authRepository)
+            } header: { Text("Fill Without Verification") } footer: {
+                Text(AutoFillWithoutVerificationSettings.footer)
+            }
+            Section {
                 Picker("Passwords and secrets", selection: settings.binding(\.revealSecretsByDefault)) {
                     Text("Hidden until tapped").tag(false)
                     Text("Always shown").tag(true)

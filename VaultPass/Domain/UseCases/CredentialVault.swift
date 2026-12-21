@@ -32,6 +32,9 @@ nonisolated struct CredentialListScope: Sendable, Equatable {
 protocol CredentialVault {
     func unlock(password: Data, scope: CredentialListScope) async throws -> [VaultItem]
     func unlockWithBiometrics(scope: CredentialListScope) async throws -> [VaultItem]
+    /// Opens the vault with the app's grant (`SilentAutoFill`), without a prompt, when the user
+    /// allowed every one of `kinds`. Throws otherwise, and while VaultPass is locked.
+    func unlockWithoutVerification(kinds: Set<SilentAutoFill.Kind>, scope: CredentialListScope) async throws -> [VaultItem]
     var hasPartialVault: Bool { get }
     /// The local account ID of the unlocked vault, for vault-context ranking; nil when locked.
     var unlockedAccountID: String? { get }
@@ -51,7 +54,17 @@ extension CredentialVault {
     var history: (any ActivityHistoryRepository)? { nil }
     func unlock(password: Data) async throws -> [VaultItem] { try await unlock(password: password, scope: .all) }
     func unlockWithBiometrics() async throws -> [VaultItem] { try await unlockWithBiometrics(scope: .all) }
+    func unlockWithoutVerification(kinds: Set<SilentAutoFill.Kind>) async throws -> [VaultItem] {
+        try await unlockWithoutVerification(kinds: kinds, scope: .all)
+    }
+    /// Fixtures never hold a grant: they always ask.
+    func unlockWithoutVerification(kinds: Set<SilentAutoFill.Kind>, scope: CredentialListScope) async throws -> [VaultItem] {
+        throw CredentialVaultVerificationRequired()
+    }
 }
+
+/// `unlockWithoutVerification` found no grant for the request; the caller asks instead.
+nonisolated struct CredentialVaultVerificationRequired: Error, Equatable {}
 
 extension LoginURI {
     /// Use only with an application identifier supplied by the operating system.

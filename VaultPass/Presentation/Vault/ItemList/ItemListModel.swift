@@ -41,6 +41,8 @@ nonisolated struct ItemListRow: Identifiable, Equatable {
     let type: ItemType
     let monogram: Monogram
     let hasPasskey: Bool
+    /// Attachments other than the item's icon (the paperclip badge).
+    let hasFiles: Bool
     /// Built from a template (Identity or Secure Note ciphers); such logins show their symbol.
     let hasTemplate: Bool
     let permissions: ItemPermissions
@@ -66,6 +68,7 @@ nonisolated struct ItemListRow: Identifiable, Equatable {
         let template = item.template(configuration: configuration)
         self.hasTemplate = template != nil
         self.customIcon = ItemIconAttachment.icon(metadata: metadata.icon, attachments: item.attachments)
+        self.hasFiles = ItemIconAttachment.hasFiles(item.attachments, icon: customIcon)
         self.type = item.displayType
         self.symbol = template?.symbol ?? item.displayType.sfSymbol
         var websites: [String] = []
@@ -340,7 +343,12 @@ nonisolated enum ItemListFilter: String, CaseIterable, Identifiable {
         case .passkey:
             if case .login(let login) = item.content { return !login.passkeys.isEmpty }
             return false
-        case .attachments: return !item.attachments.isEmpty
+        case .attachments:
+            // The item's own icon is not a file (same rule as the row's paperclip badge).
+            guard !item.attachments.isEmpty else { return false }
+            let metadata = ItemMetadata(fields: item.metadataFields, configuration: FieldIntegrations.current)
+            let icon = ItemIconAttachment.icon(metadata: metadata.icon, attachments: item.attachments)
+            return ItemIconAttachment.hasFiles(item.attachments, icon: icon)
         case .shared: return item.organizationId != nil
         case .reprompt: return item.reprompt != 0
         }
@@ -477,6 +485,14 @@ nonisolated struct ItemListSnapshot: Sendable {
 
     var items: [VaultItem] { source.items }
     var pane: SidebarSelection? { source.pane }
+
+    /// Everything shown and looked up is the same (everything else is derived from these), so
+    /// publishing `other` again would only make the list view diff itself for nothing.
+    func hasSameContent(as other: ItemListSnapshot) -> Bool {
+        isPartial == other.isPartial && source.pane == other.source.pane && source.isRanked == other.source.isRanked
+            && searchResultIDs == other.searchResultIDs && sections == other.sections
+            && source.matches == other.source.matches && source.items == other.source.items
+    }
 
     /// Nothing loaded yet.
     init() {}

@@ -396,10 +396,22 @@ struct DraftItemIconControl: View {
             } else if let model {
                 ItemIconButton(model: model, isPresented: $presented) { preview }
                 if showsSummary {
-                    Text(model.summary).font(Typography.fieldValue).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Change Icon…") { presented = true }
+                    // Title over detail, leading-aligned: one long phrase wrapped against the
+                    // button and read as right-aligned in the form's value column.
+                    VStack(alignment: .leading, spacing: Spacing.itemRowTextGap) {
+                        Text(model.summaryTitle).font(Typography.fieldValue)
+                        if let detail = model.summaryDetail {
+                            Text(detail).font(Typography.fieldLabel).foregroundStyle(.secondary)
+                        }
+                    }
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                    Button("Change…") { presented = true }
                         .disabled(model.availability != .editable)
+                        .accessibilityLabel("Change Icon")
                 }
             } else {
                 preview

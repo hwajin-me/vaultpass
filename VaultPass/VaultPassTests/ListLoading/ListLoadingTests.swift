@@ -2,6 +2,21 @@ import XCTest
 @testable import VaultPass
 
 final class ListLoadingTests: XCTestCase {
+    /// A rebuild that produced the same list keeps the published one (and its ID), so the list
+    /// view is not diffed again and does not move while scrolling.
+    func testSnapshotsWithTheSameContentAreRecognised() {
+        var input = ItemListInput()
+        input.source.pane = .allItems
+        let first = ItemListSnapshot(input)
+        XCTAssertTrue(ItemListSnapshot(input).hasSameContent(as: first))
+        var other = input
+        other.source.pane = .favorites
+        XCTAssertFalse(ItemListSnapshot(other).hasSameContent(as: first))
+        var partial = ItemListSnapshot(input)
+        partial.isPartial = true
+        XCTAssertFalse(partial.hasSameContent(as: first))
+    }
+
     func testPaneCacheEvictsLeastRecentlyUsedEntry() {
         var cache = ItemListPaneCache()
         let options = ItemListOptions()

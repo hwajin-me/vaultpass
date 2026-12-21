@@ -330,6 +330,14 @@ enum ControlMetrics {
     static var listLetterMinHeight: CGFloat { InterfaceAppearance.points(20) }
     /// Item list rows hold a 26 pt icon plus two text lines.
     static var listRowMinHeight: CGFloat { InterfaceAppearance.listPoints(44) }
+    /// Two list text lines with room for CJK line heights, at the interface size.
+    static var listRowTwoLineHeight: CGFloat { InterfaceAppearance.points(40) }
+    /// The one height of every item list row. Fixed, not a minimum: rows that sized themselves
+    /// (taller CJK lines, compact density shorter than two lines) differed from the List's
+    /// estimates, so the list stuttered and its scroll position drifted.
+    static var listRowHeight: CGFloat { max(listRowMinHeight, listRowTwoLineHeight) }
+    /// Room a sidebar row's name leaves for its "…" actions button while it shows.
+    static var sidebarRowMenuWidth: CGFloat { InterfaceAppearance.points(20) }
     /// Middle column. Codes rows carry name, code and countdown on one line, so they need more.
     static var listColumnMin: CGFloat { InterfaceAppearance.points(220) }
     static var listColumnIdeal: CGFloat { InterfaceAppearance.points(280) }

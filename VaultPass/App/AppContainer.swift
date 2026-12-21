@@ -228,6 +228,14 @@ final class AppContainer: ObservableObject {
             credentialIdentities: credentialIdentities
         )
         auth.onVaultLocked = { await vault.clearVault() }
+        // A grant left by a crash or a kill while unlocked: the app starts locked, so does AutoFill.
+        auth.removeAutoFillGrants()
+        // Quitting ends the unlocked session: AutoFill asks again at once (a crash is bounded by
+        // the grant's short lifetime instead).
+        _ = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
+                                                   queue: .main) { [weak auth] _ in
+            MainActor.assumeIsolated { auth?.removeAutoFillGrants() }
+        }
         // Keeps the system AutoFill index in step with local edits between syncs.
         // `vault` is held weakly because it owns this handler.
         Task {

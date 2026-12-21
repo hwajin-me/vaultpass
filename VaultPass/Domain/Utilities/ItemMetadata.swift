@@ -611,6 +611,40 @@ nonisolated enum AutofillCodeRequest {
     }
 }
 
+/// "Fill without verification": which AutoFill requests may be answered without the master
+/// password, Touch ID or Face ID while VaultPass is unlocked. Off (empty) by default.
+///
+/// Stored in the app's own defaults. The extensions never read this choice: they read the
+/// kinds from the grant the app writes to the Keychain (`SilentAutoFillGrant`), so changing the
+/// shared App Group cannot widen what a grant allows.
+nonisolated enum SilentAutoFill {
+    enum Kind: String, CaseIterable, Codable, Sendable {
+        case oneTimeCodes, passwords, passkeys
+        /// Logins, cards and identities filled by the Safari extension on iOS.
+        case browserForms
+
+        var title: String {
+            switch self {
+            case .oneTimeCodes: "Verification codes"
+            case .passwords: "Passwords"
+            case .passkeys: "Passkeys"
+            case .browserForms: "Safari extension (logins, cards, identities)"
+            }
+        }
+    }
+
+    static let settingKey = "autofill.withoutVerification"
+
+    static func kinds(in defaults: UserDefaults) -> Set<Kind> {
+        Set((defaults.stringArray(forKey: settingKey) ?? []).compactMap(Kind.init(rawValue:)))
+    }
+
+    static func set(_ kinds: Set<Kind>, in defaults: UserDefaults) {
+        if kinds.isEmpty { defaults.removeObject(forKey: settingKey) }
+        else { defaults.set(kinds.map(\.rawValue).sorted(), forKey: settingKey) }
+    }
+}
+
 /// A random ID per unlocked vault session of the app, in the shared app group. The app writes a
 /// new one at every unlock and removes it at lock, sign-out and account switch; the AutoFill
 /// extension stamps its code request with it (`AutofillCodeRequest`). It names a session only,
