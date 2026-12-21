@@ -10,6 +10,7 @@ struct ItemDetailView: View {
     var passkeyAlias: (Data) -> String? = { _ in nil }
     var renamePasskeyAlias: (Data, String) throws -> Void = { _, _ in }
     let item:              VaultItem?
+    var preparedRow: ItemListRow? = nil
     let faviconLoader:     FaviconLoader
     let folders:           [Folder]
     var collections: [OrgCollection] = []
@@ -87,9 +88,9 @@ struct ItemDetailView: View {
         }
     }
 
-    private func secretGate(for item: VaultItem) -> SecretGate {
+    private func secretGate(for item: VaultItem, access: ItemPermissions? = nil) -> SecretGate {
         SecretGate(isLocked: item.reprompt != 0 && verifiedItemID != item.id,
-                   hiddenReason: permissions(for: item).viewSecrets ? nil : ItemPermissions.hiddenSecretsReason,
+                   hiddenReason: (access ?? permissions(for: item)).viewSecrets ? nil : ItemPermissions.hiddenSecretsReason,
                    unlock: { then in onVerify?(item, then) })
     }
 
@@ -118,18 +119,19 @@ struct ItemDetailView: View {
     private var compactHeight: Bool { paneSize.height < ControlMetrics.mainWindowMinHeight }
 
     @State private var arrangesLayout = false
-    @State private var offersPasskeySetup = false
     @Environment(\.isReviewDemo) private var isReviewDemo
 
     var body: some View {
         if let item {
+            let access = permissions(for: item)
+            let gate = secretGate(for: item, access: access)
             Form {
                 Group {
                     if item.isDeleted { trashBanner(for: item) }
                     else if item.isArchived { archiveBanner(for: item) }
 
                     // A plain row avoids the grouped Form's extra section-header inset.
-                    itemHeader(for: item)
+                    itemHeader(for: item, access: access)
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
@@ -137,7 +139,7 @@ struct ItemDetailView: View {
                         InlineNotice(message: SyncIssueDiagnostics.text(issue), isError: true)
                     }
                     if let iconError { InlineNotice(message: iconError, isError: true) }
-                    if secretGate(for: item).isLocked {
+                    if gate.isLocked {
                         HStack {
                             InlineNotice(message: "Secrets in this item need your master password.")
                             Spacer()
@@ -154,12 +156,12 @@ struct ItemDetailView: View {
                 }
             }
             .contextMenu {
-                VaultItemActions(item: item, readOnly: readOnly, permissions: permissions(for: item)) {
+                VaultItemActions(item: item, readOnly: readOnly, permissions: access) {
                     onMenuAction?($0, item)
                 }
             }
-            .environment(\.secretGate, secretGate(for: item))
-            .environment(\.itemEditBlockedReason, permissions(for: item).edit ? nil : ItemPermissions.readOnlyReason)
+            .environment(\.secretGate, gate)
+            .environment(\.itemEditBlockedReason, access.edit ? nil : ItemPermissions.readOnlyReason)
             .id(item.id)
             .formStyle(.grouped)
             .detailSurface()
@@ -183,10 +185,6 @@ struct ItemDetailView: View {
             #endif
             .onGeometryChange(for: CGSize.self) { $0.size } action: { paneSize = $0 }
             .onChange(of: item.id) { _, _ in iconError = nil }
-            .task(id: LoginDetailView.PasskeyOfferKey(item: item, revision: itemsRevision)) {
-                offersPasskeySetup = !isReviewDemo
-                    && LoginDetailView.computePasskeyOffer(item: item, relatedItems: metadataItems)
-            }
             .sheet(isPresented: $arrangesLayout) { DetailLayoutSheet(type: item.displayType) }
             .onDisappear {
                 iconError = nil
@@ -284,7 +282,7 @@ struct ItemDetailView: View {
     // MARK: - Subviews
 
     @ViewBuilder
-    private func itemHeader(for item: VaultItem) -> some View {
+    private func itemHeader(for item: VaultItem, access: ItemPermissions) -> some View {
         #if os(iOS)
         let narrow = false
         #else
@@ -292,10 +290,12 @@ struct ItemDetailView: View {
         // wrapping into a thin column beside a tall icon.
         let narrow = paneSize.width < ControlMetrics.detailHeaderNarrowWidth
         #endif
-        let icon = ItemDetailIconControl(item: item, collections: collections, readOnly: readOnly || !permissions(for: item).edit,
+        let icon = ItemDetailIconControl(item: item, collections: collections, readOnly: readOnly || !access.edit,
                                          makeEditViewModel: makeEditViewModel) {
             // Click, drop or paste on the icon to change it; saved at once (ItemIconEditor.swift).
-            VaultItemIcon(row: ItemListRow(item: item, orgName: nil), faviconLoader: faviconLoader,
+            // A save or sync can update the detail before the list snapshot catches up.
+            let row = preparedRow.flatMap { $0.item == item ? $0 : nil } ?? ItemListRow(item: item, orgName: nil)
+            VaultItemIcon(row: row, faviconLoader: faviconLoader,
                           size: ControlMetrics.detailHeaderIcon, loadMetadataIcon: loadMetadataIcon,
                           onIconFailure: { iconError = $0 })
                 .clipShape(RoundedRectangle(cornerRadius: ControlMetrics.detailHeaderIconCornerRadius, style: .continuous))
@@ -679,7 +679,8 @@ struct ItemDetailView: View {
             try await useCase.execute(itemId: item.id, credentialId: credentialID)
             onAttachmentsChanged?()
         }, faviconLoader: faviconLoader, signInRow: part == .main ? signInRow(for: item) : nil,
-            offersPasskeySetup: offersPasskeySetup, parts: [part])
+            offersPasskeySetup: part == .main && !isReviewDemo && PasskeySetupOffer.website(for: l) != nil,
+            parts: [part])
         case .card(let c):       CardDetailView(item: item, card: c, onCopy: onCopy, parts: [part])
         case .identity(let i):   IdentityDetailView(item: item, identity: i, onCopy: onCopy, parts: [part])
         case .secureNote(let n): SecureNoteDetailView(item: item, secureNote: n, onCopy: onCopy, parts: [part])

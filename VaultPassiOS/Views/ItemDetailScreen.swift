@@ -87,7 +87,8 @@ struct ItemDetailScreen: View {
         let container = coordinator.container
         return ItemDetailView(
                 passkeyAlias: vault.passkeyAlias, renamePasskeyAlias: vault.renamePasskeyAlias,
-            item: item, faviconLoader: container.faviconLoader, folders: vault.folders,
+            item: item, preparedRow: vault.listRowsByID[item.id],
+            faviconLoader: container.faviconLoader, folders: vault.folders,
             collections: vault.collections, organizations: vault.organizations,
             onCopy: { [vault] in vault.copy($0, itemID: itemID) },
             decryptionFailures: vault.decryptionFailures,

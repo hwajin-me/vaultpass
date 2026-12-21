@@ -45,6 +45,30 @@ final class VerificationCodeJourneyTests: XCTestCase {
         add(image)
     }
 
+    func testClickKeepsListAndSidebarPositions() throws {
+        let sidebar = app.outlines["Sidebar"].staticTexts["Codes"].firstMatch
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
+        let baseline = sidebar.frame
+        capture("mac-0-list")
+        for (index, id) in ["alpha", "beta", "gamma", "alpha"].enumerated() {
+            let row = element("itemList.row.\(id)")
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            let before = row.frame
+            let start = ContinuousClock.now
+            row.click()
+            let title = element("detail.name")
+            XCTAssertTrue(title.waitForExistence(timeout: 5))
+            let elapsed = start.duration(to: .now)
+            let after = row.frame
+            let current = sidebar.frame
+            XCTContext.runActivity(named: "Click \(id) including automation \(elapsed), shift \(after.minY - before.minY), sidebar \(current.minY - baseline.minY)") { _ in }
+            capture("mac-\(index + 1)-\(id)")
+            XCTAssertEqual(after.minY, before.minY, accuracy: 1)
+            XCTAssertEqual(current.minY, baseline.minY, accuracy: 1)
+            XCTAssertEqual(current.height, baseline.height, accuracy: 1)
+        }
+    }
+
     private func openItem(_ id: String) {
         let row = element("itemList.row.\(id)")
         XCTAssertTrue(row.waitForExistence(timeout: 10), "Row \(id) should exist")

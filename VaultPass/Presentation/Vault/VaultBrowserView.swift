@@ -225,6 +225,7 @@ struct VaultBrowserView: View {
             ItemDetailView(
                 passkeyAlias: viewModel.passkeyAlias, renamePasskeyAlias: viewModel.renamePasskeyAlias,
                 item:                           viewModel.itemSelection,
+                preparedRow:                    viewModel.itemSelection.flatMap { viewModel.listRowsByID[$0.id] },
                 faviconLoader:                  faviconLoader,
                 folders:                        viewModel.folders,
                 collections:                    viewModel.collections,

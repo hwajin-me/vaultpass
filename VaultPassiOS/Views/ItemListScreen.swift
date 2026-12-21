@@ -97,7 +97,7 @@ struct ItemListScreen: View {
                             NavigationLink(value: VaultRoute.item(row.id)) { ItemRow(row: row, loader: coordinator.container.faviconLoader).equatable() }
                                 .listRowInsets(EdgeInsets(top: Spacing.cardTop, leading: Spacing.pageMargin,
                                                           bottom: Spacing.cardBottom, trailing: Spacing.pageMargin))
-                                .modifier(ItemRowActions(vault: vault, row: row))
+                                .modifier(ItemRowActions(vault: vault, row: row, readOnly: vault.isReadOnly))
                                 .tag(row.id)
                         }
                     } header: { Text(section.letter).accessibilityAddTraits(.isHeader) }
@@ -314,8 +314,11 @@ struct ItemActionsMenu: View {
 
 /// Swipes and the touch-and-hold menu of a list row.
 private struct ItemRowActions: ViewModifier {
-    @ObservedObject var vault: VaultBrowserViewModel
+    // The list observes the model once. Opening an item should not invalidate
+    // every swipe action when selection and recent history change.
+    let vault: VaultBrowserViewModel
     let row: ItemListRow
+    let readOnly: Bool
     @Environment(VaultCoordinator.self) private var coordinator
 
     private var item: VaultItem { row.item }
@@ -328,12 +331,12 @@ private struct ItemRowActions: ViewModifier {
                     Button(role: .destructive) { coordinator.deletionPending = .items([item.id]) } label: {
                         Image(systemName: "trash").accessibilityLabel("Delete")
                     }
-                    .disabled(vault.isReadOnly || !row.permissions.delete)
+                    .disabled(readOnly || !row.permissions.delete)
                 } else {
                     Button(action: { coordinator.perform(.trash, on: item) }) {
                         Image(systemName: "trash").accessibilityLabel("Trash")
                     }
-                    .tint(.red).disabled(vault.isReadOnly || !row.permissions.delete)
+                    .tint(.red).disabled(readOnly || !row.permissions.delete)
                 }
             }
             .swipeActions(edge: .leading) {
@@ -341,7 +344,7 @@ private struct ItemRowActions: ViewModifier {
                     Button(action: { coordinator.perform(.restore, on: item) }) {
                         Image(systemName: "arrow.uturn.backward").accessibilityLabel("Restore")
                     }
-                    .tint(.blue).disabled(vault.isReadOnly || !row.permissions.restore)
+                    .tint(.blue).disabled(readOnly || !row.permissions.restore)
                 } else {
                     if case .login(let login) = item.content, login.password?.isEmpty == false, row.permissions.viewSecrets {
                         Button(action: { coordinator.perform(.password, on: item) }) {
@@ -352,7 +355,7 @@ private struct ItemRowActions: ViewModifier {
                         Image(systemName: item.isFavorite ? "star.slash" : "star")
                             .accessibilityLabel(item.isFavorite ? "Unfavorite" : "Favorite")
                     }
-                    .tint(.orange).disabled(vault.isReadOnly)
+                    .tint(.orange).disabled(readOnly)
                 }
             }
     }

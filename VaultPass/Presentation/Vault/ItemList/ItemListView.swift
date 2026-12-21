@@ -200,11 +200,13 @@ struct ItemListView: View {
                         .lineLimit(1)
                         // Fixed like the item rows, so no row is measured differently than estimated.
                         .frame(height: ControlMetrics.listLetterMinHeight)
+                        .listRowInsets(.vertical, 0)
                         .selectionDisabled()
                         .listRowSeparator(.hidden)
                     ForEach(section.rows) { row in
                         ItemRowView(row: row, faviconLoader: faviconLoader, searchQuery: searchQuery)
                             .frame(height: ControlMetrics.listRowHeight)
+                            .listRowInsets(.vertical, 0)
                             .tag(row.id)
                             // Dragging a selected row carries the whole selection to a folder;
                             // dropped in another app, a single row is its website.
@@ -222,9 +224,9 @@ struct ItemListView: View {
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
-        // The letters are rows too; a full row's height for each left large gaps between groups.
-        // Items set their own minimum above.
-        .environment(\.defaultMinListRowHeight, ControlMetrics.listLetterMinHeight)
+        // Estimate offscreen rows at the item height. Using the shorter letter height
+        // moves the viewport when selection forces a fresh measurement.
+        .environment(\.defaultMinListRowHeight, ControlMetrics.listRowHeight)
         .scrollEdgeEffectHidden(true, for: .top)
         .focused(focus)
         .contextMenu(forSelectionType: String.self) { ids in

@@ -5,6 +5,20 @@ import SwiftUI
 @MainActor
 final class SidebarPolishTests: XCTestCase {
 
+    #if os(macOS)
+    func testSidebarRowsKeepOneHeightAcrossSymbolsAndPlaceholders() {
+        for size in [SidebarRowSize.small, .medium, .large] {
+            func height(_ view: some View) -> CGFloat {
+                NSHostingView(rootView: view.environment(\.sidebarRowSize, size).frame(width: 170)).fittingSize.height
+            }
+            let standard = height(SidebarLabel("All Items", systemImage: "square.grid.2x2"))
+            XCTAssertEqual(height(SidebarLabel("A long folder name", systemImage: "folder")), standard)
+            XCTAssertEqual(height(SidebarPlaceholder("No Folders")), standard)
+            XCTAssertEqual(height(SidebarLabel("Codes", systemImage: "clock").font(.caption)), standard)
+        }
+    }
+    #endif
+
     private let synced = Date(timeIntervalSince1970: 1_700_000_000)
 
     func testNeverSyncedIsNotAFailure() {

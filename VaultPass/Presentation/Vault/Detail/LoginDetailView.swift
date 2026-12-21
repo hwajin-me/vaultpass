@@ -58,23 +58,9 @@ struct LoginDetailView: View {
         login.username?.isEmpty == false || login.password?.isEmpty == false || signInRow != nil || !importedSignIns.isEmpty
     }
 
-    /// Found once per item and vault revision by the owner (`computePasskeyOffer`).
     var offersPasskeySetup = false
     /// The sections to show: `ItemDetailView` asks for one at a time, between its own sections.
     var parts: [DetailPart]? = nil
-
-    /// Every login without a passkey that has a website (`PasskeySetupOffer`): a site's passkey
-    /// support is not known in advance, and another login's passkey for the same site says
-    /// nothing about this account.
-    static func computePasskeyOffer(item: VaultItem, relatedItems: [VaultItem]) -> Bool {
-        guard case .login(let login) = item.content else { return false }
-        return PasskeySetupOffer.website(for: login) != nil
-    }
-
-    struct PasskeyOfferKey: Equatable {
-        let item: VaultItem
-        let revision: Int
-    }
 
     var body: some View {
         ForEach(parts ?? DetailLayout.parts(for: .login, in: ItemArrangement.shared.orders), id: \.self) { part in

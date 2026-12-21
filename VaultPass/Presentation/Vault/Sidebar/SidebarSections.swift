@@ -29,6 +29,17 @@ struct SidebarCategoryOption: Identifiable, Equatable {
 
 // MARK: - Row label and count
 
+/// Keep the content box independent of the symbol, badge, and hover controls.
+/// The native sidebar still supplies row insets and the user's preferred size.
+private struct SidebarLine: ViewModifier {
+    @Environment(\.sidebarRowSize) private var size
+
+    func body(content: Content) -> some View {
+        let height: CGFloat = size == .small ? 18 : size == .large ? 24 : 20
+        content.lineLimit(1).frame(height: height)
+    }
+}
+
 /// A sidebar label whose symbol sits in a fixed column, so names line up whatever the symbol's
 /// natural width ("key", "creditcard", "building.2").
 struct SidebarLabel: View {
@@ -59,6 +70,7 @@ struct SidebarLabel: View {
                     .frame(width: ControlMetrics.sidebarSymbolWidth)
             }
         }
+        .modifier(SidebarLine())
     }
 }
 
@@ -110,11 +122,12 @@ struct SidebarPlaceholder<Accessory: View>: View {
             Label {
                 Text(text).foregroundStyle(.secondary)
             } icon: {
-                Color.clear.frame(width: ControlMetrics.sidebarSymbolWidth)
+                Color.clear.frame(width: ControlMetrics.sidebarSymbolWidth, height: 1)
             }
             Spacer(minLength: Spacing.headerGap)
             accessory
         }
+        .modifier(SidebarLine())
         .selectionDisabled()
     }
 }
@@ -344,8 +357,6 @@ struct SidebarActionRow<Content: View, Actions: View>: View {
 
     private var isSelected: Bool { selectionTag != nil && selectionTag == sidebarSelection }
 
-    /// Only then does the button take room: a clear placeholder on every row cut each name
-    /// short by a button's width (design review: "the … crowds the text").
     private var showsMenu: Bool { isHovered || menuFocused || isSelected }
 
     var body: some View {
@@ -356,7 +367,8 @@ struct SidebarActionRow<Content: View, Actions: View>: View {
         // The name makes room for the button, but the button sits over the row rather than in
         // it: a control inside the row changed the row's height when the pointer crossed it,
         // so the sidebar jumped while scrolling.
-        .padding(.trailing, showsMenu ? ControlMetrics.sidebarRowMenuWidth : Spacing.none)
+        .modifier(SidebarLine())
+        .padding(.trailing, ControlMetrics.sidebarRowMenuWidth)
         .overlay(alignment: .trailing) {
             // Always built, only hidden: keyboard users (Full Keyboard Access) reach it on every row.
             Menu {

@@ -144,9 +144,9 @@ final class VaultBrowserViewModel: ObservableObject {
     }
     func cancelVerification() {
         verificationGeneration += 1
-        verificationItem = nil
-        verificationError = nil
-        verificationBusy = false
+        if verificationItem != nil { verificationItem = nil }
+        if verificationError != nil { verificationError = nil }
+        if verificationBusy { verificationBusy = false }
         afterVerification = nil
     }
     func verify(_ password: Data) async {
@@ -181,7 +181,7 @@ final class VaultBrowserViewModel: ObservableObject {
         didSet {
             if oldValue?.id != itemSelection?.id {
                 pendingEditID = nil
-                verifiedItemID = nil
+                if verifiedItemID != nil { verifiedItemID = nil }
                 cancelVerification()
             }
             if !isSelectingNeighbor, let item = itemSelection, !item.isDeleted, oldValue?.id != item.id {

@@ -1,3 +1,4 @@
+import SwiftUI
 import Combine
 import XCTest
 @testable import VaultPass
@@ -18,6 +19,86 @@ final class VaultBrowserViewModelGlobalSearchTests: XCTestCase {
         creationDate: .now, revisionDate: .now,
         content: .card(CardContent(cardholderName: "Alice", brand: nil, number: "4111111111111111", expMonth: nil, expYear: nil, code: nil, notes: nil, customFields: []))
     )
+
+    func testSelectionDoesNotRepublishIdleVerificationState() {
+        sut.metadataItems = [sampleLogin, sampleCard]
+        var changes = 0
+        let subscription = sut.objectWillChange.sink { changes += 1 }
+        defer { subscription.cancel() }
+        sut.selectedItemIDs = [sampleLogin.id]
+        XCTAssertEqual(changes, 3, "Only the selection, detail and recent items changed")
+        sut.requestVerification(sampleLogin)
+        sut.verificationError = "Fixture"
+        sut.verifiedItemID = sampleLogin.id
+        sut.selectedItemIDs = [sampleCard.id]
+        XCTAssertNil(sut.verificationItem)
+        XCTAssertNil(sut.verificationError)
+        XCTAssertNil(sut.verifiedItemID)
+    }
+
+    #if os(macOS)
+    func testSelectionPosition() async throws {
+        let items = (0..<1000).map { i in
+            VaultItem(id: "row-\(i)", name: String(format: "Service %04d", i),
+                      isFavorite: false, isDeleted: false, creationDate: .now, revisionDate: .now,
+                      content: i.isMultiple(of: 2) ? sampleLogin.content : sampleCard.content)
+        }
+        await vault.populate(items: items, folders: [], organizations: [], collections: [], syncedAt: .now)
+        sut.refreshCounts()
+        sut.refreshItems()
+        await wait("fixture loaded") {
+            self.sut.metadataByID.count == items.count && self.sut.list.rowsByID.count == items.count
+                && !self.sut.list.isPartial
+        }
+        let browser = VaultBrowserView(viewModel: sut, faviconLoader: FaviconLoader(),
+            makeEditViewModel: { _ in fatalError("Unexpected edit") },
+            makeCreateViewModel: { _, _, _ in fatalError("Unexpected create") })
+            .environment(OptionKeyMonitor())
+        let host = NSHostingView(rootView: browser)
+        host.frame = NSRect(x: 0, y: 0, width: 1200, height: 760)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        func tables(_ view: NSView) -> [NSTableView] {
+            if let table = view as? NSTableView { return [table] }
+            return view.subviews.flatMap { tables($0) }
+        }
+        host.layoutSubtreeIfNeeded()
+        await wait("table mounted") {
+            host.layoutSubtreeIfNeeded()
+            return tables(host).contains { $0.numberOfRows >= items.count }
+        }
+        host.layoutSubtreeIfNeeded()
+        let table = try XCTUnwrap(tables(host).first { $0.numberOfRows >= items.count })
+        // The fixture has one group. Account for native group rows before its first item.
+        let rows = try XCTUnwrap(sut.list.sections.first?.rows)
+        XCTAssertEqual(rows.count, items.count)
+        let leadingRows = table.numberOfRows - rows.count
+        table.scrollRowToVisible(510)
+        try await Task.sleep(for: .milliseconds(150))
+        for offset in [2, 5, 3, 6, 4] {
+            let row = table.rows(in: table.visibleRect).location + offset
+            func position() -> CGFloat { table.convert(table.rect(ofRow: row), to: host).minY }
+            let before = position()
+            let start = ContinuousClock.now
+            let index = row - leadingRows
+            XCTAssertTrue(rows.indices.contains(index))
+            guard rows.indices.contains(index) else { return }
+            let id = rows[index].id
+            sut.selectedItemIDs = [id]
+            XCTAssertEqual(sut.itemSelection?.id, id)
+            host.layoutSubtreeIfNeeded()
+            let elapsed = start.duration(to: .now)
+            XCTAssertEqual(position(), before, accuracy: 1)
+            try await Task.sleep(for: .milliseconds(120))
+            host.layoutSubtreeIfNeeded()
+            XCTContext.runActivity(named: "POSITION row \(row), shift \(position() - before) pt, layout \(elapsed)") { _ in }
+            XCTAssertEqual(sut.itemSelection?.id, id)
+            XCTAssertEqual(table.selectedRow, row)
+            XCTAssertEqual(position(), before, accuracy: 1)
+        }
+    }
+    #endif
 
     override func setUp() async throws {
         try await super.setUp()

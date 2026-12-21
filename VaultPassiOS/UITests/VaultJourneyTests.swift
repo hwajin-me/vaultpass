@@ -808,6 +808,17 @@ extension VaultJourneyTests {
         expect(app.navigationBars["Favorites"].firstMatch, "Full Favorites list")
         expect(app.staticTexts["Cloud 100"].firstMatch, "Favorite login")
         shoot("favorites-list")
+        let row = app.staticTexts["Cloud 100"].firstMatch
+        let before = row.frame
+        row.tap()
+        expect(app.buttons["Edit"].firstMatch, "Favorite detail")
+        shoot("large-detail")
+        app.navigationBars.buttons.firstMatch.tap()
+        expect(row, "Return to Favorites")
+        XCTAssertEqual(row.frame.minY, before.minY, accuracy: 1)
+        shoot("large-return")
+        app.swipeUp()
+        shoot("large-scroll")
     }
 
     func testBulkSelectionSurvivesTrashCancellation() {
