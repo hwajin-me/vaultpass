@@ -4,6 +4,16 @@ import XCTest
 
 @MainActor
 final class AutoFillTests: XCTestCase {
+    /// The field a view leaves out is the one ranking reads: a later name when the first is not a number.
+    func testPriorityFieldIsTheOneRankingReads() {
+        let fields = [CustomField(name: "Rank", value: "high", type: .text, linkedId: nil),
+                      CustomField(name: "vaultpass:priority", value: "500", type: .text, linkedId: nil)]
+        let field = LoginMatchRanking.priorityField(in: fields, fieldNames: ["Rank", "vaultpass:priority"])
+        XCTAssertEqual(field?.index, 1)
+        XCTAssertEqual(field?.priority, LoginMatchRanking.priorityRange.upperBound)
+        XCTAssertNil(LoginMatchRanking.priorityField(in: [fields[0]], fieldNames: ["Rank"]))
+    }
+
     func testPasswordSaveCreatesIndependentHostBoundDrafts() throws {
         let credential = ASPasswordCredential(user: "alice", password: " sample ")
         let page = ASCredentialServiceIdentifier(identifier: "https://Login.example.test:8443/path?q=x#fragment", type: .URL)

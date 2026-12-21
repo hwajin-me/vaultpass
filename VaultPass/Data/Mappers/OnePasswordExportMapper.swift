@@ -318,9 +318,14 @@ nonisolated enum OnePasswordExportMapper {
             consumed.formUnion(fields.indices)
             result += passwordHistory()
             if members.contains(where: { $0 != nil }) || kinds.contains(where: { $0 != nil }) {
-                let metadata = CustomFieldSections.references(
+                var metadata = CustomFieldSections.references(
                     names: sectionNames, member: members, fields: priorFields + result, storage: nil,
                     kinds: kinds, choices: choices).encoded()
+                // Kinds are the extra: at the size limit keep the sections without them.
+                if !CustomFieldSections.fits(metadata), members.contains(where: { $0 != nil }) {
+                    metadata = CustomFieldSections.references(
+                        names: sectionNames, member: members, fields: priorFields + result, storage: nil).encoded()
+                }
                 if CustomFieldSections.fits(metadata) {
                     result.append(CustomField(name: CustomFieldSections.fieldName, value: metadata, type: .text, linkedId: nil))
                 }

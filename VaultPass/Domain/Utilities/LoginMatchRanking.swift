@@ -68,12 +68,19 @@ nonisolated enum LoginMatchRanking {
     /// The user's priority for an item, read from the first field among `fieldNames` holding
     /// a whole number. Values are clamped to `priorityRange`.
     static func priority(of item: VaultItem, fieldNames: [String] = [defaultPriorityFieldName]) -> Int {
+        priorityField(in: item.metadataFields, fieldNames: fieldNames)?.priority ?? 0
+    }
+
+    /// The field `priority(of:)` reads and its clamped value, so a view that presents the
+    /// priority itself can leave exactly that field out of the custom field list.
+    static func priorityField(in fields: [CustomField],
+                              fieldNames: [String] = [defaultPriorityFieldName]) -> (index: Int, priority: Int)? {
         for name in fieldNames {
-            guard let field = item.metadataFields.first(where: { $0.name == name && $0.type == .text }),
-                  let value = field.value.flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }) else { continue }
-            return min(max(value, priorityRange.lowerBound), priorityRange.upperBound)
+            guard let index = fields.firstIndex(where: { $0.name == name && $0.type == .text }),
+                  let value = fields[index].value.flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }) else { continue }
+            return (index, min(max(value, priorityRange.lowerBound), priorityRange.upperBound))
         }
-        return 0
+        return nil
     }
 
     /// The closest URI of a login for any of the requested services, or nil if none matches.

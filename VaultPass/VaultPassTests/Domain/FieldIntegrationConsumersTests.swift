@@ -108,18 +108,6 @@ final class FieldIntegrationConsumersTests: XCTestCase {
         XCTAssertEqual(CustomFieldsSection.visibleFields(fields, configuration: off(.icon)).count, 3)
     }
 
-    /// A positive priority is shown by the login's own controls, so the field is hidden; a
-    /// value they cannot show (zero, negative, words) stays an ordinary field.
-    func testPriorityFieldIsHiddenOnlyWhileTheControlsShowIt() {
-        let configuration = FieldIntegrationSettings()
-        for (value, hidden) in [("1", true), ("5", true), ("0", false), ("-3", false), ("high", false)] {
-            let fields = [text("vaultpass:priority", value), text("Note", "n")]
-            XCTAssertEqual(CustomFieldsSection.visibleFields(fields, configuration: configuration).map(\.name),
-                           hidden ? ["Note"] : ["vaultpass:priority", "Note"], value)
-        }
-        XCTAssertEqual(CustomFieldsSection.visibleFields([text("vaultpass:priority", "1")], configuration: off(.priority)).count, 1)
-    }
-
     func testPreferOnThisSiteWritesTheConfiguredPriorityField() {
         let rank = renamed(.priority, to: "Rank")
         var fields = [draft("Other", "x")]

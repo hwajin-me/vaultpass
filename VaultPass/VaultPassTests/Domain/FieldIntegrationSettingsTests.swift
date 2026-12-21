@@ -222,10 +222,8 @@ final class FieldIntegrationSettingsTests: XCTestCase {
         let config = FieldIntegrationSettings()
         XCTAssertEqual(config.priority.fieldName, "vaultpass:priority")
         XCTAssertTrue(config.priority.isEnabled)
-        XCTAssertTrue(ItemMetadata.isReserved(text("vaultpass:priority", "10"), configuration: config),
-                      "a positive priority is shown by Prefer on this site")
-        XCTAssertFalse(ItemMetadata.isReserved(text("vaultpass:priority", "-2"), configuration: config),
-                       "a priority no control shows stays visible and editable")
+        XCTAssertFalse(ItemMetadata.isReserved(text("vaultpass:priority", "10"), configuration: config),
+                       "priority stays visible and editable")
     }
 
     // MARK: AutoFill order

@@ -38,6 +38,17 @@ struct LoginDetailView: View {
     var signInRow: AnyView? = nil
 
     /// Imported 1Password "sign in with" sections, shown in the card instead of as custom fields.
+    /// A positive priority with websites to apply to: the Websites card says so, and Custom
+    /// Fields leaves its field out. Zero, negative or unreadable values stay ordinary fields;
+    /// the editor always lists the field (and its Prefer on this site switch).
+    private var shownPriority: (index: Int, priority: Int)? {
+        guard !login.uris.isEmpty, FieldIntegrations.current.priority.isEnabled,
+              let field = LoginMatchRanking.priorityField(in: login.customFields,
+                                                          fieldNames: FieldIntegrations.current.readNames(.priority)),
+              field.priority > 0 else { return nil }
+        return field
+    }
+
     private var importedSignIns: [SignInWithFields] {
         faviconLoader == nil ? [] : SignInWithFields.entries(in: login.customFields)
     }
@@ -136,10 +147,12 @@ struct LoginDetailView: View {
                                     .padding(.horizontal, Spacing.rowHorizontal)
                             }
                         }
-                        // The priority field is hidden from Custom Fields (`Feature.hidesField`);
+                        // The priority field is left out of Custom Fields below (`shownPriority`);
                         // this is where the detail says what it does.
-                        if LoginMatchRanking.priority(of: item, fieldNames: FieldIntegrations.current.readNames(.priority)) > 0 {
-                            Label("Preferred for AutoFill on these websites", systemImage: "star.circle")
+                        if let priority = shownPriority?.priority {
+                            Label(priority == 1 ? "Preferred for AutoFill on these websites"
+                                                : "Preferred for AutoFill on these websites (priority \(priority))",
+                                  systemImage: "star.circle")
                                 .font(Typography.utility)
                                 .foregroundStyle(.secondary)
                                 .padding(.vertical, Spacing.formRowVertical)
@@ -156,7 +169,8 @@ struct LoginDetailView: View {
             case .custom:
                 // Ungrouped fields, then one section per custom field section.
                 CustomFieldGroupSections(fields: login.customFields, itemId: item.id, content: item.content,
-                                         hiding: faviconLoader == nil ? [] : SignInWithFields.fieldIndices(in: login.customFields), onCopy: onCopy)
+                                         hiding: (faviconLoader == nil ? [] : SignInWithFields.fieldIndices(in: login.customFields))
+                                            .union(shownPriority.map { [$0.index] } ?? []), onCopy: onCopy)
                 // Password History is in the item's History section (`ItemHistorySection`).
             default: EmptyView()
             }

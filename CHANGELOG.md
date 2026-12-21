@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- 1Password import: phone, email, website, date, month/year, address, menu, card type and card number,
+  password and one-time password fields keep their type, so they show and edit as such (formatted,
+  validated, with their own controls) instead of as plain text.
+- Login detail: a login preferred for AutoFill says so under its websites (with the priority when it is
+  not 1) instead of listing the raw priority field.
+
 - iPhone and iPad: recent searches are compact chips instead of tall buttons.
 - Item editor: the header shows the item's own icon (website icon or monogram), not a generic symbol;
   the password strength verdict sits next to its symbol.
