@@ -9,6 +9,9 @@
   finds logins and providers; imported 1Password "sign in with" fields no longer show as custom fields
   and give way to the new choice.
 - Sign in with (detail): the row lines up with Username and Password and uses a list-sized logo.
+- Review round: removing or replacing Sign in with deletes only the imported provider and account
+  fields, never other fields of their section; recent-search chips and the remove button keep 44-point
+  tap targets; VoiceOver names each choice with its account and announces the change.
 
 - Mac Safari AutoFill sheet: it has a Cancel button (also Esc) and a search field again; the sheet has
   no toolbar, so both were missing and the sheet could not be closed. The field takes typing at once and

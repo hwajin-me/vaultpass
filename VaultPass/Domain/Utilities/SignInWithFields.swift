@@ -51,11 +51,18 @@ nonisolated struct SignInWithFields: Equatable, Sendable {
         Set(entries(in: fields).flatMap(\.fieldIndices))
     }
 
-    /// Every field directly in a "sign in with" section, of any type (a hidden account
-    /// reference too). The editor edits them through its Sign in with control instead of
-    /// listing them as custom fields.
-    static func sectionIndices(in fields: [CustomField]) -> Set<Int> {
-        Set(fields.indices.filter { label(of: fields[$0].name) != nil })
+    /// The fields the editor's Sign in with control stands for: each recognised provider and
+    /// account (`entries`), plus an account field of any type (1Password's hidden "Sign-in
+    /// account reference") once the item has a provider. Other fields of the section (notes,
+    /// a hidden provider) are not included: they stay ordinary custom fields, never removed
+    /// by the control.
+    static func managedIndices(in fields: [CustomField]) -> Set<Int> {
+        var managed = fieldIndices(in: fields)
+        guard !managed.isEmpty else { return [] }
+        for (index, field) in fields.enumerated() {
+            if let label = label(of: field.name), role(of: label) == .account { managed.insert(index) }
+        }
+        return managed
     }
 
     /// A domain for the provider's logo, for well-known providers only (the value is free text).

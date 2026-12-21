@@ -28,7 +28,7 @@ struct CustomFieldsEditSection: View {
             .union(Self.tagIndices(fields))
         // Imported "sign in with" fields edit through the Sign in with control (Item Metadata).
         if configuration[.signIn].isEnabled {
-            reserved.formUnion(SignInWithFields.sectionIndices(in: fields.map(\.customField)))
+            reserved.formUnion(SignInWithFields.managedIndices(in: fields.map(\.customField)))
         }
         return fields.indices.filter {
             !reserved.contains($0)
@@ -50,6 +50,10 @@ struct CustomFieldsEditSection: View {
     /// Positions of the fields `ItemTags` stores tags in; the tags edit in Item Metadata.
     static func tagIndices(_ fields: [DraftCustomField]) -> Set<Int> {
         Set(fields.indices.filter { ItemTags.isTagField(fields[$0].customField) })
+    }
+
+    private var signInManaged: Set<Int> {
+        FieldIntegrations.current[.signIn].isEnabled ? SignInWithFields.managedIndices(in: fields.map(\.customField)) : []
     }
 
     var body: some View {
@@ -78,9 +82,10 @@ struct CustomFieldsEditSection: View {
                 NativeSectionHeader(title: "Custom Fields")
             }
             ForEach(draft.sections.indices, id: \.self) { section in
-                // A section left with only hidden "sign in with" fields would be an empty card.
+                // A section left with only the "sign in with" fields that Item Metadata edits
+                // would be an empty card; any other section keeps its rename and delete controls.
                 let members = fields.indices.filter { draft.section(of: $0) == section }
-                if members.isEmpty || members.contains(where: indices.contains) {
+                if members.isEmpty || !members.allSatisfy(signInManaged.contains) {
                 Section {
                     rows(section, draft: draft, indices: indices)
                     addFieldMenu(section: section)

@@ -145,6 +145,8 @@ struct ItemMetadataEditSection: View {
             removeImportedSignIn()
             signIn.wrappedValue = choice
             signInSearch = ""
+            let shown = signInChoice(choice, imported: nil)
+            AccessibilityNotification.Announcement(shown.map { "Sign in with \($0.name)" } ?? "Sign in with removed").post()
         }
         Text("Sign in with").font(Typography.fieldLabel).secondaryText().accessibilityAddTraits(.isHeader)
         if let chosen = signInChoice(signIn.wrappedValue, imported: imported) {
@@ -154,6 +156,10 @@ struct ItemMetadataEditSection: View {
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
+                    #if os(iOS)
+                    .frame(minWidth: ControlMetrics.listRowMinHeight, minHeight: ControlMetrics.listRowMinHeight)
+                    .contentShape(Rectangle())
+                    #endif
                     .accessibilityLabel("Remove Sign in with \(chosen.name)")
             }
         }
@@ -164,14 +170,14 @@ struct ItemMetadataEditSection: View {
                 SignInChoiceRow(choice: .init(item: candidate))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Sign in with \(candidate.name)")
+            .accessibilityLabel(Self.choiceLabel(.init(item: candidate)))
         }
         ForEach(matchingProviders(signInSearch, current: signIn.wrappedValue), id: \.self) { provider in
             Button { choose(provider) } label: {
                 SignInChoiceRow(choice: .init(provider: provider, account: nil))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Sign in with \(provider)")
+            .accessibilityLabel(Self.choiceLabel(.init(provider: provider, account: nil)))
         }
     }
 
@@ -187,9 +193,15 @@ struct ItemMetadataEditSection: View {
         return imported.map { SignInChoice(provider: $0.provider, account: $0.account) }
     }
 
-    /// The imported fields give way to the chosen value (or to none).
+    /// The account too: two logins named "Google" must not sound the same to VoiceOver.
+    static func choiceLabel(_ choice: SignInChoice) -> String {
+        ["Sign in with \(choice.name)", choice.subtitle].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// The imported fields the control stood for give way to the chosen value (or to none);
+    /// any other field of their section is left alone.
     private func removeImportedSignIn() {
-        let hidden = SignInWithFields.sectionIndices(in: fields.map(\.customField))
+        let hidden = SignInWithFields.managedIndices(in: fields.map(\.customField))
         guard !hidden.isEmpty else { return }
         fields = fields.enumerated().filter { !hidden.contains($0.offset) }.map(\.element)
     }
