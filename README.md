@@ -5,7 +5,7 @@
 
 A native password manager for **Mac, iPhone and iPad** that connects to your Vaultwarden or self-hosted Bitwarden server.
 
-[Download for Mac](https://github.com/hwajin-me/vaultpass/releases/latest) · [What’s new](https://github.com/hwajin-me/vaultpass/blob/main/CHANGELOG.md) · [Privacy](https://vaultpass.myong.us/privacy/) · [Security](https://github.com/hwajin-me/vaultpass/blob/main/SECURITY.md)
+[Download for Mac](https://github.com/hwajin-me/vaultpass/releases/latest) · [What’s new](https://github.com/hwajin-me/vaultpass/blob/main/CHANGELOG.md) · [Privacy](https://github.com/hwajin-me/vaultpass/blob/main/PRIVACY.md) · [Security](https://github.com/hwajin-me/vaultpass/blob/main/SECURITY.md)
 
 </div>
 
@@ -57,7 +57,7 @@ Group logins, cards, identities, secure notes and SSH keys in folders. Use colle
 
 VaultPass encrypts vault contents on your device and syncs them with your chosen server. You can use Touch ID or Face ID on supported devices after setup. Keep your master password available for sign-in.
 
-VaultPass contains no advertising or analytics SDKs. Website icons can send domains to icon providers. See the [privacy policy](https://vaultpass.myong.us/privacy/) for optional services such as breach checks and iCloud sync, and the [security model](https://github.com/hwajin-me/vaultpass/blob/main/SECURITY.md) for key storage and protection limits.
+VaultPass contains no advertising or analytics SDKs. Website icons can send domains to icon providers. See the [privacy policy](https://github.com/hwajin-me/vaultpass/blob/main/PRIVACY.md) for optional services such as breach checks and iCloud sync, and the [security model](https://github.com/hwajin-me/vaultpass/blob/main/SECURITY.md) for key storage and protection limits.
 
 ## Shortcuts
 
