@@ -15,8 +15,8 @@ struct WiFiNetworkSection: View {
     @State private var showQR = false
     @State private var showLarger = false
     @State private var qrImage: PlatformImage?
-    @AppStorage("secretRevealTimeoutSeconds", store: AppDefaults.store) private var revealTimeout = SecretDisplay.revealTimeoutSeconds
-    @AppStorage(SecretVisibility.defaultsKey, store: AppDefaults.store) private var visibleByDefault = false
+    @Preference("secretRevealTimeoutSeconds") private var revealTimeout = SecretDisplay.revealTimeoutSeconds
+    @Preference(SecretVisibility.defaultsKey) private var visibleByDefault = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.secretGate) private var gate
 

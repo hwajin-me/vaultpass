@@ -603,8 +603,8 @@ private struct ConcealedValueField: View {
     @State private var revealed = SecretVisibility.initiallyRevealed(
         visibleByDefault: AppDefaults.store.bool(forKey: SecretVisibility.defaultsKey))
     @Environment(\.scenePhase) private var phase
-    @AppStorage("secretRevealTimeoutSeconds", store: AppDefaults.store) private var timeout = SecretDisplay.revealTimeoutSeconds
-    @AppStorage(SecretVisibility.defaultsKey, store: AppDefaults.store) private var visibleByDefault = false
+    @Preference("secretRevealTimeoutSeconds") private var timeout = SecretDisplay.revealTimeoutSeconds
+    @Preference(SecretVisibility.defaultsKey) private var visibleByDefault = false
 
     var body: some View {
         let text = Binding(get: { value ?? "" }, set: { value = $0.isEmpty ? nil : $0 })

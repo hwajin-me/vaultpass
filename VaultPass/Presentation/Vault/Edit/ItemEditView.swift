@@ -31,8 +31,8 @@ struct ItemEditView: View {
     @Environment(\.vaultReadOnly) private var readOnly
 
     /// The size the user last left the sheet at, so the next editor opens the same way.
-    @AppStorage("itemEditorWidth", store: AppDefaults.store) private var savedWidth: Double = 0
-    @AppStorage("itemEditorHeight", store: AppDefaults.store) private var savedHeight: Double = 0
+    @Preference("itemEditorWidth") private var savedWidth: Double = 0
+    @Preference("itemEditorHeight") private var savedHeight: Double = 0
     /// Tracked outside SwiftUI state: a resize must not redraw the form on every frame. It is
     /// written to the defaults once, when the sheet closes.
     @State private var liveSize = LiveSize()

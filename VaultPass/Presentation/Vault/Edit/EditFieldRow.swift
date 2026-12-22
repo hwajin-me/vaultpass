@@ -84,15 +84,16 @@ struct MaskedEditFieldRow: View {
 
     @State private var isRevealed = SecretVisibility.initiallyRevealed(
         visibleByDefault: AppDefaults.store.bool(forKey: SecretVisibility.defaultsKey))
-    @AppStorage(SecretVisibility.defaultsKey, store: AppDefaults.store) private var visibleByDefault = false
+    @Preference(SecretVisibility.defaultsKey) private var visibleByDefault = false
     /// Background task that auto-masks after the sensitive-field timeout.
     @State private var maskTask: Task<Void, Never>?
     @State private var showGenerator = false
     @State private var generatorVM: PasswordGeneratorViewModel?
     @State private var isHovered = false
     @Environment(\.randomnessProvider) private var randomness
+    @Environment(\.demoPreferences) private var demoPreferences
 
-    @AppStorage("secretRevealTimeoutSeconds", store: AppDefaults.store) private var revealTimeoutSeconds = SecretDisplay.revealTimeoutSeconds
+    @Preference("secretRevealTimeoutSeconds") private var revealTimeoutSeconds = SecretDisplay.revealTimeoutSeconds
 
     private var hasValue: Bool { !(value ?? "").isEmpty }
 
@@ -137,7 +138,8 @@ struct MaskedEditFieldRow: View {
                 RowActionButton(symbol: "wand.and.stars", label: "Generate \(label.lowercased())",
                                 help: "Generate a \(label.lowercased())", emphasized: isHovered || showGenerator) {
                     if generatorVM == nil {
-                        generatorVM = PasswordGeneratorViewModel(provider: randomness)
+                        generatorVM = PasswordGeneratorViewModel(
+                            provider: randomness, defaults: demoPreferences ?? AppDefaults.store)
                     }
                     showGenerator.toggle()
                 }

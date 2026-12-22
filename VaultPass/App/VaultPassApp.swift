@@ -150,7 +150,7 @@ struct VaultPassApp: App {
                 Button("Try Demo") { showingDemo = true; openWindow(id: "main") }
             }
 
-            VaultCommands()
+            VaultCommands(isDemo: showingDemo)
             InterfaceSizeCommands(settings: container.settingsSyncViewModel)
             CommandGroup(after: .newItem) {
                 Button("Import & Export…") { container.credentialExchange.open(.hub) }

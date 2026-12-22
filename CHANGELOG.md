@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Demo: sorting, filters, generator options and other choices made in the demo no longer change your own settings.
 - Mac: 1Password import (.1pux) now brings attached files and documents, "Sign in with" links, related items
   and website labels, and archives archived items where the server supports it. 1Password leaves passkeys out
   of export files; move those with the new import on iPhone and iPad.

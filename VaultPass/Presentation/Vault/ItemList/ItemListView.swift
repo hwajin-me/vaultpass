@@ -42,9 +42,9 @@ struct ItemListView: View {
     var listID: UUID? = nil
 
     @Environment(\.vaultReadOnly) private var readOnly
-    @AppStorage(ItemListSort.descendingKey, store: AppDefaults.store) private var sortDescending = false
-    @AppStorage(ItemListSort.defaultsKey, store: AppDefaults.store) private var sortField = ItemListSort.name
-    @AppStorage(ItemListFilter.defaultsKey, store: AppDefaults.store) private var filter = ItemListFilter.all
+    @Preference(ItemListSort.descendingKey) private var sortDescending = false
+    @Preference(ItemListSort.defaultsKey) private var sortField = ItemListSort.name
+    @Preference(ItemListFilter.defaultsKey) private var filter = ItemListFilter.all
     @State private var pendingTrash: [String] = []
 
     @ViewBuilder

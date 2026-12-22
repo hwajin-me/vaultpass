@@ -47,7 +47,7 @@ private struct CountryPickerList: View {
     @State private var selection: String?
     @FocusState private var searchFocused: Bool
     @FocusState private var listFocused: Bool
-    @AppStorage(Self.recentKey, store: AppDefaults.store) private var recentStorage = ""
+    @Preference(Self.recentKey) private var recentStorage = ""
 
     private static let recentKey = "countryPicker.recent"
     private static let recentLimit = 5

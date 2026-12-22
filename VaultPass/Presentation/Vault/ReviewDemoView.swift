@@ -71,6 +71,7 @@ struct ReviewDemoView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var store = ReviewDemoStore()
     @State private var confirmingReset = false
+    @State private var preferences: UserDefaults = InMemoryDefaults()
     var onExit: (() -> Void)? = nil
 
     private var vaultPicker: some View {
@@ -148,6 +149,7 @@ struct ReviewDemoView: View {
             AttachmentIconService.shared.isSuspended = false
         }
         .environment(\.isReviewDemo, true)
+        .demoPreferences(preferences)
         .environment(\.usernameGeneration, nil)
         .environment(\.loginLinkOpener, nil)
         .environment(\.openURL, OpenURLAction { _ in .discarded })

@@ -46,8 +46,8 @@ struct SecretInput: View {
     @State private var revealed = SecretVisibility.initiallyRevealed(
         visibleByDefault: AppDefaults.store.bool(forKey: SecretVisibility.defaultsKey))
     @Environment(\.scenePhase) private var phase
-    @AppStorage("secretRevealTimeoutSeconds", store: AppDefaults.store) private var timeout = SecretDisplay.revealTimeoutSeconds
-    @AppStorage(SecretVisibility.defaultsKey, store: AppDefaults.store) private var visibleByDefault = false
+    @Preference("secretRevealTimeoutSeconds") private var timeout = SecretDisplay.revealTimeoutSeconds
+    @Preference(SecretVisibility.defaultsKey) private var visibleByDefault = false
     /// Short hint inside the empty field, like the "Required" hint of the Name row; the title is
     /// already the row's label, so repeating it would read twice.
     private var placeholder: String { isOptional ? "Optional" : "Required" }

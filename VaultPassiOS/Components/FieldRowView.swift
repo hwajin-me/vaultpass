@@ -27,8 +27,8 @@ struct FieldRowView: View {
     @State private var showsLargeType = false
     @State private var showCopied = false
     @State private var isRevealed = false
-    @AppStorage("secretRevealTimeoutSeconds", store: AppDefaults.store) private var revealTimeout = SecretDisplay.revealTimeoutSeconds
-    @AppStorage(SecretVisibility.defaultsKey, store: AppDefaults.store) private var visibleByDefault = false
+    @Preference("secretRevealTimeoutSeconds") private var revealTimeout = SecretDisplay.revealTimeoutSeconds
+    @Preference(SecretVisibility.defaultsKey) private var visibleByDefault = false
 
     /// Collection policy covers concealed values only, never notes, and nothing unlocks it.
     private var isHidden: Bool { gate.hiddenReason != nil && isMasked }

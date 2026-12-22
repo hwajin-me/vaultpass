@@ -214,9 +214,9 @@ struct ItemListScreen: View {
 
 /// Sort and filter choices; the same synced settings as the Mac list.
 private struct ListOptionsMenu: View {
-    @AppStorage(ItemListSort.defaultsKey, store: AppDefaults.store) private var sort = ItemListSort.name
-    @AppStorage(ItemListSort.descendingKey, store: AppDefaults.store) private var descending = false
-    @AppStorage(ItemListFilter.defaultsKey, store: AppDefaults.store) private var filter = ItemListFilter.all
+    @Preference(ItemListSort.defaultsKey) private var sort = ItemListSort.name
+    @Preference(ItemListSort.descendingKey) private var descending = false
+    @Preference(ItemListFilter.defaultsKey) private var filter = ItemListFilter.all
 
     var body: some View {
         Picker("Sort By", selection: $sort) { ForEach(ItemListSort.allCases) { Text($0.title).tag($0) } }
@@ -230,7 +230,7 @@ private struct ListOptionsMenu: View {
 }
 
 struct ClearFilterButton: View {
-    @AppStorage(ItemListFilter.defaultsKey, store: AppDefaults.store) private var filter = ItemListFilter.all
+    @Preference(ItemListFilter.defaultsKey) private var filter = ItemListFilter.all
     var body: some View { Button("Show All Items") { filter = .all } }
 }
 

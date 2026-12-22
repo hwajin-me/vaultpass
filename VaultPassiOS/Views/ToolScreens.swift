@@ -17,10 +17,11 @@ struct SecurityCheckScreen: View {
 /// A standalone generator; the same saved options as the one in the editor.
 struct GeneratorScreen: View {
     @Environment(\.randomnessProvider) private var randomness
+    @Environment(\.demoPreferences) private var demoPreferences
 
     var body: some View {
         Group {
-            if let randomness { Generator(randomness: randomness) } else {
+            if let randomness { Generator(randomness: randomness, defaults: demoPreferences ?? AppDefaults.store) } else {
                 ContentUnavailableView("Generator Unavailable", systemImage: "wand.and.stars")
             }
         }
@@ -30,8 +31,8 @@ struct GeneratorScreen: View {
 
     private struct Generator: View {
         @StateObject private var model: PasswordGeneratorViewModel
-        init(randomness: any RandomnessProvider) {
-            _model = StateObject(wrappedValue: PasswordGeneratorViewModel(provider: randomness))
+        init(randomness: any RandomnessProvider, defaults: UserDefaults) {
+            _model = StateObject(wrappedValue: PasswordGeneratorViewModel(provider: randomness, defaults: defaults))
         }
         var body: some View {
             ScrollView {

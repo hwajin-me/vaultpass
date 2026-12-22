@@ -171,6 +171,9 @@ final class AppContainer: ObservableObject {
             identities: SystemCredentialIdentityStore(), network: nil, scratch: .standard, directory: nil)
     }
 
+    /// The preferences of this container; an isolated one never has the user's.
+    private let preferences: UserDefaults
+
     /// `isolated` defaults to `FixtureIsolation.isActive`, the one place a fixture run is
     /// recognized; everything after reads `isIsolated` or the stores made for it.
     init(isolated: Bool = FixtureIsolation.isActive) {
@@ -179,6 +182,7 @@ final class AppContainer: ObservableObject {
         if FixtureIsolation.isActive { FixtureNetwork.install() }
         #endif
         let stores = Self.makeStores(isolated: isolated, forDemo: isolated && !FixtureIsolation.isActive)
+        self.preferences = stores.defaults
         self.isIsolated = isolated
         let settings = SettingsSyncRepositoryImpl(store: stores.settings, defaults: stores.defaults)
         self.settingsSyncRepository = settings
@@ -539,7 +543,8 @@ final class AppContainer: ObservableObject {
         let vault = vaultStore
         return SecurityCheckDependencies(items: { try await vault.allItems() },
                                          collections: { try await vault.collections() },
-                                         breachCheck: CheckBreachedPasswordsUseCaseImpl())
+                                         breachCheck: CheckBreachedPasswordsUseCaseImpl(),
+                                         defaults: preferences)
     }
 
     /// Creates the once-per-second tracker that keeps displayed TOTP codes current.

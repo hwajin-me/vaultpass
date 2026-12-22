@@ -13,12 +13,12 @@ import os.log
 /// Liquid Glass stays on the toolbar (navigation layer); content panes use system materials.
 struct VaultBrowserView: View {
 
-    @AppStorage("secretRevealTimeoutSeconds", store: AppDefaults.store) private var verificationTimeout = SecretDisplay.revealTimeoutSeconds
+    @Preference("secretRevealTimeoutSeconds") private var verificationTimeout = SecretDisplay.revealTimeoutSeconds
     @State private var verificationExpiryTask: Task<Void, Never>?
-    @AppStorage(ItemListSort.defaultsKey, store: AppDefaults.store) private var sortField = ItemListSort.name
-    @AppStorage(ItemListSort.descendingKey, store: AppDefaults.store) private var sortDescending = false
-    @AppStorage(ItemListFilter.defaultsKey, store: AppDefaults.store) private var listFilter = ItemListFilter.all
-    @AppStorage(SearchHistorySuggestions.defaultsKey, store: AppDefaults.store) private var showsSearchHistory = false
+    @Preference(ItemListSort.defaultsKey) private var sortField = ItemListSort.name
+    @Preference(ItemListSort.descendingKey) private var sortDescending = false
+    @Preference(ItemListFilter.defaultsKey) private var listFilter = ItemListFilter.all
+    @Preference(SearchHistorySuggestions.defaultsKey) private var showsSearchHistory = false
     @ObservedObject var viewModel: VaultBrowserViewModel
     let faviconLoader: FaviconLoader
     let makeEditViewModel: (VaultItem) -> ItemEditViewModel

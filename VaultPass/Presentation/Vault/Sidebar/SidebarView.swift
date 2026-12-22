@@ -55,7 +55,7 @@ struct SidebarView: View {
     @State private var editingSend: TextSend?
     @State private var deletingSend: TextSend?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(SidebarView.moreCategoriesKey, store: AppDefaults.store) private var moreCategoriesExpanded = false
+    @Preference(SidebarView.moreCategoriesKey) private var moreCategoriesExpanded = false
     static let moreCategoriesKey = "sidebarMoreCategoriesExpanded"
     @FocusState private var isNewFolderFocused: Bool
 

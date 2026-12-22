@@ -20,6 +20,7 @@ struct LoginEditForm: View {
     @Environment(\.oneTimeCodeQRDetector) private var qrDetector
     @Environment(\.oneTimeCodeGenerator) private var codeGenerator
     @Environment(\.randomnessProvider) private var randomness
+    @Environment(\.demoPreferences) private var demoPreferences
     /// The website row to focus once it exists ("Add Website" creates it first).
     @FocusState private var focusedURI: UUID?
 
@@ -167,7 +168,7 @@ struct LoginEditForm: View {
     /// Uses the saved generator settings and the system CSPRNG. Nothing is logged.
     private func suggestPassword() {
         guard let randomness else { return }
-        let generator = PasswordGeneratorViewModel(provider: randomness)
+        let generator = PasswordGeneratorViewModel(provider: randomness, defaults: demoPreferences ?? AppDefaults.store)
         generator.generate()
         guard !generator.generatedValue.isEmpty else { return }
         draft.password = generator.generatedValue

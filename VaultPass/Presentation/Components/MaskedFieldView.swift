@@ -26,8 +26,8 @@ struct MaskedFieldView: View {
 
     @State private var peekAllowed = true
     @State private var state: MaskedFieldState
-    @AppStorage("secretRevealTimeoutSeconds", store: AppDefaults.store) private var revealTimeout = SecretDisplay.revealTimeoutSeconds
-    @AppStorage(SecretVisibility.defaultsKey, store: AppDefaults.store) private var visibleByDefault = false
+    @Preference("secretRevealTimeoutSeconds") private var revealTimeout = SecretDisplay.revealTimeoutSeconds
+    @Preference(SecretVisibility.defaultsKey) private var visibleByDefault = false
     @State private var showsLargeType = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(OptionKeyMonitor.self) private var optionKeyMonitor

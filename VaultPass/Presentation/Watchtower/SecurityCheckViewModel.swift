@@ -25,10 +25,15 @@ nonisolated struct SecurityCheckDependencies: Sendable {
     var collections: @Sendable () async throws -> [OrgCollection] = { [] }
     /// Nil hides the breach check (for example in tests or a build without network access).
     var breachCheck: (any CheckBreachedPasswordsUseCase)?
+    /// Where dismissed findings are kept; the demo has a store of its own.
+    /// `UserDefaults` is documented as thread-safe but not marked Sendable.
+    nonisolated(unsafe) let defaults: UserDefaults
 
     init(items: @escaping @Sendable () async throws -> [VaultItem],
          collections: @escaping @Sendable () async throws -> [OrgCollection] = { [] },
-         breachCheck: (any CheckBreachedPasswordsUseCase)? = nil) {
+         breachCheck: (any CheckBreachedPasswordsUseCase)? = nil,
+         defaults: UserDefaults = AppDefaults.store) {
+        self.defaults = defaults
         self.items = items
         self.collections = collections
         self.breachCheck = breachCheck
@@ -128,10 +133,11 @@ final class SecurityCheckViewModel: ObservableObject {
     private nonisolated(unsafe) let notificationCenter: NotificationCenter
 
     init(dependencies: SecurityCheckDependencies,
-         defaults: UserDefaults = AppDefaults.store,
+         defaults: UserDefaults? = nil,
          notificationCenter: NotificationCenter = .default,
          now: @escaping () -> Date = { Date() }) {
         self.dependencies = dependencies
+        let defaults = defaults ?? dependencies.defaults
         self.defaults = defaults
         self.notificationCenter = notificationCenter
         self.now = now

@@ -91,6 +91,9 @@ final class AppContainer: ObservableObject {
             identities: SystemCredentialIdentityStore(), network: nil, scratch: .standard, directory: nil)
     }
 
+    /// The preferences of this container; an isolated one never has the user's.
+    private let preferences: UserDefaults
+
     init(isolated: Bool = FixtureIsolation.isActive) {
         #if DEBUG
         // First, so no session is created before requests are refused.
@@ -100,6 +103,7 @@ final class AppContainer: ObservableObject {
         // touches the real keychain, so it has nothing to clean up.
         if !Self.isRunningTests && !isolated { FreshInstallCleanup.run() }
         let stores = Self.makeStores(isolated: isolated, forDemo: isolated && !FixtureIsolation.isActive)
+        self.preferences = stores.defaults
         isIsolated = isolated
 
         let api = VaultPassAPIClientImpl(session: stores.network ?? .shared, scratch: stores.scratch)
@@ -309,7 +313,8 @@ final class AppContainer: ObservableObject {
         let vault = vaultStore
         return SecurityCheckDependencies(items: { try await vault.allItems() },
                                          collections: { try await vault.collections() },
-                                         breachCheck: CheckBreachedPasswordsUseCaseImpl())
+                                         breachCheck: CheckBreachedPasswordsUseCaseImpl(),
+                                         defaults: preferences)
     }
 
     func makeBatchAttachmentViewModel(for id: String) -> AttachmentBatchViewModel {

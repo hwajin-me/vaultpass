@@ -137,6 +137,7 @@ struct UsernameEditFieldRow: View {
 
     @Environment(\.usernameGeneration) private var generation
     @Environment(\.randomnessProvider) private var randomness
+    @Environment(\.demoPreferences) private var demoPreferences
     @Environment(\.openSettings) private var openSettings
     @State private var model: UsernameGeneratorModel?
     @State private var problem: String?
@@ -165,7 +166,10 @@ struct UsernameEditFieldRow: View {
             }
         }
         .onAppear {
-            if model == nil { model = UsernameGeneratorModel(generation: generation, randomness: randomness) }
+            if model == nil {
+                model = UsernameGeneratorModel(generation: generation, randomness: randomness,
+                                               defaults: demoPreferences ?? AppDefaults.store)
+            }
         }
     }
 

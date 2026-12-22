@@ -74,6 +74,8 @@ struct InterfaceSizeCommands: Commands {
 }
 
 struct VaultCommands: Commands {
+    /// The list choices below are the real vault's; the demo has its own in the list's menu.
+    var isDemo = false
     @FocusedValue(\.vaultMenu) private var context
     @AppStorage(ItemListSort.descendingKey, store: AppDefaults.store) private var sortDescending = false
     @AppStorage(ItemListSort.defaultsKey, store: AppDefaults.store) private var sortField = ItemListSort.name
@@ -134,16 +136,18 @@ struct VaultCommands: Commands {
                 }
             }.disabled(context == nil)
             Divider()
-            Picker("Sort By", selection: $sortField) {
-                ForEach(ItemListSort.allCases) { Text($0.title).tag($0) }
-            }
-            Picker("Order", selection: $sortDescending) {
-                Text(sortField == .name ? "A to Z" : "Newest First").tag(false)
-                Text(sortField == .name ? "Z to A" : "Oldest First").tag(true)
-            }
-            Picker("Show", selection: $listFilter) {
-                ForEach(ItemListFilter.allCases) { Text($0.title).tag($0) }
-            }
+            Group {
+                Picker("Sort By", selection: $sortField) {
+                    ForEach(ItemListSort.allCases) { Text($0.title).tag($0) }
+                }
+                Picker("Order", selection: $sortDescending) {
+                    Text(sortField == .name ? "A to Z" : "Newest First").tag(false)
+                    Text(sortField == .name ? "Z to A" : "Oldest First").tag(true)
+                }
+                Picker("Show", selection: $listFilter) {
+                    ForEach(ItemListFilter.allCases) { Text($0.title).tag($0) }
+                }
+            }.disabled(isDemo)
             Divider()
         }
         CommandMenu("Item") {

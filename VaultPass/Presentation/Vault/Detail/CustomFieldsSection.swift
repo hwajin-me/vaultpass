@@ -214,11 +214,12 @@ struct CustomFieldGroupSections: View {
     }
 
     @State private var collapsed: Set<String> = []
+    @Environment(\.demoPreferences) private var demoPreferences
 
     /// Collapses or expands a section, from its chevron or its title; remembered per item.
     private func toggle(_ id: String) {
         if collapsed.contains(id) { collapsed.remove(id) } else { collapsed.insert(id) }
-        AppDefaults.store.set(Array(collapsed), forKey: "customFieldSections.collapsed." + itemId)
+        (demoPreferences ?? AppDefaults.store).set(Array(collapsed), forKey: "customFieldSections.collapsed." + itemId)
     }
     @Environment(\.secretGate) private var sectionGate
 

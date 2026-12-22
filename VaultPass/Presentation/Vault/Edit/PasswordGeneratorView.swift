@@ -10,8 +10,8 @@ struct PasswordGeneratorView: View {
     var showsUseButton = true
     @Environment(\.dismiss) private var dismiss
 
-    @AppStorage("secretRevealTimeoutSeconds", store: AppDefaults.store) private var revealTimeout = SecretDisplay.revealTimeoutSeconds
-    @AppStorage(SecretVisibility.defaultsKey, store: AppDefaults.store) private var visibleByDefault = false
+    @Preference("secretRevealTimeoutSeconds") private var revealTimeout = SecretDisplay.revealTimeoutSeconds
+    @Preference(SecretVisibility.defaultsKey) private var visibleByDefault = false
     @Environment(\.scenePhase) private var scenePhase
     /// Follows Settings > Security like every other secret: starts revealed only when secrets
     /// are visible by default, hides again after the reveal timeout, and returns to the

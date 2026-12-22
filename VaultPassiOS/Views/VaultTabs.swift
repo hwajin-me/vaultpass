@@ -7,10 +7,10 @@ struct VaultTabs: View {
     @State private var coordinator: VaultCoordinator
     @Environment(\.scenePhase) private var phase
     @Environment(\.isReviewDemo) private var isReviewDemo
-    @AppStorage("secretRevealTimeoutSeconds", store: AppDefaults.store) private var verificationTimeout = SecretDisplay.revealTimeoutSeconds
-    @AppStorage(ItemListSort.defaultsKey, store: AppDefaults.store) private var sortField = ItemListSort.name
-    @AppStorage(ItemListSort.descendingKey, store: AppDefaults.store) private var sortDescending = false
-    @AppStorage(ItemListFilter.defaultsKey, store: AppDefaults.store) private var listFilter = ItemListFilter.all
+    @Preference("secretRevealTimeoutSeconds") private var verificationTimeout = SecretDisplay.revealTimeoutSeconds
+    @Preference(ItemListSort.defaultsKey) private var sortField = ItemListSort.name
+    @Preference(ItemListSort.descendingKey) private var sortDescending = false
+    @Preference(ItemListFilter.defaultsKey) private var listFilter = ItemListFilter.all
 
     init(container: AppContainer, model: VaultBrowserViewModel, settings: SettingsSyncViewModel) {
         self.vault = model
