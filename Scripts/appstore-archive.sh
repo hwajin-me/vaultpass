@@ -5,6 +5,7 @@
 #              be submitted to the App Store; build again without the flag for that).
 #   SUBMITTABLE=1 with UPLOAD=1   upload a regular build instead: the same internal testers get
 #              it through TestFlight, and it can later be submitted for App Store review.
+#   DERIVED_DATA=<dir>   build there; give each platform its own to archive both at the same time.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Xcode's IPA export runs /usr/bin/rsync, which starts its peer as plain `rsync` from PATH.
@@ -40,6 +41,7 @@ cat > "$options" <<PLIST
 PLIST
 args=(-project "$project" -scheme "$scheme" -configuration Release -destination "$destination" -archivePath "$archive" -allowProvisioningUpdates)
 if [[ "$platform" == macos ]]; then args+=(-xcconfig VaultPass/AppStore.xcconfig); fi
+if [[ -n "${DERIVED_DATA:-}" ]]; then args+=(-derivedDataPath "$DERIVED_DATA"); fi
 xcodebuild "${args[@]}" "DEVELOPMENT_TEAM=$TEAM_ID" CODE_SIGN_STYLE=Automatic archive
 # Checked before anything leaves the Mac.
 if [[ "$platform" == macos ]]; then
