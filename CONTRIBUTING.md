@@ -1,50 +1,16 @@
-# Contributing
+# Contributing to VaultPass
 
-Contributions are welcome — whether it's a bug report, a feature idea, or a pull request. Every bit helps make VaultPass better.
+For a security concern, use the [private reporting process](SECURITY.md#reporting-a-vulnerability). Keep passwords, server addresses, personal data and vault exports out of public discussions.
 
-## Quick Start
+## Submit a change
 
-```bash
-git clone https://github.com/hwajin-me/vaultpass.git
-cd vaultpass
-cp VaultPass/LocalConfig.xcconfig.template VaultPass/LocalConfig.xcconfig
-# Fill in your Apple Team ID in LocalConfig.xcconfig
-open "VaultPass/VaultPass.xcodeproj"
-```
+1. Start from `main` and keep each change focused on one outcome.
+2. Follow the [project principles](CONSTITUTION.md) and [architecture guide](DEVELOPMENT.md). Include a regression test for a bug fix.
+3. Describe the original behavior, expected result and affected platforms. Include test results and identify any checks that still need a device.
+4. [Open a pull request](https://github.com/hwajin-me/vaultpass/compare). For UI changes, include screenshots using only sample records.
 
-No package managers needed. Build with `⌘R`, run tests with `⌘U`.
-
-**Requirements:** macOS 26+, Xcode with Swift 6, a Bitwarden/Vaultwarden server for testing.
-
-## Found a Bug? Have an Idea?
-
-[Open an issue](https://github.com/hwajin-me/vaultpass/issues/new). A short description with steps to reproduce is plenty. Screenshots help too.
-
-## Want to Submit Code?
-
-1. Fork the repo, branch off `main`
-2. Make your change — keep it focused (one thing per PR)
-3. Run `⌘U` and make sure tests pass
-4. [Open a PR](https://github.com/hwajin-me/vaultpass/compare)
-
-That's it. No CLA, no lengthy process.
-
-### What's welcome
-
-- Bug fixes
-- New features and cipher type support
-- Accessibility and performance improvements
-- Documentation and typo fixes
-- Test coverage
-
-### Conventions
-
-- **Architecture:** Clean Architecture — protocols in `Domain/`, implementations in `Data/`, UI in `Presentation/`
-- **Concurrency:** Swift 6 strict concurrency (`@MainActor` on view models, `actor` for services)
-- **Naming:** `PascalCase` types, `camelCase` properties, `Impl` suffix for protocol implementations
-- **Security:** never log secrets, use `privacy: .private` for PII, debug logging gated behind `--debug-mode`
-- **Dependencies:** zero third-party deps (Argon2Swift is vendored) — let's keep it that way
+Documentation fixes, accessibility improvements and test coverage are welcome. Follow the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the same terms as the project.
+Contributions use the [project license](LICENSE).

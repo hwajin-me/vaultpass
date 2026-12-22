@@ -1,4 +1,10 @@
-# Accessibility Conformance Statement
+# Accessibility in VaultPass
+
+For Mac, iPhone and iPad, report the affected screen, device, OS version and assistive technology through the [contribution guide](CONTRIBUTING.md). Use sample data for reproductions.
+
+## Historical Mac assessment
+
+The following assessment covers the version and date listed below. It does not establish conformance for current releases or for iOS and iPadOS.
 
 **Product**: VaultPass (macOS)
 **Version**: 1.3.0

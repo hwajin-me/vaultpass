@@ -13,8 +13,8 @@ architectural decision, consult the Constitution. Violations are blocking PR rej
 - **Language**: Swift 6.2 (Swift 6 language mode)
 - **UI Framework**: SwiftUI (`NavigationSplitView` for three-pane layout)
 - **Concurrency**: Swift async/await + Structured Concurrency
-- **Platform**: macOS 26+
-- **Project type**: macOS desktop app (App Sandbox + Hardened Runtime)
+- **Platforms**: macOS, iOS and iPadOS 26+
+- **Project type**: Native Mac, iPhone and iPad apps with AutoFill and Safari extensions
 - **Crypto/Vault**: CommonCrypto + CryptoKit + Security.framework + `Argon2Swift` (Argon2id only) — Data layer only, behind `BitwardenCryptoService` protocol.
 - **Storage**: macOS Keychain (secrets), UserDefaults (UI prefs), in-memory (decrypted vault)
 - **Networking**: `URLSession` (no third-party networking library)
@@ -31,7 +31,7 @@ VaultPass/
 ├── Data/               # Crypto, Network, Keychain, Repository impls, UseCase impls, Mappers
 ├── Presentation/       # SwiftUI Views, ViewModels, Components
 ├── VaultPassTests/     # Unit + integration tests (XCTest)
-└── Tests/UITests/      # UI journey tests (XCUITest)
+└── UITests/      # UI journey tests (XCUITest)
 
 VaultPassiOS/               # iOS app: targets *-iOS in VaultPass.xcodeproj, shares VaultPass/ sources
 ├── App/ Views/ Components/ Data/   # container, lifetime, screens, touch components
@@ -42,34 +42,9 @@ openspec/
 └── specs/              # Approved specs awaiting or under implementation
 ```
 
-## Setup
+## Project references
 
-**Team ID required:** Always ask the user for their Apple Developer Team ID before running any build or test command. The build will fail without `VaultPass/LocalConfig.xcconfig` containing a valid `DEVELOPMENT_TEAM`. See `DEVELOPMENT.md` for full setup instructions.
-
-## Commands
-
-```bash
-# Open project
-open "VaultPass/VaultPass.xcodeproj"
-
-# Build
-xcodebuild -project "VaultPass/VaultPass.xcodeproj" \
-           -scheme "VaultPass" -configuration Debug build
-
-# Run all tests
-xcodebuild test \
-  -project "VaultPass/VaultPass.xcodeproj" \
-  -scheme "VaultPass" \
-  -destination "platform=macOS"
-```
-
-## Active Changes
-
-| Change | Dir |
-|---|---|
-| vault-document-storage | `openspec/changes/vault-document-storage/` |
-| vault-sync-status | `openspec/changes/vault-sync-status/` |
-| ios-app | `openspec/changes/ios-app/` |
+See [architecture and testing](DEVELOPMENT.md) for platform boundaries, [contribution guidelines](CONTRIBUTING.md) for review expectations and [current proposals](openspec/changes/) for ongoing changes.
 
 ## Change Workflow (openspec)
 

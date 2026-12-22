@@ -8,8 +8,8 @@
 
 ## Checklist
 
-- [ ] All tests pass (`⌘U` in Xcode)
-- [ ] No new `Macwarden` or `macwarden` references introduced (legacy name — use `VaultPass` / `vaultpass`)
+- [ ] List affected platforms, checks performed and any device-only gaps
+- [ ] Documentation and sample screenshots reflect the change
 - [ ] Follows [CONSTITUTION.md](../CONSTITUTION.md) principles (Native-First, Clean Architecture, Security-First, TDD)
 - [ ] New crypto or security-critical code includes inline spec references and a security goal comment
 - [ ] No secrets or credentials committed

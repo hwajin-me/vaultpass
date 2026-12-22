@@ -19,9 +19,9 @@ What you expected to happen.
 What actually happened.
 
 **Environment**
-- macOS version:
-- VaultPass version (VaultPass → About VaultPass):
-- Vaultwarden version (if known):
+- Device and macOS, iOS or iPadOS version:
+- VaultPass version, build and distribution channel:
+- Server type and version (if known):
 
 **Additional context**
-Logs, screenshots, or anything else that might help.
+Use fictional data in screenshots. Remove account details, server URLs and secrets. Report security concerns privately as described in SECURITY.md.

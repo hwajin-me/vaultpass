@@ -17,7 +17,7 @@ description: "Task list for TOTP Verification Codes"
 
 - **[P]**: Can run in parallel (different files, no dependency on an incomplete task)
 - **[Story]**: US1, US2, US3 (maps to spec.md)
-- Paths are relative to the repository root. `VaultPass/VaultPassTests/` is a file-system-synchronized group (new test files join the test target automatically), but app sources under `VaultPass/Domain|Data|Presentation|App` are explicit project entries: add every new app file to the `VaultPass` target with `ruby add_files.rb <path under VaultPass/>` (uses the `xcodeproj` gem; script kept in the session scratchpad, recreate it if missing). UI tests live in the `VaultPassUITests` target, run through the separate shared scheme `VaultPassUITests` (`xcodebuild test -project VaultPass/VaultPass.xcodeproj -scheme VaultPassUITests -destination 'platform=macOS'`) so a plain "run all tests" stays fast. The target contains only `VaultPass/UITests/VerificationCodeJourneyTests.swift`; the 13 older files in that folder do not compile and rely on launch options the app never read, so they are not in the target. UI tests use the DEBUG-only `--ui-test-vault` seam (`VaultPass/App/UITestFixtures.swift`).
+- Paths are relative to the repository root. Unit tests live in `VaultPass/VaultPassTests/`. The Mac journey in `VaultPass/UITests/VerificationCodeJourneyTests.swift` uses the in-memory sample vault.
 
 ## Path Conventions
 
@@ -31,7 +31,7 @@ description: "Task list for TOTP Verification Codes"
 ## Phase 1: Setup
 
 - [X] T001 Ask the user for their Apple Developer Team ID and confirm `VaultPass/LocalConfig.xcconfig` contains `DEVELOPMENT_TEAM` (CLAUDE.md "Setup"); do not run any build or test command before this.
-- [X] T002 Run the full baseline suite and record the result: `xcodebuild test -project "VaultPass/VaultPass.xcodeproj" -scheme "VaultPass" -destination "platform=macOS"`. If anything already fails, report it before changing code.
+- [X] T002 Record the baseline suite result and identify pre-existing failures.
 
 ---
 
@@ -153,7 +153,7 @@ description: "Task list for TOTP Verification Codes"
 - [X] T046 [P] Update `README.md` roadmap (move "TOTP code display" out of Now once shipped, or mark progress, following the README's current format) and add a `CHANGELOG.md` entry for the user-visible change, including that "Copy Code" now copies the generated code and the raw-seed copy is removed (Constitution: changelog entry required).
 - [X] T047 [P] Update `CLAUDE.md` "Active Changes" table with `totp-verification-codes` → `specs/001-totp-verification-codes/`.
 - [X] T048 (static audit done: the only log calls are a count of unavailable items and a fixed message; live `log stream` check left to the manual quickstart) Verify no secret appears in logs: run `log stream --predicate 'subsystem == "com.vaultpass"' --level debug` during quickstart scenarios 1 to 11 and confirm no seed or code (quickstart scenario 13).
-- [X] T049 Run the complete quickstart (`quickstart.md`, scenarios 1 to 14 including a real sign-in with a code from VaultPass, SC-007) and the full suite `xcodebuild test -project "VaultPass/VaultPass.xcodeproj" -scheme "VaultPass" -destination "platform=macOS"`; record results in the PR description. Also time scenario 4 with a stopwatch: sidebar row click to code on the clipboard must take under 10 seconds (SC-002).
+- [X] T049 Run the complete quickstart (`quickstart.md`, scenarios 1 to 14 including a real sign-in with a code from VaultPass, SC-007) and the full suite. Then record results in the PR description. Also time scenario 4 with a stopwatch: sidebar row click to code on the clipboard must take under 10 seconds (SC-002).
 - [X] T050 Measure one refresh pass for 100 seeds (a unit test with `measure` or a timed loop in `TOTPCodesViewModelTests.swift`); the goal is under 50 ms per pass on the developer's Mac. If it exceeds it, report before optimizing (Constitution §VI: no premature optimization).
 - [X] T051 Request the Constitution-mandated security review of the vault-touching changes (T010, T014, T017, T023, T024, T032), noting the §III TOTP exception (T003), and include the Constitution Check in the PR description.
 

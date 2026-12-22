@@ -10,11 +10,11 @@ Owner checklist for macOS and iOS/iPadOS:
 - Capture demonstration data only. Common screenshot sizes: iPhone 6.9-inch portrait 1320 × 2868 (or accepted 1290 × 2796); iPad 13-inch portrait 2064 × 2752 (or accepted 2048 × 2732); Mac 16:10 such as 1280 × 800 or 2560 × 1600. Confirm current accepted device slots and dimensions in App Store Connect before capture. Include iPad because the app supports it.
 - Check LICENSE and its Commons Clause restriction before selling the app or related services. Selling may require permission from the upstream licensor. Confirm the planned distribution with the rights holder; this checklist is not legal advice.
 
-## Archive and export
+## Distribution checks
 
-Run `Scripts/appstore-archive.sh macos` or `Scripts/appstore-archive.sh ios`. This archives Release with automatic signing, the team from `Scripts/team-id.sh`, and provisioning updates. The Mac command uses `VaultPass/AppStore.xcconfig` to set `APP_STORE`. Exports use method `app-store-connect`, destination `export`, and go into ignored `dist/appstore/<platform>/`. Post-export Mac checks inspect the archived binary for the updater symbol and manifests in every app/extension/resource bundle.
+Confirm the version and build number for both platforms. Verify the expected extensions and privacy manifests, and check that the Mac App Store archive excludes the direct-download updater. Record the processing result separately for each platform. Internal-only TestFlight builds cannot be submitted for App Review.
 
-The script never uploads. Validate the signed package, version/build numbers, entitlements and embedded extensions, then upload through Transporter or `xcrun altool --upload-app` with an App Store Connect API key. Build and test on supported devices before submission. Confirm the App Store build has no update-check UI. Manage iOS signing and release settings directly in the `-iOS` targets of `VaultPass/VaultPass.xcodeproj` using Xcode.
+Use the [Mac](../assets/collage.png), [iPhone](../assets/iphone.png) and [iPad](../assets/ipad.png) examples as references. Confirm the required dimensions and language in each store slot before replacing its screenshots.
 
 ## Review notes template
 
@@ -74,4 +74,3 @@ GitHub release manifest; a missing release manifest falls back once to the API.
 GitHub backoff does not block the custom feed. Archive hosts remain restricted to GitHub.
 The non-draft release follow-up commit publishes the verified manifest beside the cask.
 For drafts, publish the release first, then follow the script's manual copy/commit step.
-No initial feed is provided: v1.0.6 was Prizm (`us.myong.prizm`), not VaultPass.

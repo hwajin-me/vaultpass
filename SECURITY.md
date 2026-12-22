@@ -98,6 +98,10 @@ iCloud key-value storage. Passwords, tokens, keys and vault data are never inclu
 Folder icons are stored as symbol names under the folder's random server ID, never its name; the order of
 item sections and fields uses fixed names only, never your custom field names.
 
+### Certificate and key searches
+
+VaultPass matches certificates, SSH keys and API credentials by record name, including when hidden-field search is enabled. Avoid putting sensitive values in record names. See [activity history](#activity-history-recent-searches-views-and-uses) for how queries are handled.
+
 ### Activity history (recent searches, views and uses)
 
 Optional and off by default ("Sync encrypted activity history"). Each device writes one AES-256-GCM

@@ -4,7 +4,6 @@ A validation guide, not an implementation guide. See [contracts/](contracts/) an
 
 ## Prerequisites
 
-- Ask the user for their Apple Developer Team ID before building (see `DEVELOPMENT.md`); `VaultPass/LocalConfig.xcconfig` must contain `DEVELOPMENT_TEAM`.
 - A test vault on a self-hosted Bitwarden or Vaultwarden server with at least:
   - Three Login items with seeds: one plain base32, one `otpauth://` link with `digits=8&period=60&algorithm=SHA256`, and one extra.
   - One Login item with an invalid seed (for example `not-a-seed!`).
@@ -14,21 +13,9 @@ A validation guide, not an implementation guide. See [contracts/](contracts/) an
 
 ## Automated checks
 
-```bash
-# Unit + integration tests (known-answer vectors, parser, use case, view model, repository)
-xcodebuild test \
-  -project "VaultPass/VaultPass.xcodeproj" \
-  -scheme "VaultPass" \
-  -destination "platform=macOS"
-```
+Review the parser, use case, view model, repository and seeded UI journey results.
 
-```bash
-# UI journeys (seeded in-memory vault, no server needed)
-xcodebuild test \
-  -project "VaultPass/VaultPass.xcodeproj" \
-  -scheme "VaultPassUITests" \
-  -destination "platform=macOS"
-```
+![Codes in the sample Mac vault](screenshots/codes.png)
 
 Expected: all pass, including the RFC 6238 Appendix B vectors for SHA-1, SHA-256, and SHA-512, and the RFC 4226 truncation vectors.
 

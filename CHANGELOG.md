@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.0.10
+
+- Refresh Mac, iPhone and iPad screenshots and document installation through GitHub Releases, Homebrew and TestFlight.
+- Clarify how to find certificate and key records. App functionality is unchanged from 1.0.9.
+
 ## 1.0.9
 
 - Store PEM, DER, CER, CRT, CSR, P8, P12 and PFX files up to 32 KiB as encrypted Secure Notes. Inspect file details and X.509 metadata. To replace a file in VaultPass, delete the record and register a new one.

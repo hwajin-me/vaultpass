@@ -14,4 +14,4 @@ What would you like to see added or changed?
 Any other approaches you thought about, and why you ruled them out.
 
 **Additional context**
-Mockups, related issues, or anything else relevant.
+List affected platforms and include mockups with fictional data if helpful.
