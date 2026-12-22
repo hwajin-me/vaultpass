@@ -306,6 +306,8 @@ enum ControlMetrics {
     static var exchangeMinHeight: CGFloat { InterfaceAppearance.points(460) }
     /// Import review table: a few rows visible before the window grows.
     static var reviewTableMinHeight: CGFloat { InterfaceAppearance.points(200) }
+    /// Column with one small button in a review table.
+    static var previewColumnWidth: CGFloat { InterfaceAppearance.points(80) }
     /// Checkbox column of a review table.
     static var checkColumnWidth: CGFloat { InterfaceAppearance.points(60) }
     /// Single-task sheets (attachment upload, share to organization).

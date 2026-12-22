@@ -171,11 +171,13 @@ nonisolated enum CredentialImportReview {
         var documents = Set(existing.filter { !$0.attachments.isEmpty }.map { files($0.name, $0.attachments.map(\.fileName)) })
         var storedPasskeys = Set<CredentialImportIdentity.Key>()
         var logins: [CredentialImportIdentity.Key: VaultItem] = [:]
+        var targets = OverwriteTargets()
         for item in existing {
             let keys = CredentialImportIdentity.keys(item.content)
             identities.formUnion(keys)
             storedPasskeys.formUnion(keys.filter { $0.host.hasPrefix("passkey:") })
             signatures.insert(CredentialImportIdentity.signature(name: item.name, content: item.content))
+            targets.add(item, collections: collections)
             guard !item.isDeleted, item.canEdit(in: collections), item.content.updateContext != nil,
                   case .login(let login) = item.content else { continue }
             for key in CredentialImportIdentity.keys(urls: login.uris.map(\.uri), username: login.username)
@@ -204,6 +206,7 @@ nonisolated enum CredentialImportReview {
             signatures.insert(signature)
             identities.formUnion(keys)
             var entry = CredentialImportEntry(draft: draft, isDuplicate: duplicate, origin: origin)
+            entry.overwriteTargets = targets.matching(item)
             if origin.passkeyCount > 0, case .login(let login) = item.content {
                 let target = CredentialImportIdentity.keys(urls: login.uris.map(\.uri), username: login.username)
                     .lazy.compactMap { logins[$0] }.first
@@ -214,6 +217,71 @@ nonisolated enum CredentialImportReview {
         return CredentialImportPreview(entries: entries, pending: pending, notConverted: batch.notConverted,
             source: batch.source, passkeysNeedingTransfer: batch.passkeysNeedingTransfer,
             attachmentsNotImported: batch.attachmentsNotImported)
+    }
+
+    /// Finds the existing items a received one may overwrite.
+    private struct OverwriteTargets {
+        private struct Name: Hashable { let kind: ItemType; let name: String }
+        private static let maximum = 10
+        private var logins: [CredentialImportIdentity.Key: [VaultItem]] = [:]
+        private var cards: [String: [VaultItem]] = [:]
+        private var names: [Name: [VaultItem]] = [:]
+
+        /// Left out: items the user may not edit, items whose secrets a collection hides (the user
+        /// could not see what they replace), items in the Trash, and partly unreadable ones, whose
+        /// unreadable values an update could lose.
+        mutating func add(_ item: VaultItem, collections: [OrgCollection]) {
+            guard !item.isDeleted, item.canEdit(in: collections), item.canViewPassword(in: collections),
+                  item.content.updateContext != nil, !item.hasUnreadableFields else { return }
+            switch item.content {
+            case .login(let login):
+                for key in CredentialImportIdentity.keys(urls: login.uris.map(\.uri), username: login.username) { logins[key, default: []].append(item) }
+            case .card(let card):
+                if let number = CredentialImportIdentity.cardDigits(card.number) { cards[number, default: []].append(item) }
+                names[Self.name(item), default: []].append(item)
+            case .identity, .secureNote, .sshKey: names[Self.name(item), default: []].append(item)
+            }
+        }
+
+        func matching(_ item: VaultItem) -> [CredentialImportTarget] {
+            var found: [VaultItem]
+            switch item.content {
+            case .login(let login):
+                found = CredentialImportIdentity.keys(urls: login.uris.map(\.uri), username: login.username).flatMap { logins[$0] ?? [] }
+            case .card(let card):
+                found = (CredentialImportIdentity.cardDigits(card.number).flatMap { cards[$0] } ?? []) + (names[Self.name(item)] ?? [])
+            case .identity, .secureNote, .sshKey: found = names[Self.name(item)] ?? []
+            }
+            var seen = Set<String>()
+            found = found.filter { seen.insert($0.id).inserted }
+            func sameName(_ other: VaultItem) -> Bool { Self.name(other) == Self.name(item) }
+            let keys = CredentialImportIdentity.keys(item.content)
+            func sameCard(_ other: VaultItem) -> Bool {
+                guard case .card = item.content else { return false }
+                return !keys.isDisjoint(with: CredentialImportIdentity.keys(other.content))
+            }
+            found.sort { a, b in
+                if sameCard(a) != sameCard(b) { return sameCard(a) }
+                if sameName(a) != sameName(b) { return sameName(a) }
+                return a.revisionDate == b.revisionDate ? a.id < b.id : a.revisionDate > b.revisionDate
+            }
+            return found.prefix(Self.maximum).map { target in
+                let detail: String? = switch target.content {
+                case .login(let login): login.username
+                case .card(let card):
+                    ([CredentialImportIdentity.cardDigits(card.number).map { "ending in " + $0.suffix(4) }]
+                        + [[card.expMonth, card.expYear].compactMap { $0 }.joined(separator: "/")])
+                        .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+                case .identity, .secureNote, .sshKey: nil
+                }
+                return CredentialImportTarget(itemID: target.id, name: target.name, detail: detail,
+                                              reviewedRevision: target.revisionDate)
+            }
+        }
+
+        private static func name(_ item: VaultItem) -> Name {
+            Name(kind: CredentialImportApplier.kind(item.content), name: item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        }
     }
 
     /// Within one transfer, a credential ID for the same relying party is kept once.

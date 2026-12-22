@@ -191,6 +191,133 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         XCTAssertEqual(lastScope, scope.scope)
     }
 
+    // MARK: Overwriting duplicates
+
+    private final class Preserved: CipherPreservedState { let hasUnreadableFields = false }
+
+    private func login(_ id: String, password: String, notes: String? = nil, reprompt: Int = 0) -> VaultItem {
+        var content = ItemContent.login(LoginContent(username: "me", password: password,
+            uris: [LoginURI(uri: "https://a.example", matchType: nil)], totp: nil, notes: notes, customFields: []))
+        content.updateContext = CipherUpdateContext(state: Preserved())
+        let date = Date(timeIntervalSinceReferenceDate: 100)
+        return VaultItem(id: id, name: "Site", isFavorite: false, isDeleted: false, creationDate: date, revisionDate: date,
+                         content: content, reprompt: reprompt)
+    }
+
+    private func overwriteReview(_ existing: VaultItem, entries: Int = 1, verify: (@MainActor (Data) async throws -> Void)? = nil)
+        async -> (CredentialExchangeViewModel, MockVaultRepository) {
+        let vault = MockVaultRepository()
+        vault.storesUpdates = true
+        vault.populate(items: [existing], folders: [], organizations: [], collections: [], syncedAt: Date())
+        let received = (0..<entries).map { index in
+            var entry = CredentialImportEntry(draft: DraftVaultItem(login("theirs\(index)", password: "new\(index)", notes: "n")), isDuplicate: true)
+            entry.overwriteTargets = [.init(itemID: existing.id, name: "Site")]
+            return entry
+        }
+        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: received),
+            exporter: ExportFailureFixture(), create: CreateVaultItemUseCaseImpl(repository: vault), verifyPassword: verify)
+        model.receive(token: UUID())
+        await settle(model)
+        return (model, vault)
+    }
+
+    private func password(_ vault: MockVaultRepository) -> String? {
+        guard case .login(let login)? = vault.populatedItems.first?.content else { return nil }
+        return login.password
+    }
+
+    func testDuplicateIsOverwrittenOnlyAfterConfirmingExactlyThatChoice() async throws {
+        let (model, vault) = await overwriteReview(login("mine", password: "old"))
+        let entry = try XCTUnwrap(model.preview?.entries.first)
+        XCTAssertTrue(model.selection.isEmpty, "Duplicates start unselected")
+        XCTAssertEqual(model.status(for: entry), "Duplicate · 2 differences")
+        model.resolveDuplicates(.overwrite)
+        model.perform()
+        XCTAssertTrue(model.confirmingOverwrite)
+        XCTAssertEqual(vault.updateCallCount, 0)
+        model.confirmingOverwrite = false
+        // Cancelled, then another choice: what was confirmed before must not cover it.
+        model.setChosen([.builtIn("notes")], for: entry)
+        model.perform()
+        XCTAssertTrue(model.confirmingOverwrite)
+        model.confirmOverwrite()
+        await settle(model)
+        XCTAssertEqual(vault.updateCallCount, 1)
+        XCTAssertEqual(password(vault), "old", "A field left off keeps its value")
+        XCTAssertEqual(model.preview?.entries.count, 0)
+    }
+
+    func testTwoEntriesForOneItemDoNotOverwriteEachOther() async throws {
+        let (model, vault) = await overwriteReview(login("mine", password: "old"), entries: 2)
+        model.resolveDuplicates(.overwrite)
+        model.confirmOverwrite()
+        await settle(model)
+        XCTAssertEqual(vault.updateCallCount, 1)
+        XCTAssertEqual(password(vault), "new0")
+        XCTAssertEqual(model.preview?.entries.count, 1)
+        XCTAssertTrue(model.selection.isEmpty)
+        let rest = try XCTUnwrap(model.preview?.entries.first)
+        XCTAssertEqual(model.previewFields(for: rest).map(\.current), ["new0"], "Compared with the item as it is now")
+    }
+
+    func testOnlyNewItemsNeedADestinationCollection() async throws {
+        let (model, _) = await overwriteReview(login("mine", password: "old"))
+        model.organizationID = "org"
+        model.resolveDuplicates(.overwrite)
+        XCTAssertTrue(model.canProceed)
+        model.resolveDuplicates(.addNew)
+        XCTAssertFalse(model.canProceed)
+    }
+
+    func testProtectedItemsNeedTheMasterPassword() async throws {
+        let (model, vault) = await overwriteReview(login("mine", password: "old", reprompt: 1), verify: { _ in })
+        let entry = try XCTUnwrap(model.preview?.entries.first)
+        model.resolveDuplicates(.overwrite)
+        XCTAssertTrue(model.hidesCurrentSecrets(for: entry))
+        model.confirmOverwrite()
+        XCTAssertTrue(model.needsMasterPassword)
+        XCTAssertEqual(vault.updateCallCount, 0)
+        model.verifyMasterPasswordAndSend(Data("pw".utf8))
+        for _ in 0..<200 where vault.updateCallCount == 0 || model.busy { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(password(vault), "new0")
+        XCTAssertFalse(model.protectedItemsVerified, "One verification covers one import")
+    }
+
+    /// Codex round 2: an item received before can be in a collection that hides passwords.
+    func testSecretsHiddenByACollectionAreNeverShown() async throws {
+        let base = login("mine", password: "old")
+        let shared = VaultItem(id: base.id, name: base.name, isFavorite: false, isDeleted: false, creationDate: base.creationDate,
+            revisionDate: base.revisionDate, content: base.content, organizationId: "org", access: ItemAccess(edit: true, viewPassword: false))
+        let (model, _) = await overwriteReview(shared, verify: { _ in })
+        let entry = try XCTUnwrap(model.preview?.entries.first)
+        model.resolveDuplicates(.overwrite)
+        XCTAssertTrue(model.isConcealed(for: entry))
+        model.requestCurrentSecrets()
+        model.verifyMasterPasswordAndSend(Data("pw".utf8))
+        await settle(model)
+        XCTAssertTrue(model.hidesCurrentSecrets(for: entry), "The master password does not lift the collection's rule")
+    }
+
+    @MainActor private final class Counter { var count = 0 }
+
+    /// Codex round 2: a read that ends after a lock put decrypted items back.
+    func testALockWhileTargetsLoadKeepsNothing() async throws {
+        let vault = MockVaultRepository()
+        vault.populate(items: [login("mine", password: "old")], folders: [], organizations: [], collections: [], syncedAt: Date())
+        var received = CredentialImportEntry(draft: DraftVaultItem(login("theirs", password: "new")), isDuplicate: true)
+        received.overwriteTargets = [.init(itemID: "mine", name: "Site")]
+        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: [received]),
+            exporter: ExportFailureFixture(), create: CreateVaultItemUseCaseImpl(repository: vault))
+        let reads = Counter()
+        vault.duringCollections = { await MainActor.run { reads.count += 1; if reads.count == 2 { model.locked() } } }
+        model.receive(token: UUID())
+        for _ in 0..<100 where reads.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(reads.count, 2)
+        XCTAssertNil(model.preview)
+        XCTAssertEqual(model.options(for: received), [.create], "No target is held after the lock")
+    }
+
     func testAccountChangeAfterReviewStopsTheImport() async {
         let vault = MockVaultRepository()
         let current = DestinationBox(scope)

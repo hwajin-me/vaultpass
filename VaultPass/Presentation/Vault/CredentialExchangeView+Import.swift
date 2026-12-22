@@ -7,6 +7,14 @@ extension CredentialExchangeView {
     var importReview: some View {
         Form {
             if let preview = viewModel.preview {
+                if viewModel.needsMasterPassword, previewed == nil {
+                    Section {
+                        MasterPasswordPrompt(count: viewModel.protectedTargetCount, error: viewModel.masterPasswordError, busy: viewModel.busy,
+                            verify: { viewModel.verifyMasterPasswordAndSend($0) }, cancel: { viewModel.cancelMasterPassword() },
+                            text: "\(viewModel.protectedTargetCount) selected existing items ask for your master password before they are changed.",
+                            actionTitle: "Verify and Import")
+                    }
+                }
                 destinationSection(preview)
                 Section("Review items") {
                     if preview.entries.isEmpty {
@@ -17,6 +25,8 @@ extension CredentialExchangeView {
                             Button("Select All") { viewModel.selection = Set(preview.entries.map(\.id)) }
                             Button("Deselect All") { viewModel.selection = [] }
                             Text("\(viewModel.selection.count) of \(preview.entries.count) selected").font(Typography.utility)
+                            Spacer()
+                            CredentialImportDuplicatesMenu(model: viewModel)
                         }
                         .disabled(viewModel.busy)
                         Table(viewModel.reviewRows, sortOrder: Binding(get: { sortOrder }, set: { sortOrder = $0; viewModel.sortReview($0) })) {
@@ -28,7 +38,12 @@ extension CredentialExchangeView {
                             TableColumn("Status", sortUsing: ImportReviewComparator(key: .duplicate)) { entry in
                                 Text(viewModel.status(for: entry)).font(Typography.fieldLabel)
                             }
-                            TableColumn("Action") { entry in actionPicker(entry) }
+                            TableColumn("Action") { entry in CredentialImportActionPicker(model: viewModel, entry: entry).labelsHidden() }
+                            TableColumn("Preview") { entry in
+                                Button("Preview") { previewed = entry }
+                                    .accessibilityLabel("Preview \(entry.draft.name)")
+                                    .disabled(viewModel.busy)
+                            }.width(ControlMetrics.previewColumnWidth)
                         }
                         .frame(minHeight: ControlMetrics.reviewTableMinHeight)
                     }
@@ -50,7 +65,7 @@ extension CredentialExchangeView {
                 }
                 if preview.attachmentsNotImported > 0 {
                     Section("Attached files left out") {
-                        Text("\(preview.attachmentsNotImported) attached files are not imported. Save them from the source app and add them to the items in VaultPass.")
+                        Text("\(preview.attachmentsNotImported) attached files or custom icons are not imported. Save them from the source app and add them to the items in VaultPass.")
                             .font(Typography.fieldLabel)
                     }
                 }
@@ -72,6 +87,7 @@ extension CredentialExchangeView {
             }
         }
         .formStyle(.grouped)
+        .sheet(item: $previewed) { CredentialImportPreviewView(model: viewModel, entry: $0) }
     }
 
     @ViewBuilder
@@ -121,22 +137,6 @@ extension CredentialExchangeView {
                     .disabled(viewModel.busy)
                 }
             }
-        }
-    }
-
-    @ViewBuilder
-    private func actionPicker(_ entry: CredentialImportEntry) -> some View {
-        let offered = viewModel.options(for: entry)
-        if offered.count > 1 {
-            Picker("Action for \(entry.draft.name)", selection: Binding(
-                get: { viewModel.actions[entry.id] ?? .create },
-                set: { viewModel.actions[entry.id] = $0 })) {
-                ForEach(offered, id: \.self) { action in Text(viewModel.title(for: action, in: entry)).tag(action) }
-            }
-            .labelsHidden()
-            .disabled(viewModel.busy)
-        } else {
-            Text("Add as new item").font(Typography.fieldLabel).foregroundStyle(.secondary)
         }
     }
 

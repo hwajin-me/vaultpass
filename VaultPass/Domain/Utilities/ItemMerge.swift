@@ -122,7 +122,7 @@ nonisolated enum ItemMerge {
         return result
     }
 
-    private static func normalizedURI(_ raw: String) -> String {
+    static func normalizedURI(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var url = URLComponents(string: trimmed), url.host != nil else { return trimmed }
         url.scheme = url.scheme?.lowercased()

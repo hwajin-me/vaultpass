@@ -48,6 +48,8 @@ final class MockVaultRepository: VaultRepository {
 
     // MARK: - update(_:) stubbing
 
+    /// Keeps updates in `populatedItems` with a newer revision, as the real repository does.
+    var storesUpdates = false
     var stubbedUpdateResult: VaultItem?
     var stubbedUpdateError: Error?
     private(set) var updateCallCount: Int = 0
@@ -175,6 +177,15 @@ final class MockVaultRepository: VaultRepository {
         updateCallCount += 1
         lastUpdatedDraft = draft
         if let error = stubbedUpdateError { throw error }
+        if storesUpdates, let index = populatedItems.firstIndex(where: { $0.id == draft.id }) {
+            let item = VaultItem(draft)
+            let stored = VaultItem(id: item.id, name: item.name, isFavorite: item.isFavorite, isDeleted: item.isDeleted,
+                creationDate: item.creationDate, revisionDate: item.revisionDate.addingTimeInterval(1), content: item.content,
+                reprompt: item.reprompt, attachments: item.attachments, folderId: item.folderId,
+                organizationId: item.organizationId, collectionIds: item.collectionIds, access: item.access)
+            populatedItems[index] = stored
+            return stored
+        }
         guard let result = stubbedUpdateResult else {
             throw VaultError.itemNotFound(draft.id)
         }

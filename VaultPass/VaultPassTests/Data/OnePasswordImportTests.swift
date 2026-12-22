@@ -16,6 +16,121 @@ final class OnePasswordImportTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    func testUnusualExpiryLongAddressAndCheckboxAreKept() throws {
+        XCTAssertEqual(OnePasswordExportMapper.monthYear("12/2027")?.year, "2027")
+        XCTAssertEqual(OnePasswordExportMapper.monthYear("2027-1")?.month, "01")
+        XCTAssertEqual(OnePasswordExportMapper.monthYear("202701")?.month, "01")
+        XCTAssertNil(OnePasswordExportMapper.monthYear("13/2027"))
+        XCTAssertNil(OnePasswordExportMapper.monthYear("soon"))
+        let result = try batch([
+            item("002", "Card", details: ["sections": [["fields": [field("expiry", "Expires", ["string": "end of 2027"])]]]]),
+            item("001", "Login", details: ["loginFields": [
+                ["name": "remember", "value": "false", "type": "C"], ["name": "stay", "value": "✓", "fieldType": "C"]]])
+        ])
+        guard case .card(let card)? = content(result, "Card")?.0.content else { return XCTFail("Expected card") }
+        XCTAssertNil(card.expMonth)
+        XCTAssertEqual(card.customFields.first { $0.name == "Expires" }?.value, "end of 2027")
+        let login = try XCTUnwrap(content(result, "Login")?.0)
+        XCTAssertEqual(fields(login).map(\.value), ["false", "true"])
+        XCTAssertEqual(Set(fields(login).map(\.type)), [.boolean])
+    }
+
+    private func kinds(_ item: VaultItem) throws -> [String: CustomFieldKind] {
+        let all = fields(item), storage = try XCTUnwrap(CustomFieldSections.storageIndex(in: all))
+        let metadata = try CustomFieldSections.decode(try XCTUnwrap(all[storage].value))
+        return Dictionary((metadata.ungrouped + metadata.sections.flatMap(\.fields)).compactMap { field in field.kind.map { (field.name, $0) } },
+                          uniquingKeysWith: { first, _ in first })
+    }
+
+    func testEveryFieldTypeKeepsItsValueAndKind() throws {
+        let result = try batch([item("003", "All", details: ["sections": [["title": "S", "fields": [
+            field("1", "Text", ["string": "a"]), field("2", "Long", ["string": "a\nb"]), field("3", "Secret", ["concealed": "s"]),
+            field("cardpin", "Pin", ["concealed": "1234"]), field("4", "Card", ["creditCardNumber": "4111111111111111"]),
+            field("5", "Card type", ["creditCardType": "mc"]), field("6", "Gender", ["gender": "female"]),
+            field("7", "Month", ["monthYear": 203012]), field("8", "Site", ["url": "https://a.example"]),
+            field("9", "Code", ["totp": "JBSWY3DPEHPK3PXP"]), field("10", "Home", ["address": ["street": "1 Road", "city": "Seoul", "country": "kr"]]),
+            field("11", "Flag", ["toggle": true]), field("12", "Future", ["newKind": ["secret": "kept"]]), field("13", "Menu", ["menu": "x"])
+        ]]]])])
+        let item = try XCTUnwrap(content(result, "All")?.0)
+        let values = Dictionary(fields(item).map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        XCTAssertEqual(values["Card type"]?.value, "Mastercard")
+        XCTAssertEqual(values["Gender"]?.value, "Female")
+        XCTAssertEqual(values["Flag"]?.type, .boolean)
+        XCTAssertEqual(values["Future"]?.value, "{\"secret\":\"kept\"}")
+        XCTAssertEqual(values["Future"]?.type, .hidden)
+        XCTAssertEqual(values["Home"]?.value?.contains("KR"), true)
+        XCTAssertEqual(try kinds(item), ["Long": .multiline, "Secret": .password, "Pin": .pin, "Card": .creditCard, "Card type": .choice,
+            "Gender": .choice, "Month": .monthYear, "Site": .url, "Code": .oneTimePassword, "Home": .address, "Flag": .toggle])
+        let layout = CustomFieldSectionDraft(item.metadataFields.map { DraftCustomField($0) })
+        XCTAssertTrue(layout.entries.first { $0.field.name == "Card type" }?.field.choices.contains("Visa") == true)
+    }
+
+    func testValuesOfAnUnexpectedShapeAreKept() throws {
+        let result = try batch([item("003", "Odd", details: ["sections": [["fields": [
+            field("1", "Date", ["date": "2027-01-01"]), field("2", "Month", ["monthYear": "2027-01"]), field("3", "Bad month", ["monthYear": 202_713]),
+            field("4", "Huge", ["monthYear": 1e20]), field("5", "Far", ["date": 1e300]), field("6", "Secret", ["concealed": ["value": "x"]]),
+            field("7", "No mail", ["email": ["email_address": "", "provider": NSNull()]]), field("8", "No address", ["address": ["street": ""]]),
+            field("9", "No month", ["monthYear": 0]),
+            field("10", "BC", ["date": -70_000_000_000]), field("11", "Part", ["monthYear": 202_501.5]), field("12", "Key", ["passkey": "text"])
+        ]]]])])
+        let item = try XCTUnwrap(content(result, "Odd")?.0)
+        let values = Dictionary(fields(item).map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        XCTAssertEqual(values["Date"]?.value, "2027-01-01")
+        XCTAssertEqual(values["Bad month"]?.value, "202713")
+        XCTAssertNotNil(values["Huge"])
+        XCTAssertNotNil(values["Far"])
+        XCTAssertEqual(values["BC"]?.value, "-70000000000")
+        XCTAssertEqual(values["Part"]?.value, "202501.5")
+        XCTAssertEqual(values["Key"]?.type, .hidden)
+        XCTAssertEqual(OnePasswordExportMapper.templateValue("type", "other", of: .passport), "other")
+        XCTAssertEqual(OnePasswordExportMapper.templateValue("type", "other", of: .apiCredential), "Other")
+        XCTAssertEqual(values["Secret"]?.type, .hidden)
+        XCTAssertEqual(try kinds(item), ["Date": .date, "Month": .monthYear])
+        XCTAssertTrue(["No mail", "No address", "No month"].allSatisfy { values[$0] == nil })
+    }
+
+    func testBuiltInCodesBecomeNamesAndWebsitesAreKept() throws {
+        let result = try batch([
+            item("109", "Wi-Fi", details: ["sections": [["fields": [field("wireless_security", "Security", ["menu": "wpa2p"])]]]],
+                 overview: ["urls": [["label": "Admin", "url": "http://192.168.0.1"]]]),
+            item("101", "Bank", details: ["sections": [["fields": [field("accountType", "Type", ["menu": "savings"])]]]]),
+            item("104", "Fishing", details: ["sections": [["fields": [field("name", "Full name", ["string": "Alice Example"]),
+                field("expires", "Expires", ["date": 1_893_456_000]), field("country", "Country", ["string": "nz"]),
+                field("game", "Approved wildlife", ["string": "Trout"])]]]]),
+            item("002", "Card", details: ["sections": [["fields": [field("validFrom", "valid from", ["monthYear": 202501]),
+                field("pin", "PIN", ["concealed": "9999"])]]]], overview: ["url": "https://bank.example"]),
+            item("004", "Me", details: ["sections": [["fields": [field("reminderq", "reminder question", ["string": "Pet?"]),
+                field("remindera", "reminder answer", ["string": "Rex"]), field("birthdate", "birth date", ["date": 0])]]]])
+        ])
+        let wifi = try XCTUnwrap(content(result, "Wi-Fi")?.0)
+        XCTAssertEqual(ItemTemplate.router.value("security", in: fields(wifi)), "WPA2")
+        XCTAssertEqual(fields(wifi).first { $0.name == "Admin" }?.value, "http://192.168.0.1")
+        XCTAssertEqual(OnePasswordExportMapper.templateValue("security", "wpa2e"), "WPA2 Enterprise")
+        XCTAssertEqual(ItemTemplate.bankAccount.value("accountType", in: fields(try XCTUnwrap(content(result, "Bank")?.0))), "Savings")
+        let fishing = try XCTUnwrap(content(result, "Fishing")?.0)
+        XCTAssertEqual(fishing.template, .idCard)
+        XCTAssertEqual(ItemTemplate.idCard.value("expiry", in: fields(fishing)), "2030-01-01")
+        XCTAssertEqual(ItemTemplate.idCard.value("issuingCountry", in: fields(fishing)), "NZ")
+        XCTAssertEqual(fields(fishing).first { $0.name == "Approved wildlife" }?.value, "Trout")
+        let card = try XCTUnwrap(content(result, "Card")?.0)
+        XCTAssertEqual(try kinds(card), ["valid from": .monthYear, "PIN": .pin, "Website": .url])
+        let me = try XCTUnwrap(content(result, "Me")?.0)
+        XCTAssertEqual(try kinds(me), ["reminder question": .securityQuestion, "birth date": .date])
+        XCTAssertEqual(fields(me).first { $0.name == "reminder question" }?.value, "Pet?\nRex")
+        XCTAssertFalse(fields(me).contains { $0.name == "reminder answer" })
+    }
+
+    func testCustomIconComesWithItsItem() throws {
+        let data = try ZipFixture.onePux(export([
+            item("003", "Note", details: ["notesPlain": "x"], overview: ["icons": ["detail": ["fileId": "ICON1"]]]),
+            item("003", "Plain", details: ["notesPlain": "y"], overview: ["icons": ["detail": "unknown"]])
+        ]), files: ["ICON1__icon.png": Data("picture".utf8)])
+        let result = try OnePasswordImportUseCaseImpl.read(try write(data), limits: .init())
+        XCTAssertEqual(try content(result, "Note")?.1.icon?.load(), Data("picture".utf8))
+        XCTAssertNil(content(result, "Plain")?.1.icon)
+        XCTAssertEqual(result.attachmentsNotImported, 0)
+    }
+
     func testImportedSectionsPreserveOrderDuplicateNamesAndKinds() throws {
         let result = try batch([item("003", "Sections", details: [
             "loginFields": [["name": "Same", "value": "outside", "fieldType": "T"]],
@@ -195,12 +310,12 @@ final class OnePasswordImportTests: XCTestCase {
         ])
         guard case .card(let card)? = content(result, "Card")?.0.content else { return XCTFail("Expected card") }
         XCTAssertEqual([card.cardholderName, card.brand, card.number, card.code, card.expMonth, card.expYear],
-                       ["Alice Example", "visa", "4111111111111111", "123", "12", "2030"])
+                       ["Alice Example", "Visa", "4111111111111111", "123", "12", "2030"])
         XCTAssertEqual(card.customFields.first { $0.name == "PIN" }?.value, "9999")
 
         guard case .identity(let me)? = content(result, "Me")?.0.content else { return XCTFail("Expected identity") }
         XCTAssertEqual([me.firstName, me.lastName, me.address1, me.city, me.postalCode, me.country, me.email],
-                       ["Alice", "Example", "1 Road", "Town", "123", "nz", "a@example.com"])
+                       ["Alice", "Example", "1 Road", "Town", "123", "NZ", "a@example.com"])
 
         let passport = try XCTUnwrap(content(result, "Passport")?.0)
         XCTAssertEqual(passport.template, .passport)

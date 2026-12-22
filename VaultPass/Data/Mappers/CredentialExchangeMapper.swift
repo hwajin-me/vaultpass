@@ -137,13 +137,16 @@ nonisolated enum CredentialExchangeMapper {
         var pending: [PendingCredentialImport] = []
         var notConverted: [String: Int] = [:]
 
+        var layout = ReceivedLayout()
         for credential in item.credentials {
+            // Fields kept from other credentials have no section or type of their own.
+            defer { layout.fill(with: fields) }
             switch credential {
             case .basicAuthentication(let value): logins.append(value)
             case .creditCard(let value): cards.append(value)
             case .note(let value): notes.append(value.content.value)
             case .totp(let value): totps.append(value)
-            case .customFields(let value): fields += value.fields.map { customField($0, section: value.label) }
+            case .customFields(let value): fields += layout.add(value)
             case .wifi(let value): networks.append(value)
             case .apiKey(let value): apiKeys.append(value)
             case .personName(let value): identity.names.append(value)
@@ -172,6 +175,15 @@ nonisolated enum CredentialExchangeMapper {
         }
         // Tags travel in the origin: the review step adds them as a field or uses them as folder.
 
+        // Details about an item whose only credential was refused are no reason to create it.
+        let hasContent = !(logins.isEmpty && cards.isEmpty && notes.isEmpty && totps.isEmpty && passkeys.isEmpty && fields.isEmpty
+            && identity.isEmpty && sshKeys.isEmpty && apiKeys.isEmpty && networks.isEmpty)
+        // A description of the item. Apps also send a login's user name or a masked card number here.
+        let known = Set([item.title] + logins.compactMap { $0.userName?.value } + totps.compactMap(\.userName) + passkeys.compactMap(\.userName))
+        if hasContent, let subtitle = item.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines), !subtitle.isEmpty,
+           !known.contains(subtitle), !subtitle.contains(where: { "•*".contains($0) }) {
+            fields.append(CustomField(name: "Subtitle", value: subtitle, type: .text, linkedId: nil))
+        }
         let note = notes.isEmpty ? nil : notes.joined(separator: "\n\n")
         var uris = item.scope?.urls.map { LoginURI(uri: $0.absoluteString, matchType: nil) } ?? []
         uris += item.scope?.androidApps.map { LoginURI(uri: "androidapp://" + $0.bundleID, matchType: nil) } ?? []
@@ -190,6 +202,10 @@ nonisolated enum CredentialExchangeMapper {
             contents.append(.login(LoginContent(username: totps.first?.userName ?? passkeys.first?.userName,
                 password: nil, uris: passkeyURIs, totp: totp, notes: note, customFields: loginFields)))
         }
+        if contents.isEmpty, hasContent {
+            // Only logins have websites of their own.
+            fields += uris.map { CustomField(name: "Website", value: $0.uri, type: .text, linkedId: nil) }
+        }
         for card in cards { contents.append(.card(cardContent(card, notes: note, fields: fields))) }
         let identityFields = fields.filter { [identityEmail, identityCompany, identityUsername].contains($0.name) }
         if !identity.isEmpty || !identityFields.isEmpty {
@@ -205,14 +221,14 @@ nonisolated enum CredentialExchangeMapper {
                 notes: note, customFields: keyFields)))
         }
         for apiKey in apiKeys {
-            let values = ["key": apiKey.key?.value, "username": apiKey.userName?.value, "type": apiKey.keyType?.value,
+            let values = ["key": apiKey.key?.value, "username": apiKey.userName?.value, "type": apiKey.keyType.map { OnePasswordExportMapper.templateValue("type", $0.value, of: .apiCredential) },
                           "hostname": apiKey.url?.value, "validFrom": apiKey.validFrom?.value, "expiry": apiKey.expiryDate?.value]
             contents.append(.secureNote(SecureNoteContent(notes: note,
                 customFields: ItemTemplate.apiCredential.serialize(values.compactMapValues { $0 }, preserving: fields))))
         }
         for network in networks {
             let values = ["ssid": network.ssid?.value, "wifiPassword": network.passphrase?.value,
-                          "security": network.networkSecurityType?.value, "hidden": network.hidden?.value]
+                          "security": network.networkSecurityType.map { OnePasswordExportMapper.templateValue("security", $0.value) }, "hidden": network.hidden?.value]
             contents.append(.secureNote(SecureNoteContent(notes: note,
                 customFields: ItemTemplate.router.serialize(values.compactMapValues { $0 }, preserving: fields))))
         }
@@ -233,9 +249,11 @@ nonisolated enum CredentialExchangeMapper {
                 content.updateContext = CipherUpdateContext(state: ImportedPasskeys(passkeys))
                 passkeysAttached = true
             }
-            drafts.append(DraftVaultItem(VaultItem(id: UUID().uuidString, name: item.title,
+            var draft = DraftVaultItem(VaultItem(id: UUID().uuidString, name: item.title,
                 isFavorite: item.favorite, isDeleted: false, creationDate: item.created ?? Date(),
-                revisionDate: item.lastModified ?? Date(), content: content)))
+                revisionDate: item.lastModified ?? Date(), content: content))
+            draft.metadataFields = layout.applied(to: draft.metadataFields)
+            drafts.append(draft)
         }
         if drafts.isEmpty, item.credentials.isEmpty {
             pending.append(.init(title: item.title, reason: "This item contains no supported credentials"))
@@ -783,6 +801,67 @@ nonisolated enum CredentialExchangeMapper {
     }
 
     /// Restores the VaultPass name or link carried in the field ID; otherwise uses the label.
+    /// The sections and types of the received custom fields, which the fields themselves cannot hold.
+    ///
+    /// There is one entry per received field, in order. The item kinds only leave out or append
+    /// fields, so walking both lists in order finds each field's own entry even when another
+    /// section holds the very same field.
+    private struct ReceivedLayout {
+        private struct Entry { let field: CustomField; var section: Int?; var kind: CustomFieldKind? }
+        private var names: [String] = []
+        private var entries: [Entry] = []
+
+        mutating func add(_ group: ASImportableCredential.CustomFields) -> [CustomField] {
+            var section: Int?
+            let label = group.label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            // A group of one unnamed field gives the field its name instead.
+            if !label.isEmpty, group.fields.contains(where: { $0.label != nil && $0.label != label }),
+               names.count < CustomFieldSections.maximumSections {
+                section = names.count
+                names.append(String(label.prefix(CustomFieldSections.maximumNameLength)))
+            }
+            let added = group.fields.map { value in
+                Entry(field: customField(value, section: group.label), section: section,
+                      kind: fieldKind(value.fieldType).flatMap { $0.validationMessage(value.value) == nil ? $0 : nil })
+            }
+            entries += added
+            return added.map(\.field)
+        }
+
+        mutating func fill(with fields: [CustomField]) {
+            entries += fields.dropFirst(entries.count).map { Entry(field: $0) }
+        }
+
+        /// An item exported by VaultPass brings its own layout, which stays.
+        func applied(to fields: [DraftCustomField]) -> [DraftCustomField] {
+            let stored = fields.map(\.customField)
+            guard CustomFieldSections.storageIndex(in: stored) == nil else { return fields }
+            var members: [Int?] = [], kinds: [CustomFieldKind?] = []
+            var rest = entries[...]
+            for field in stored {
+                let index = rest.firstIndex { $0.field == field }
+                members.append(index.flatMap { rest[$0].section })
+                kinds.append(index.flatMap { rest[$0].kind })
+                if let index { rest = rest[(index + 1)...] }
+            }
+            guard members.contains(where: { $0 != nil }) || kinds.contains(where: { $0 != nil }) else { return fields }
+            let layout = CustomFieldSections.references(names: names, member: members, fields: stored, storage: nil, kinds: kinds).encoded()
+            guard CustomFieldSections.fits(layout) else { return fields }
+            return fields + [DraftCustomField(CustomField(name: CustomFieldSections.fieldName, value: layout, type: .text, linkedId: nil))]
+        }
+    }
+
+    private static func fieldKind(_ type: ASImportableEditableField.FieldType) -> CustomFieldKind? {
+        switch type {
+        case .email: .email
+        case .number: .number
+        case .date: .date
+        case .yearMonth: .monthYear
+        case .countryCode: .country
+        default: nil
+        }
+    }
+
     private static func customField(_ value: ASImportableEditableField, section: String? = nil) -> CustomField {
         if let id = value.id, let storedName = String(data: id, encoding: .utf8), LegacyNames.current(storedName).hasPrefix(vaultpassNamePrefix) {
             let name = LegacyNames.current(storedName)

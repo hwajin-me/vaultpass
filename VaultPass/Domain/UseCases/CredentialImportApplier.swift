@@ -6,6 +6,8 @@ nonisolated enum CredentialImportAction: Hashable, Sendable {
     case create
     /// Overwrite the item this source item went into last time (same source, same item ID).
     case update(itemID: String)
+    /// Write chosen fields into an existing item that looks like the same one (`overwriteTargets`).
+    case overwrite(itemID: String)
     /// Add the received passkeys to an existing login, after the user confirmed it.
     case addPasskeys(itemID: String)
 }
@@ -23,6 +25,9 @@ nonisolated struct CredentialImportOptions: Equatable, Sendable {
     var fieldConfiguration = FieldIntegrationSettings()
     /// VaultPass IDs of source items imported before this run, by source item ID.
     var knownItems: [String: String] = [:]
+    /// Fields to write per entry ID, for `update` and `overwrite`. An entry without a choice gets
+    /// `CredentialImportMerge.defaults`.
+    var fields: [String: CredentialImportFieldChoice] = [:]
 }
 
 /// The outcome of one apply run, including a run that stopped part-way: everything listed
@@ -30,6 +35,8 @@ nonisolated struct CredentialImportOptions: Equatable, Sendable {
 nonisolated struct CredentialImportResult: Equatable, Sendable {
     var created: [String] = []
     var updated: [String] = []
+    /// Entries written into a similar existing item.
+    var overwritten: [String] = []
     var passkeysAdded: [String] = []
     var failed: [String] = []
     /// Updates not made because the VaultPass item changed after the review; they need a new look.
@@ -55,12 +62,13 @@ nonisolated struct CredentialImportResult: Equatable, Sendable {
         let fileName: String
         let reason: String
     }
-    var appliedEntryIDs: Set<String> { Set(created + updated + passkeysAdded) }
-    var appliedCount: Int { created.count + updated.count + passkeysAdded.count }
+    var appliedEntryIDs: Set<String> { Set(created + updated + overwritten + passkeysAdded) }
+    var appliedCount: Int { created.count + updated.count + overwritten.count + passkeysAdded.count }
 
     var summary: String {
         var parts = ["Imported \(created.count) new"]
         if !updated.isEmpty { parts.append("updated \(updated.count) received before") }
+        if !overwritten.isEmpty { parts.append("overwrote \(overwritten.count) existing") }
         if !passkeysAdded.isEmpty { parts.append("added passkeys to \(passkeysAdded.count) existing") }
         if foldersCreated > 0 { parts.append("created \(foldersCreated) folders") }
         if attachmentsAdded > 0 { parts.append("added \(attachmentsAdded) attached files") }
@@ -71,7 +79,7 @@ nonisolated struct CredentialImportResult: Equatable, Sendable {
         if notArchived > 0 { text += " \(notArchived) archived items are in the main list, because they could not be archived on this server." }
         if passkeysNotAdded > 0 { text += " \(passkeysNotAdded) passkeys of updated items could not be added." }
         if !changedDuringReview.isEmpty {
-            text += " \(changedDuringReview.count) items were edited in VaultPass during the review and were not overwritten; review them again."
+            text += " \(changedDuringReview.count) items changed in VaultPass after the review and were not overwritten; review them again."
         }
         if !failed.isEmpty { text += " \(failed.count) failed; failed items remain selected for retry." }
         return text
@@ -92,6 +100,10 @@ final class CredentialImportApplier {
     private let create: any CreateVaultItemUseCase
     private let merger: (any CredentialImportPasskeyMerging)?
     private let uploader: (any UploadAttachmentUseCase)?
+    /// Checks a received picture and turns it into VaultPass's icon format.
+    private let processIcon: (@Sendable (Data) async throws -> Data)?
+    /// Deletes an uploaded picture (item ID, attachment ID) that no icon field came to name.
+    private let discardIcon: ((String, String) async throws -> Void)?
     /// Set when the server refuses attachments for this account: the rest are not tried.
     private var attachmentRefusal: String?
     private(set) var result = CredentialImportResult()
@@ -102,11 +114,15 @@ final class CredentialImportApplier {
 
     init(vault: any VaultRepository, create: any CreateVaultItemUseCase,
          merger: (any CredentialImportPasskeyMerging)?, uploader: (any UploadAttachmentUseCase)? = nil,
+         processIcon: (@Sendable (Data) async throws -> Data)? = nil,
+         discardIcon: ((String, String) async throws -> Void)? = nil,
          folders: [Folder]) {
         self.vault = vault
         self.create = create
         self.merger = merger
         self.uploader = uploader
+        self.processIcon = processIcon
+        self.discardIcon = discardIcon
         for folder in folders where folderIDs[folder.name.lowercased()] == nil {
             folderIDs[folder.name.lowercased()] = folder.id
         }
@@ -123,32 +139,62 @@ final class CredentialImportApplier {
             throw VaultError.policyForbids(refusal)
         }
         result.itemIDs = options.knownItems
-        var links: [(itemID: String, origin: CredentialImportOrigin)] = []
+        var pendingLinks: [(itemID: String, origin: CredentialImportOrigin)] = []
         for (entry, action) in work {
             try await checkSession(generation)
             do {
                 var item: VaultItem
+                // What the user left out of an overwrite.
+                var links = true, files = true, icon = true, isCopy = true
+                var isRecorded = false
                 switch action {
                 case .create:
                     item = try await create.execute(draft: try await prepared(entry, options: options))
                     result.created.append(entry.id)
-                case .update(let itemID):
+                case .update(let itemID), .overwrite(let itemID):
                     let existing = try await vault.itemDetail(id: itemID)
                     // The review judged the item at one revision; anything newer is an edit made
-                    // since, which this update must not overwrite.
-                    guard let reviewed = entry.prior?.reviewedRevision, existing.revisionDate == reviewed,
+                    // since, which this import must not overwrite.
+                    guard let reviewed = Self.reviewedRevision(entry, action: action), existing.revisionDate == reviewed,
                           !existing.isDeleted else {
                         result.changedDuringReview.append(entry.id)
                         progress(result.appliedCount)
                         continue
                     }
-                    guard let replaced = Self.replacing(existing, with: entry.draft) else {
+                    let differences = CredentialImportMerge.differences(existing: existing, entry: entry,
+                        configuration: options.fieldConfiguration, links: .init(imported: result.itemIDs))
+                    let choice = options.fields[entry.id] ?? {
+                        let keys = CredentialImportMerge.defaults(differences, action: action)
+                        return .init(keys: keys, isComplete: keys.count == differences.count)
+                    }()
+                    guard var draft = CredentialImportMerge.applying(choice.keys, of: differences, from: entry, to: existing,
+                                                                        configuration: options.fieldConfiguration) else {
                         throw CredentialExchangeError.invalidData
                     }
-                    item = try await vault.update(DraftVaultItem(replaced))
-                    result.updated.append(entry.id)
-                    // Received passkeys ride in the draft's own context, which an update replaces.
-                    if entry.origin.passkeyCount > 0 {
+                    if case .update = action {
+                        draft.isFavorite = draft.isFavorite || entry.draft.isFavorite
+                        links = choice.keys.contains(.links) || !differences.contains { $0.key == .links }
+                    } else {
+                        links = choice.keys.contains(.links)
+                    }
+                    if links, entry.origin.signInSourceID == nil, existing.itemMetadata(configuration: options.fieldConfiguration).signInItemID != nil,
+                       choice.keys.contains(.links) {
+                        // The source no longer signs in with another item.
+                        ItemMetadata.set(options.fieldConfiguration.signIn.fieldName, value: "", in: &draft.metadataFields,
+                                         configuration: options.fieldConfiguration)
+                    }
+                    files = choice.keys.contains(.attachments)
+                    icon = choice.keys.contains(.icon)
+                    isCopy = choice.isComplete
+                    item = draft == DraftVaultItem(existing) ? existing : try await vault.update(draft)
+                    if case .update = action { result.updated.append(entry.id) } else { result.overwritten.append(entry.id) }
+                    // Before the passkeys: a lock while they are added must not lose the record of
+                    // what is already written.
+                    result.marks.append(.init(itemID: item.id, revision: item.revisionDate,
+                                              sourceKey: isCopy ? entry.origin.sourceKey : nil))
+                    isRecorded = true
+                    // Received passkeys ride in the received draft's own context, not in this one.
+                    if entry.origin.passkeyCount > 0, choice.keys.contains(.passkeys) {
                         do {
                             guard let merger else { throw CredentialExchangeError.unavailable }
                             // Record the item as it ends up, so the next transfer sees no false conflict.
@@ -165,9 +211,18 @@ final class CredentialImportApplier {
                     guard let merger else { throw CredentialExchangeError.unavailable }
                     item = try await merger.mergeImportedPasskeys(from: entry.draft, into: itemID)
                     result.passkeysAdded.append(entry.id)
+                    // The rest of the login is the user's own. Recorded as a copy, the next import
+                    // would replace it with the source's values without asking.
+                    isCopy = CredentialImportMerge.differences(existing: item, entry: entry, configuration: options.fieldConfiguration,
+                        links: .init(imported: result.itemIDs)).allSatisfy { $0.key == .passkeys }
                 }
                 // Recorded before the steps below: the item is written whatever happens to them.
-                result.marks.append(.init(itemID: item.id, revision: item.revisionDate, sourceKey: entry.origin.sourceKey))
+                if isRecorded {
+                    setMark(item.id, revision: item.revisionDate)
+                } else {
+                    result.marks.append(.init(itemID: item.id, revision: item.revisionDate,
+                                              sourceKey: isCopy ? entry.origin.sourceKey : nil))
+                }
                 if let source = entry.origin.sourceItemID { result.itemIDs[source] = item.id }
                 if case .addPasskeys = action {
                     // The user agreed to add passkeys to their own login, nothing else.
@@ -175,10 +230,13 @@ final class CredentialImportApplier {
                         .init(itemName: item.name, fileName: $0.fileName, reason: "Only the passkey was added to the existing login.")
                     }
                 } else {
-                    if entry.origin.signInSourceID != nil || !entry.origin.relatedSourceIDs.isEmpty {
-                        links.append((item.id, entry.origin))
+                    if links, entry.origin.signInSourceID != nil || !entry.origin.relatedSourceIDs.isEmpty {
+                        pendingLinks.append((item.id, entry.origin))
                     }
-                    try await upload(entry.origin.attachments, to: item, generation: generation)
+                    if files { try await upload(entry.origin.attachments, to: item, generation: generation) }
+                    if icon, let picture = entry.origin.icon {
+                        try await setIcon(picture, on: item, configuration: options.fieldConfiguration, generation: generation)
+                    }
                     if action == .create, entry.origin.isArchived { try await archive(item.id, generation: generation) }
                 }
             } catch is CancellationError {
@@ -190,7 +248,7 @@ final class CredentialImportApplier {
             }
             progress(result.appliedCount)
         }
-        for (itemID, origin) in links {
+        for (itemID, origin) in pendingLinks {
             try await checkSession(generation)
             try await link(itemID, origin: origin, configuration: options.fieldConfiguration, generation: generation)
         }
@@ -226,6 +284,62 @@ final class CredentialImportApplier {
                 failed(reason)
                 try await refreshMark(item.id, generation: generation)
             }
+        }
+    }
+
+    /// Stores the picture as VaultPass stores an icon chosen by hand: an attachment that the item's
+    /// icon field names. A failure is reported and leaves the item with its automatic icon.
+    private func setIcon(_ picture: CredentialImportAttachment, on item: VaultItem, configuration: FieldIntegrationSettings,
+                         generation: UInt64) async throws {
+        func failed(_ reason: String) {
+            result.attachmentFailures.append(.init(itemName: item.name, fileName: "Custom icon", reason: reason))
+        }
+        if let attachmentRefusal { failed(attachmentRefusal); return }
+        guard let uploader, let processIcon else { failed("Icons are not available here."); return }
+        try await checkSession(generation)
+        var unused: Attachment?
+        do {
+            // An icon set since the review wins, as every edit does in this run.
+            guard !CredentialImportMerge.hasIcon(try await vault.itemDetail(id: item.id), configuration: configuration) else { return }
+            let source = try await Task.detached(priority: .userInitiated) { try picture.load() }.value
+            let image = try await processIcon(source)
+            try await checkSession(generation)
+            let stored = try await uploader.execute(cipherId: item.id, fileName: "vaultpass-icon.png", data: image)
+            unused = stored
+            var draft = DraftVaultItem(try await vault.itemDetail(id: item.id))
+            guard !CredentialImportMerge.hasIcon(VaultItem(draft), configuration: configuration) else {
+                await discard(stored, of: item, generation: generation)
+                try await refreshMark(item.id, generation: generation)
+                return
+            }
+            ItemMetadata.set(configuration.icon.fieldName, value: ItemMetadata.attachmentIconPrefix + stored.id,
+                             in: &draft.metadataFields, configuration: configuration)
+            // A failed save may still have reached the server (a lost answer, a failed collection
+            // step), and then the item names this picture. From here on it is never removed.
+            unused = nil
+            setMark(item.id, revision: try await vault.update(draft).revisionDate)
+        } catch is CancellationError {
+            if let unused { await discard(unused, of: item, generation: generation) }
+            throw CancellationError()
+        } catch {
+            if let unused { await discard(unused, of: item, generation: generation) }
+            try await checkSession(generation)
+            let reason = (error as? LocalizedError)?.errorDescription ?? "The picture could not be read or uploaded."
+            if case AttachmentError.premiumRequired = error { attachmentRefusal = reason }
+            failed(reason)
+            try await refreshMark(item.id, generation: generation)
+        }
+    }
+
+    /// Runs in a task of its own so that cancelling the import does not cancel the cleanup.
+    private func discard(_ attachment: Attachment, of item: VaultItem, generation: UInt64) async {
+        guard let discardIcon, await vault.sessionGeneration == generation else { return }
+        let removed = await Task { () -> Bool in
+            do { try await discardIcon(item.id, attachment.id); return true } catch { return false }
+        }.value
+        if !removed {
+            result.attachmentFailures.append(.init(itemName: item.name, fileName: attachment.fileName,
+                                                   reason: "This unused picture could not be removed. Delete it from the item's attachments."))
         }
     }
 
@@ -332,26 +446,12 @@ final class CredentialImportApplier {
         return folder.id
     }
 
-    /// The existing item with the received values: same ID, folder, organization, favourite
-    /// and server state (attachments, passkeys, history ride in the update context). Nil when
-    /// the kinds differ, which the review never offers as an update.
-    static func replacing(_ existing: VaultItem, with draft: DraftVaultItem) -> VaultItem? {
-        let received = VaultItem(draft)
-        guard kind(existing.content) == kind(received.content) else { return nil }
-        var content = received.content
-        if case .login(let login) = content, case .login(let current) = existing.content {
-            content = .login(LoginContent(username: login.username, password: login.password, uris: login.uris,
-                totp: login.totp, notes: login.notes, customFields: login.customFields, passkeys: current.passkeys))
-        }
-        content.updateContext = existing.content.updateContext
-        return VaultItem(id: existing.id, name: received.name, isFavorite: existing.isFavorite || received.isFavorite,
-            isDeleted: existing.isDeleted, creationDate: existing.creationDate, revisionDate: existing.revisionDate,
-            content: content, reprompt: existing.reprompt, attachments: existing.attachments,
-            folderId: existing.folderId, organizationId: existing.organizationId,
-            collectionIds: existing.collectionIds, access: existing.access)
+    private static func reviewedRevision(_ entry: CredentialImportEntry, action: CredentialImportAction) -> Date? {
+        if case .overwrite(let itemID) = action { return entry.overwriteTargets.first { $0.itemID == itemID }?.reviewedRevision }
+        return entry.prior?.reviewedRevision
     }
 
-    static func kind(_ content: ItemContent) -> ItemType {
+    nonisolated static func kind(_ content: ItemContent) -> ItemType {
         switch content {
         case .login: .login
         case .card: .card

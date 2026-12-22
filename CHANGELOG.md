@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Import: a duplicate can overwrite the item you already have, one by one or all at once. Every item has a
+  preview that lists each difference, and you choose field by field what is overwritten. Nothing is removed unless
+  you ask for it, and an item that changed after the review is not overwritten.
+- Import: password files (CSV) from more apps are recognised by their column headers, and a column VaultPass does
+  not know becomes a custom field instead of being dropped. A custom icon from 1Password becomes the item's icon.
+  Links between items in a Bitwarden file made by VaultPass are kept.
+- Import: every 1Password field type keeps its type (text, password, PIN, date, address, card, menu, one-time code and
+  more), and a type VaultPass does not know is kept as hidden text. Card types, Wi-Fi security, account types and countries
+  arrive as names instead of 1Password's internal codes, outdoor licenses become ID cards, and websites of items that are
+  not logins are kept. Fields received directly from another app keep their type and section.
 - Demo: sorting, filters, generator options and other choices made in the demo no longer change your own settings.
 - Mac: 1Password import (.1pux) now brings attached files and documents, "Sign in with" links, related items
   and website labels, and archives archived items where the server supports it. 1Password leaves passkeys out

@@ -208,7 +208,8 @@ final class AppContainer: ObservableObject {
                                                      scope: AppleSyncScope.of(account))
             },
             merger: vault,
-            uploader: uploadAttachment)
+            uploader: uploadAttachment,
+            verifyPassword: { [auth] in try await VerifyMasterPasswordUseCaseImpl(auth: auth).execute($0) })
         // The demo runs beside the user's real container. These are process-wide, so a demo that
         // set them would leave the real vault with the demo's services after it is closed.
         let isDemo = isolated && !FixtureIsolation.isActive

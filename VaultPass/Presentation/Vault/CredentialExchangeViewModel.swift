@@ -30,7 +30,14 @@ final class CredentialExchangeViewModel: ObservableObject {
 
     @Published var isPresented = false
     @Published private(set) var mode = Mode.hub
-    @Published private(set) var preview: CredentialImportPreview? { didSet { updateReviewRows() } }
+    @Published private(set) var preview: CredentialImportPreview? {
+        didSet {
+            updateReviewRows()
+            duplicates = (preview?.entries ?? []).filter { $0.isDuplicate && $0.prior == nil }
+        }
+    }
+    /// Kept, not computed: the review reads it on every render, with up to 10,000 entries.
+    private(set) var duplicates: [CredentialImportEntry] = []
     @Published private(set) var reviewRows: [CredentialImportEntry] = []
     private var reviewSort = [ImportReviewComparator(key: .name)]
     func sortReview(_ order: [ImportReviewComparator]) { reviewSort = order; updateReviewRows() }
@@ -190,7 +197,10 @@ final class CredentialExchangeViewModel: ObservableObject {
         case .exporting:
             return selection.count <= CredentialExchangeLimits.maximumExportItems
         case .importing:
-            return preview != nil && (organizationID == nil || !collectionIDs.isEmpty)
+            // The destination is only for new items; an overwritten one stays where it is.
+            let hasDestination = organizationID == nil || !collectionIDs.isEmpty
+                || !selection.contains { (actions[$0] ?? .create) == .create }
+            return preview != nil && hasDestination
                 && (destination == nil || destinationConfirmed)
         case .hub, .onePassword, .history, .appleSync, .vaultFile, .vaultExport:
             return false
@@ -286,6 +296,9 @@ final class CredentialExchangeViewModel: ObservableObject {
            CredentialImportApplier.kind(existing.content) == CredentialImportApplier.kind(VaultItem(entry.draft).content) {
             result.append(.update(itemID: prior.itemID))
         }
+        for target in entry.overwriteTargets where existingItems[target.itemID] != nil && target.itemID != entry.prior?.itemID {
+            result.append(.overwrite(itemID: target.itemID))
+        }
         if canAddPasskeysToExisting, entry.origin.passkeyCount > 0, let target = entry.mergeTarget {
             result.append(.addPasskeys(itemID: target.itemID))
         }
@@ -296,8 +309,24 @@ final class CredentialExchangeViewModel: ObservableObject {
         switch action {
         case .create: "Add as new item"
         case .update: "Update the item received before"
+        case .overwrite(let id):
+            "Overwrite “\(Self.targetTitle(id, in: entry))”"
         case .addPasskeys: "Add passkey to “\(entry.mergeTarget?.name ?? "existing login")”"
         }
+    }
+
+    /// More than the name only where two targets share it; numbered when the rest is the same too.
+    static func targetTitle(_ id: String, in entry: CredentialImportEntry) -> String {
+        guard let target = entry.overwriteTargets.first(where: { $0.itemID == id }) else { return "existing item" }
+        func full(_ target: CredentialImportTarget) -> String {
+            ([target.name] + [target.detail, target.reviewedRevision?.formatted(date: .abbreviated, time: .shortened)]
+                .compactMap { $0 }.filter { !$0.isEmpty }).joined(separator: ", ")
+        }
+        guard entry.overwriteTargets.filter({ $0.name == target.name }).count > 1 else { return target.name }
+        let title = full(target)
+        let same = entry.overwriteTargets.filter { full($0) == title }
+        guard same.count > 1, let index = same.firstIndex(of: target) else { return title }
+        return title + " (\(index + 1))"
     }
 
     func status(for entry: CredentialImportEntry) -> String {
@@ -310,19 +339,30 @@ final class CredentialExchangeViewModel: ObservableObject {
             }
         }
         var parts: [String] = []
-        if entry.isDuplicate { parts.append("Duplicate") }
+        if entry.isDuplicate {
+            parts.append("Duplicate")
+            if case .overwrite(let id) = action(for: entry), let found = differences(entry, with: id) {
+                parts.append(found.isEmpty ? "Same values" : found.count == 1 ? "1 difference" : "\(found.count) differences")
+            }
+        } else if entry.overwriteTargets.contains(where: { existingItems[$0.itemID] != nil }) {
+            parts.append("Similar to an existing item")
+        }
         if entry.origin.isArchived { parts.append("Archived in source") }
         if entry.origin.passkeyCount > 0 { parts.append(entry.mergeTarget == nil ? "Has passkey" : "Passkey for an existing login") }
         if !entry.origin.attachments.isEmpty { parts.append("Has attached files") }
         return parts.isEmpty ? "New" : parts.joined(separator: " · ")
     }
 
-    /// Items received before, by VaultPass ID, for update and unchanged checks.
+    /// Items an entry may be written into, by VaultPass ID.
     private var existingItems: [String: VaultItem] = [:]
+    /// Those whose collection hides passwords from this user.
+    private var concealedItemIDs: Set<String> = []
     /// VaultPass IDs of source items that are in the vault from an earlier import.
     private var linkTargets: [String: String] = [:]
     /// Source items this import creates by default; a link to one is made only by updating its item.
     private var newSources: Set<String> = []
+    /// Comparing 10,000 entries on every table update would stall it.
+    private var differenceCache: [FieldChoiceKey: [CredentialImportField]] = [:]
 
     private static func linkTargets(_ entries: [CredentialImportEntry]) -> [String: String] {
         entries.reduce(into: [:]) { known, entry in
@@ -332,25 +372,14 @@ final class CredentialExchangeViewModel: ObservableObject {
     }
 
     private func isUnchangedRepeat(_ entry: CredentialImportEntry) -> Bool {
-        guard let prior = entry.prior, let existing = existingItems[prior.itemID] else { return false }
-        let received = VaultItem(entry.draft)
-        guard CredentialImportAttachment.missing(entry.origin.attachments, from: existing.attachments).isEmpty else { return false }
-        let configuration = FieldIntegrations.current
-        // An interrupted import left links out; updating the item makes them.
-        let metadata = existing.itemMetadata(configuration: configuration)
-        guard !CredentialImportIdentity.linksChanged(entry.origin, itemID: existing.id, signIn: metadata.signInItemID,
-                                                     related: Set(metadata.relatedIDs), imported: linkTargets,
-                                                     new: newSources) else { return false }
-        let linked = metadata.signInItemID != nil
-        return CredentialImportIdentity.signature(name: existing.name,
-                content: CredentialImportIdentity.withoutLinks(existing, configuration: configuration, keepingSignIn: !linked))
-            == CredentialImportIdentity.signature(name: received.name,
-                content: CredentialImportIdentity.withoutLinks(received, configuration: configuration, keepingSignIn: !linked))
+        guard let prior = entry.prior else { return false }
+        return differences(entry, with: prior.itemID)?.isEmpty == true
     }
 
     /// Default choice per entry. A repeat of an item left untouched in VaultPass updates it; an
     /// edit made in VaultPass since is a conflict and is skipped unless the user selects it;
-    /// duplicates, archived and unchanged items start unselected.
+    /// duplicates, archived and unchanged items start unselected. A duplicate's action is to
+    /// overwrite, so that selecting everything does not fill the vault with second copies.
     private func applyDefaults(_ preview: CredentialImportPreview) {
         var chosen: [String: CredentialImportAction] = [:]
         var selected = Set<String>()
@@ -366,12 +395,146 @@ final class CredentialExchangeViewModel: ObservableObject {
                 chosen[entry.id] = .addPasskeys(itemID: target.itemID)
                 selected.insert(entry.id)
             } else {
-                chosen[entry.id] = .create
+                chosen[entry.id] = duplicateOverwrite(entry) ?? .create
                 if entry.isCreatedByDefault { selected.insert(entry.id) }
             }
         }
         actions = chosen
         selection = selected
+    }
+
+    private func duplicateOverwrite(_ entry: CredentialImportEntry) -> CredentialImportAction? {
+        guard entry.isDuplicate else { return nil }
+        return options(for: entry).first { if case .overwrite = $0 { true } else { false } }
+    }
+
+    // MARK: - Field choices
+
+    private struct FieldChoiceKey: Hashable { let entryID: String; let itemID: String }
+
+    /// The user's choices per entry and target; absent while the defaults apply.
+    @Published private var fieldChoices: [FieldChoiceKey: Set<CredentialImportField.Key>] = [:]
+
+    enum DuplicateHandling { case skip, overwrite, addNew }
+
+    /// One choice for every duplicate. Those with nothing to overwrite stay as they are.
+    func resolveDuplicates(_ handling: DuplicateHandling) {
+        guard !busy else { return }
+        var actions = actions, selection = selection
+        for entry in duplicates {
+            switch handling {
+            case .skip: selection.remove(entry.id)
+            case .addNew:
+                actions[entry.id] = .create
+                selection.insert(entry.id)
+            case .overwrite:
+                guard let action = duplicateOverwrite(entry) else { continue }
+                actions[entry.id] = action
+                selection.insert(entry.id)
+            }
+        }
+        self.actions = actions
+        self.selection = selection
+    }
+
+    private static func target(_ action: CredentialImportAction) -> String? {
+        switch action {
+        case .update(let id), .overwrite(let id): id
+        case .create, .addPasskeys: nil
+        }
+    }
+
+    func action(for entry: CredentialImportEntry) -> CredentialImportAction { actions[entry.id] ?? .create }
+
+    /// The existing item the entry's action writes fields into.
+    func existingItem(for entry: CredentialImportEntry) -> VaultItem? {
+        Self.target(action(for: entry)).flatMap { existingItems[$0] }
+    }
+
+    private func differences(_ entry: CredentialImportEntry, with itemID: String) -> [CredentialImportField]? {
+        let key = FieldChoiceKey(entryID: entry.id, itemID: itemID)
+        if let known = differenceCache[key] { return known }
+        guard let existing = existingItems[itemID] else { return nil }
+        let found = CredentialImportMerge.differences(existing: existing, entry: entry, configuration: FieldIntegrations.current,
+                                                      links: .init(imported: linkTargets, new: newSources))
+        differenceCache[key] = found
+        return found
+    }
+
+    /// What the preview lists: the differences for an update or overwrite, otherwise all values.
+    func previewFields(for entry: CredentialImportEntry) -> [CredentialImportField] {
+        switch action(for: entry) {
+        case .create: CredentialImportMerge.contents(of: entry)
+        case .addPasskeys: CredentialImportMerge.contents(of: entry).filter { $0.key == .passkeys }
+        case .update(let id), .overwrite(let id): differences(entry, with: id) ?? []
+        }
+    }
+
+    func chosenFields(for entry: CredentialImportEntry) -> Set<CredentialImportField.Key> {
+        let action = action(for: entry)
+        guard let itemID = Self.target(action) else { return [] }
+        return fieldChoices[.init(entryID: entry.id, itemID: itemID)]
+            ?? CredentialImportMerge.defaults(differences(entry, with: itemID) ?? [], action: action)
+    }
+
+    /// Choosing a field also selects the entry: a choice for an item that stays unticked would
+    /// silently do nothing.
+    func setChosen(_ keys: Set<CredentialImportField.Key>, for entry: CredentialImportEntry) {
+        guard !busy, let itemID = Self.target(action(for: entry)) else { return }
+        fieldChoices[.init(entryID: entry.id, itemID: itemID)] = keys
+        if !keys.isEmpty { selection.insert(entry.id) }
+    }
+
+    // MARK: Confirming an overwrite
+
+    /// Set when the selection overwrites existing items and the user has not confirmed exactly that.
+    @Published var confirmingOverwrite = false
+    private var confirmedOverwrite: [FieldChoiceKey: Set<CredentialImportField.Key>] = [:]
+    /// The master password was entered for this import or its preview.
+    @Published private(set) var protectedItemsVerified = false
+    private var performsAfterVerification = false
+
+    /// Every selected overwrite that changes something, with its fields.
+    private var overwritePlan: [FieldChoiceKey: Set<CredentialImportField.Key>] {
+        (preview?.entries ?? []).reduce(into: [:]) { plan, entry in
+            guard selection.contains(entry.id), case .overwrite(let id) = action(for: entry) else { return }
+            let keys = chosenFields(for: entry)
+            if !keys.isEmpty { plan[.init(entryID: entry.id, itemID: id)] = keys }
+        }
+    }
+
+    /// For the confirmation; set when it is asked for.
+    @Published private(set) var overwriteCount = 0
+
+    func confirmOverwrite() {
+        confirmedOverwrite = overwritePlan
+        perform()
+    }
+
+    /// Re-prompt items the selected updates and overwrites change.
+    var protectedTargetCount: Int {
+        (preview?.entries ?? []).filter { selection.contains($0.id) && existingItem(for: $0).map { $0.reprompt != 0 } == true }.count
+    }
+
+    /// True while an existing item asks for the master password before its secrets are shown.
+    func hidesCurrentSecrets(for entry: CredentialImportEntry) -> Bool {
+        guard let item = existingItem(for: entry) else { return false }
+        return isConcealed(for: entry) || item.reprompt != 0 && !protectedItemsVerified
+    }
+
+    /// True when the existing item's collection hides its secrets: no password shows them.
+    func isConcealed(for entry: CredentialImportEntry) -> Bool {
+        existingItem(for: entry).map { concealedItemIDs.contains($0.id) } == true
+    }
+
+    var canVerifyMasterPassword: Bool { verifyPassword != nil }
+
+    /// Asks for the master password so that a protected item's current values can be shown.
+    func requestCurrentSecrets() {
+        guard verifyPassword != nil, !busy else { return }
+        performsAfterVerification = false
+        masterPasswordError = nil
+        needsMasterPassword = true
     }
 
     // MARK: - Navigation
@@ -622,6 +785,7 @@ final class CredentialExchangeViewModel: ObservableObject {
                 var received = try await load()
                 try Task.checkCancellation()
                 importedFile = file
+                try await loadTargets(&received)
                 await linkPriorTransfers(&received)
                 try Task.checkCancellation()
                 applyDefaults(received)
@@ -642,10 +806,16 @@ final class CredentialExchangeViewModel: ObservableObject {
         operation = Task {
             do {
                 try await verifyPassword(password)
+                guard !Task.isCancelled else { return }
                 busy = false
-                repromptVerified = true
                 needsMasterPassword = false
-                perform()
+                if mode == .importing {
+                    protectedItemsVerified = true
+                    if performsAfterVerification { perform() }
+                } else {
+                    repromptVerified = true
+                    perform()
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 busy = false
@@ -657,6 +827,7 @@ final class CredentialExchangeViewModel: ObservableObject {
     func cancelMasterPassword() {
         needsMasterPassword = false
         masterPasswordError = nil
+        performsAfterVerification = false
         // A vault export cancelled here starts again from the file password.
         wipeExportPassword()
         plainExportConfirmed = false
@@ -682,6 +853,25 @@ final class CredentialExchangeViewModel: ObservableObject {
            selection.contains(where: { if case .addPasskeys = actions[$0] { return true }; return false }) {
             confirmingPasskeyMerge = true
             return
+        }
+        if mode == .importing {
+            // Compared with what was confirmed: a choice changed since then is asked about again.
+            let plan = overwritePlan
+            if !plan.isEmpty, plan != confirmedOverwrite {
+                overwriteCount = plan.count
+                confirmingOverwrite = true
+                return
+            }
+            if !protectedItemsVerified, protectedTargetCount > 0 {
+                guard verifyPassword != nil else {
+                    errorMessage = "Some selected items ask for your master password before they are changed. Deselect them, or edit them in VaultPass."
+                    return
+                }
+                masterPasswordError = nil
+                performsAfterVerification = true
+                needsMasterPassword = true
+                return
+            }
         }
         busy = true
         errorMessage = nil
@@ -728,18 +918,25 @@ final class CredentialExchangeViewModel: ObservableObject {
             throw CredentialExchangeError.destinationChanged
         }
         let work = preview.entries.filter { selection.contains($0.id) }
-            .map { (entry: $0, action: actions[$0.id] ?? .create) }
+            .map { (entry: $0, action: action(for: $0)) }
+        let choices = work.reduce(into: [String: CredentialImportFieldChoice]()) { choices, item in
+            guard let id = Self.target(item.action), let found = differences(item.entry, with: id) else { return }
+            let keys = chosenFields(for: item.entry)
+            choices[item.entry.id] = .init(keys: keys, isComplete: found.allSatisfy { keys.contains($0.key) })
+        }
         let start = completed
         total = start + work.count
         let generation = await vault.sessionGeneration
         let applier = CredentialImportApplier(vault: vault, create: create, merger: merger, uploader: uploader,
+                                              processIcon: { try await AttachmentIconService.processOffMain($0) },
+                                              discardIcon: { try await AttachmentIconService.shared.delete?.execute(cipherId: $0, attachmentId: $1) },
                                               folders: folders)
         // Links may point to items of this file that were imported before, now or on another day.
         let known = importedItemIDs.merging(Self.linkTargets(preview.entries)) { imported, _ in imported }
         let options = CredentialImportOptions(folderID: folderID, organizationID: organizationID,
             collectionIDs: organizationID == nil ? [] : collectionIDs.sorted(),
             recreateSourceFolders: recreateSourceFolders, tagsAsFolder: tagHandling == .folder,
-            fieldConfiguration: FieldIntegrations.current, knownItems: known)
+            fieldConfiguration: FieldIntegrations.current, knownItems: known, fields: choices)
         // One list rebuild for the whole import, however it ends.
         await vault.beginBulkChanges()
         var failure: Error?
@@ -753,6 +950,8 @@ final class CredentialExchangeViewModel: ObservableObject {
         let result = applier.result
         completed = start + result.appliedCount
         passkeyMergeConfirmed = false
+        confirmedOverwrite = [:]
+        protectedItemsVerified = false
         let applied = result.appliedEntryIDs
         if !result.marks.isEmpty {
             await record(.received, outcome: failure == nil && result.failed.isEmpty ? .completed : .partial,
@@ -771,9 +970,29 @@ final class CredentialExchangeViewModel: ObservableObject {
             }
             selection.subtract(applied)
             if !result.changedDuringReview.isEmpty {
-                // Judge those items again against their current state; they start unselected.
-                await linkPriorTransfers(&remaining)
+                // Judged again below against their current state; they start unselected, and field
+                // choices made for the old values no longer hold.
                 selection.subtract(result.changedDuringReview)
+                fieldChoices = fieldChoices.filter { !result.changedDuringReview.contains($0.key.entryID) }
+            }
+            // Entries left in the review may point at items this run changed.
+            let before = existingItems.mapValues(\.revisionDate)
+            do { try await loadTargets(&remaining) } catch {
+                for index in remaining.entries.indices { remaining.entries[index].overwriteTargets = [] }
+                historyNotice = "Your vault could not be read again, so duplicates can no longer be overwritten in this review. Start the import again to overwrite them."
+            }
+            if !result.changedDuringReview.isEmpty { await linkPriorTransfers(&remaining) }
+            guard !Task.isCancelled else { throw failure ?? CancellationError() }
+            for entry in remaining.entries {
+                guard case .overwrite(let id) = action(for: entry) else { continue }
+                if !self.options(for: entry).contains(.overwrite(itemID: id)) {
+                    actions[entry.id] = .create
+                    selection.remove(entry.id)
+                } else if existingItems[id]?.revisionDate != before[id] {
+                    // Its preview showed other values than the item has now.
+                    selection.remove(entry.id)
+                    fieldChoices[.init(entryID: entry.id, itemID: id)] = nil
+                }
             }
             self.preview = remaining
             if !applied.isEmpty { onImportCompleted?() }
@@ -799,6 +1018,39 @@ final class CredentialExchangeViewModel: ObservableObject {
         }
     }
 
+    private func store(_ items: [VaultItem], collections: [OrgCollection]) {
+        for item in items {
+            existingItems[item.id] = item
+            if item.canViewPassword(in: collections) { concealedItemIDs.remove(item.id) } else { concealedItemIDs.insert(item.id) }
+        }
+    }
+
+    private func updateNewSources(_ preview: CredentialImportPreview) {
+        newSources = Set(preview.entries.filter(\.isCreatedByDefault).compactMap(\.origin.sourceItemID))
+        differenceCache = [:]
+    }
+
+    /// Reads the items entries may overwrite, and drops targets that are gone. What the preview shows
+    /// and the revision the import checks come from this one read.
+    private func loadTargets(_ preview: inout CredentialImportPreview) async throws {
+        let ids = Set(preview.entries.flatMap { $0.overwriteTargets.map(\.itemID) })
+        updateNewSources(preview)
+        guard !ids.isEmpty else { return }
+        let items = try await vault.itemsIncludingArchived().filter { ids.contains($0.id) }
+        let collections = try await vault.collections()
+        try Task.checkCancellation()   // As in `linkPriorTransfers`.
+        for id in ids { existingItems[id] = nil }   // An item that is gone is no target any more.
+        store(items, collections: collections)
+        for index in preview.entries.indices where !preview.entries[index].overwriteTargets.isEmpty {
+            preview.entries[index].overwriteTargets = preview.entries[index].overwriteTargets.compactMap { target in
+                guard let item = existingItems[target.itemID] else { return nil }
+                var target = target
+                target.reviewedRevision = item.revisionDate
+                return target
+            }
+        }
+    }
+
     private func linkPriorTransfers(_ preview: inout CredentialImportPreview) async {
         guard let historyStore, let scope = currentDestination()?.scope else { return }
         let keys = Set(preview.entries.compactMap(\.origin.sourceKey))
@@ -809,16 +1061,19 @@ final class CredentialExchangeViewModel: ObservableObject {
             let links = CredentialTransferPlanner.links(sourceKeys: keys, records: records, items: items)
             guard !links.isEmpty else { return }
             let linkedIDs = Set(links.values.map(\.itemID))
-            existingItems = Dictionary(items.filter { linkedIDs.contains($0.id) }.map { ($0.id, $0) },
-                                       uniquingKeysWith: { first, _ in first })
+            let collections = try await vault.collections()
+            // `clear()` (lock, closing the sheet) ran while these were read: storing them now would
+            // keep decrypted items in a locked app and mix them into the next review.
+            try Task.checkCancellation()
+            store(items.filter { linkedIDs.contains($0.id) }, collections: collections)
             for index in preview.entries.indices {
                 guard let key = preview.entries[index].origin.sourceKey else { continue }
                 preview.entries[index].prior = links[key]
             }
             linkTargets = Self.linkTargets(preview.entries)
-            newSources = Set(preview.entries.filter(\.isCreatedByDefault)
-                .compactMap(\.origin.sourceItemID))
+            updateNewSources(preview)
         } catch {
+            guard !Task.isCancelled else { return }
             historyNotice = "The transfer history could not be read, so items received before are not recognised. Review duplicates before importing."
         }
     }
@@ -868,8 +1123,15 @@ final class CredentialExchangeViewModel: ObservableObject {
         preview = nil
         actions = [:]
         existingItems = [:]
+        concealedItemIDs = []
         linkTargets = [:]
         newSources = []
+        differenceCache = [:]
+        fieldChoices = [:]
+        confirmingOverwrite = false
+        confirmedOverwrite = [:]
+        protectedItemsVerified = false
+        performsAfterVerification = false
         importedItemIDs = [:]
         recreateSourceFolders = false
         tagHandling = .field

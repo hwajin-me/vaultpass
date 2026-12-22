@@ -41,6 +41,8 @@ nonisolated enum BitwardenExportMapper {
         batch.source = source
         let collections = (root["collections"] as? [Any])?.count ?? 0
         if collections > 0 { batch.notConverted["organization collections (choose the destination in the review)", default: 0] += collections }
+        // Items that will be there to link to.
+        let itemIDs = Set(rawItems.compactMap { $0 as? [String: Any] }.filter { !($0["deletedDate"] is String) }.compactMap { string($0["id"]) })
         var trashed = 0
         for (index, element) in rawItems.enumerated() {
             guard let raw = element as? [String: Any] else {
@@ -48,7 +50,7 @@ nonisolated enum BitwardenExportMapper {
                 continue
             }
             if raw["deletedDate"] is String { trashed += 1; continue }
-            var reader = ItemReader(raw)
+            var reader = ItemReader(raw, itemIDs: itemIDs)
             guard let draft = reader.draft() else {
                 batch.pending.append(.init(title: reader.title,
                     reason: "Bitwarden item type \(integer(raw["type"]).map { String($0) } ?? "unknown") is not one VaultPass stores; not imported"))
@@ -61,7 +63,8 @@ nonisolated enum BitwardenExportMapper {
                     CredentialExchangeMapper.sourceKey(["bitwarden-json", id].map { Data($0.utf8) })
                 },
                 folderPath: string(raw["folderId"]).flatMap { folderNames[$0] },
-                passkeyCount: reader.passkeys.count)
+                passkeyCount: reader.passkeys.count, sourceItemID: string(raw["id"]).map(linkID),
+                signInSourceID: reader.signInItem.map(linkID), relatedSourceIDs: reader.relatedItems.map(linkID))
             batch.drafts.append(draft)
         }
         if trashed > 0 {
@@ -70,6 +73,8 @@ nonisolated enum BitwardenExportMapper {
         return batch
     }
 
+    private static func linkID(_ id: String) -> String { "bitwarden/" + id }
+
     nonisolated private struct ItemReader {
         let raw: [String: Any]
         let title: String
@@ -77,8 +82,14 @@ nonisolated enum BitwardenExportMapper {
         var passkeys: [CryptoKitPasskeyCredential] = []
         var passkeyProblems: [String] = []
 
-        init(_ raw: [String: Any]) {
+        /// IDs in the file of the items this one links to.
+        var signInItem: String?
+        var relatedItems: [String] = []
+        private let itemIDs: Set<String>
+
+        init(_ raw: [String: Any], itemIDs: Set<String>) {
             self.raw = raw
+            self.itemIDs = itemIDs
             let name = string(raw["name"])?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             title = name.isEmpty ? "Untitled" : name
         }
@@ -130,12 +141,43 @@ nonisolated enum BitwardenExportMapper {
                                             reprompt: integer(raw["reprompt"]) == 1 ? 1 : 0))
         }
 
-        private func customFields() -> [CustomField] {
-            (raw["fields"] as? [[String: Any]] ?? []).map { field in
-                let type = integer(field["type"]).flatMap(CustomFieldType.init(rawValue:)) ?? .text
-                return CustomField(name: string(field["name"]) ?? "", value: string(field["value"]), type: type,
-                                   linkedId: type == .linked ? integer(field["linkedId"]).flatMap(LinkedFieldId.init(rawValue:)) : nil)
+        /// VaultPass keeps links and icons in fields that name IDs of the vault the file came from.
+        /// Links to items in the file are made again with the new IDs; an icon attachment is not in
+        /// the file, so its field would name a picture that does not exist.
+        private mutating func isResolved(_ name: String, _ value: String?, remaining: inout String) -> Bool {
+            guard let value, !value.isEmpty else { return false }
+            let configuration = FieldIntegrationSettings()
+            if configuration.ownedNames(.icon).contains(name) {
+                guard value.hasPrefix(ItemMetadata.attachmentIconPrefix) else { return false }
+                notConverted["custom icons (not part of the file)", default: 0] += 1
+                return true
             }
+            if configuration.ownedNames(.signIn).contains(name), signInItem == nil, value.hasPrefix("item:") {
+                let id = String(value.dropFirst(5))
+                guard itemIDs.contains(id) else { return false }
+                signInItem = id
+                return true
+            }
+            if configuration.ownedNames(.related).contains(name), relatedItems.isEmpty {
+                let ids = value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                relatedItems = ids.filter(itemIDs.contains)
+                // The others may still be in the vault the file came from.
+                remaining = ids.filter { !itemIDs.contains($0) }.joined(separator: ",")
+                return remaining.isEmpty
+            }
+            return false
+        }
+
+        private mutating func customFields() -> [CustomField] {
+            var result: [CustomField] = []
+            for field in raw["fields"] as? [[String: Any]] ?? [] {
+                var remaining = ""
+                if isResolved(string(field["name"]) ?? "", string(field["value"]), remaining: &remaining) { continue }
+                let type = integer(field["type"]).flatMap(CustomFieldType.init(rawValue:)) ?? .text
+                result.append(CustomField(name: string(field["name"]) ?? "", value: remaining.isEmpty ? string(field["value"]) : remaining, type: type,
+                    linkedId: type == .linked ? integer(field["linkedId"]).flatMap(LinkedFieldId.init(rawValue:)) : nil))
+            }
+            return result
         }
 
         /// Bitwarden's server writes password history on edits; a client cannot create it.

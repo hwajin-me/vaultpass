@@ -17,6 +17,7 @@ struct CredentialImportPresentation: ViewModifier {
 struct CredentialImportScreen: View {
     @ObservedObject var model: CredentialExchangeViewModel
     @Environment(\.dismiss) private var dismiss
+    @State private var previewed: CredentialImportEntry?
 
     var body: some View {
         NavigationStack {
@@ -24,6 +25,14 @@ struct CredentialImportScreen: View {
                 if let error = model.errorMessage { Section { InlineNotice(message: error, isError: true) } }
                 if let message = model.message { Section { InlineNotice(message: message, isError: false) } }
                 if let notice = model.historyNotice { Section { InlineNotice(message: notice, isError: true) } }
+                if model.needsMasterPassword, previewed == nil {
+                    Section {
+                        MasterPasswordPrompt(count: model.protectedTargetCount, error: model.masterPasswordError, busy: model.busy,
+                            verify: { model.verifyMasterPasswordAndSend($0) }, cancel: { model.cancelMasterPassword() },
+                            text: "\(model.protectedTargetCount) selected existing items ask for your master password before they are changed.",
+                            actionTitle: "Verify and Import")
+                    }
+                }
                 if let preview = model.preview {
                     review(preview)
                 } else if model.busy {
@@ -46,6 +55,8 @@ struct CredentialImportScreen: View {
                     }
                 }
             }
+            .modifier(CredentialImportOverwriteConfirmation(model: model))
+            .sheet(item: $previewed) { CredentialImportPreviewView(model: model, entry: $0) }
             .interactiveDismissDisabled(model.busy || model.preview?.entries.isEmpty == false)
             .confirmationDialog("Add passkeys to existing logins?", isPresented: $model.confirmingPasskeyMerge, titleVisibility: .visible) {
                 Button("Add Passkeys") { model.confirmPasskeyMerge() }
@@ -83,6 +94,7 @@ struct CredentialImportScreen: View {
         if !preview.entries.isEmpty {
             destination(preview)
             Section {
+                CredentialImportDuplicatesMenu(model: model)
                 ForEach(model.reviewRows) { entry in row(entry) }
             } header: {
                 HStack {
@@ -169,13 +181,11 @@ struct CredentialImportScreen: View {
                     Text(model.status(for: entry)).font(Typography.fieldLabel).foregroundStyle(.secondary)
                 }
             }
-            let offered = model.options(for: entry)
-            if offered.count > 1 {
-                Picker("Action", selection: Binding(get: { model.actions[entry.id] ?? .create }, set: { model.actions[entry.id] = $0 })) {
-                    ForEach(offered, id: \.self) { Text(model.title(for: $0, in: entry)).tag($0) }
-                }
-                .accessibilityLabel("Action for \(entry.draft.name)")
-            }
+            if model.options(for: entry).count > 1 { CredentialImportActionPicker(model: model, entry: entry) }
+            // Borderless: otherwise a tap anywhere in the row opens the preview.
+            Button("Preview") { previewed = entry }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Preview \(entry.draft.name)")
         }
         .disabled(model.busy)
     }

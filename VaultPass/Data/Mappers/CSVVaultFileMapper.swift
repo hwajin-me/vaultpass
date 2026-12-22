@@ -143,13 +143,14 @@ nonisolated enum CSVVaultFileMapper {
         let columns = Columns(names: header.fields.map {
             $0.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}"))).lowercased()
         })
-        guard let flavor = flavor(columns) else { throw VaultFileImportError.unsupportedFormat }
+        let headers = header.fields.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}")) }
+        guard let flavor = flavor(columns) ?? (isPasswordFile(headers) ? .generic : nil) else { throw VaultFileImportError.unsupportedFormat }
         guard records.count <= CredentialExchangeLimits.maximumImportItems else {
             throw CredentialExchangeError.limitExceeded(CredentialExchangeLimits.maximumImportItems)
         }
         var batch = CredentialImportBatch(drafts: [], pending: [])
         batch.source = flavor.source
-        let nameColumn = flavor == .bitwarden ? columns.index("name") : columns.index("name", "title")
+        let nameColumn = flavor == .bitwarden ? columns.index("name") : headers.firstIndex { Column.matching($0) == .name }
         for record in records {
             let name = nameColumn.flatMap { $0 < record.fields.count ? trimmed(record.fields[$0]) : nil }
             let label = "Line \(record.line)" + (name.map { ": \($0)" } ?? "")
@@ -164,15 +165,22 @@ nonisolated enum CSVVaultFileMapper {
                 continue
             }
             let row = Row(fields: record.fields, columns: columns)
-            switch flavor == .bitwarden ? bitwardenRow(row) : browserRow(row) {
-            case .success(let (draft, folder)):
-                if let folder { batch.origins[draft.id] = CredentialImportOrigin(folderPath: String(folder.prefix(256))) }
-                batch.drafts.append(draft)
+            switch flavor == .bitwarden ? bitwardenRow(row) : browserRow(row, headers: headers) {
+            case .success(let mapped):
+                batch.origins[mapped.draft.id] = mapped.origin
+                batch.drafts.append(mapped.draft)
             case .failure(let problem):
                 batch.pending.append(.init(title: label, reason: problem.reason))
             }
         }
         return batch
+    }
+
+    /// A file with other headers than the known ones ("비밀번호", "Login URL"…) that still has logins.
+    private static func isPasswordFile(_ headers: [String]) -> Bool {
+        let found = Set(headers.compactMap(Column.matching))
+        // Title and note alone are an export of secure notes.
+        return found.contains(.password) || found.isSuperset(of: [.name, .notes]) || (found.contains(.url) && !found.isDisjoint(with: [.username, .email]))
     }
 
     private static func flavor(_ columns: Columns) -> Flavor? {
@@ -228,7 +236,7 @@ nonisolated enum CSVVaultFileMapper {
         }
     }
 
-    private static func bitwardenRow(_ row: Row) -> Result<(DraftVaultItem, String?), RowProblem> {
+    private static func bitwardenRow(_ row: Row) -> Result<MappedRow, RowProblem> {
         let type = row.value("type")?.lowercased() ?? "login"
         let name = row.value("name")
         let notes = row.raw("notes")
@@ -253,23 +261,120 @@ nonisolated enum CSVVaultFileMapper {
         default:
             return .failure(.unsupportedType(type))
         }
-        return .success((draft(name: name ?? "Untitled", content: content, favorite: favorite, reprompt: reprompt),
-                         row.value("folder")))
+        return .success(MappedRow(draft: draft(name: name ?? "Untitled", content: content, favorite: favorite, reprompt: reprompt),
+                                  origin: CredentialImportOrigin(folderPath: row.value("folder").map { String($0.prefix(256)) })))
     }
 
-    private static func browserRow(_ row: Row) -> Result<(DraftVaultItem, String?), RowProblem> {
-        let url = row.value("url", "login_uri", "website", "uri")
-        let username = row.raw("username", "login_username", "user name", "login")
-        let password = row.raw("password", "login_password")
-        let notes = row.raw("note", "notes", "comments", "extra")
-        let totp = row.value("otpauth", "totp", "login_totp", "otp")
-        guard url != nil || username != nil || password != nil || notes != nil || totp != nil else {
-            return .failure(.nothingToImport)
+    /// What a column of another app's file means, by header without spaces and punctuation.
+    private nonisolated enum Column: CaseIterable {
+        case name, url, username, password, notes, totp, folder, tags, favorite, archived, email
+        case cardholder, cardNumber, cardCode, cardExpiry
+        /// Bookkeeping of the exporting app that says nothing about the login.
+        case ignored
+
+        var headers: Set<String> {
+            switch self {
+            case .name: ["name", "title", "itemname", "account", "이름", "제목", "タイトル", "名前"]
+            case .url: ["url", "loginuri", "website", "uri", "loginurl", "websiteurl", "webaddress", "urls", "웹사이트", "주소", "サイト"]
+            case .username: ["username", "loginusername", "loginname", "login", "user", "userid", "사용자이름", "아이디", "ユーザー名"]
+            case .password: ["password", "loginpassword", "pwd", "비밀번호", "암호", "パスワード"]
+            case .notes: ["note", "notes", "comments", "comment", "extra", "메모", "メモ"]
+            case .totp: ["otpauth", "totp", "logintotp", "otp", "otpsecret", "otpurl", "onetimepassword", "twofactorsecret", "authenticatorkey"]
+            case .folder: ["folder", "group", "grouping", "category", "vault", "폴더"]
+            case .tags: ["tags", "tag", "태그"]
+            case .favorite: ["favorite", "favourite", "fav", "즐겨찾기"]
+            case .archived: ["archived"]
+            case .email: ["email", "emailaddress", "이메일"]
+            case .cardholder: ["cardholdername"]
+            case .cardNumber: ["cardnumber"]
+            case .cardCode: ["cvc", "cvv"]
+            case .cardExpiry: ["expirydate"]
+            case .ignored: ["type", "guid", "id", "uuid", "timecreated", "timelastused", "timepasswordchanged", "createtime", "modifytime",
+                            "created", "modified", "lastmodified", "lastupdated", "icon", "formactionorigin", "passwordstrength"]
+            }
         }
-        let name = row.value("name", "title") ?? url.flatMap { host($0) } ?? username.flatMap { trimmed($0) } ?? "Untitled"
-        let content = ItemContent.login(LoginContent(username: username, password: password,
-            uris: url.map { [LoginURI(uri: $0, matchType: nil)] } ?? [], totp: totp, notes: notes, customFields: []))
-        return .success((draft(name: name, content: content, favorite: false, reprompt: 0), row.value("folder", "group")))
+
+        var isSecret: Bool { [.password, .totp, .cardNumber, .cardCode].contains(self) }
+
+        static func normalized(_ header: String) -> String { String(header.lowercased().filter { $0.isLetter || $0.isNumber }) }
+
+        static func matching(_ header: String) -> Self? {
+            let key = normalized(header)
+            return allCases.first { $0.headers.contains(key) }
+        }
+    }
+
+    /// A browser's or another password manager's row. Columns are recognised by their header; one
+    /// that is not becomes a custom field under its header, so no value is dropped.
+    private static func browserRow(_ row: Row, headers: [String]) -> Result<MappedRow, RowProblem> {
+        var values: [Column: String] = [:]
+        var extra: [CustomField] = []
+        for (index, header) in headers.enumerated() where index < row.fields.count {
+            // Untrimmed: a password may begin or end with spaces.
+            let value = row.fields[index]
+            // KeePass 2 calls the title "Account"; beside a real title it is something else.
+            let isOtherAccount = Column.normalized(header) == "account" && headers.contains { $0 != header && Column.matching($0) == .name }
+            let column = isOtherAccount ? nil : Column.matching(header)
+            // Spaces alone are a value only where the text is used exactly as written.
+            guard column == .username || column == .password ? !value.isEmpty : trimmed(value) != nil, column != .ignored else { continue }
+            // A second column of one meaning ("username2", or both "url" and "website") is kept too.
+            if let column, values[column] == nil { values[column] = value; continue }
+            let name = trimmed(header) ?? "Column \(index + 1)"
+            extra.append(CustomField(name: name, value: value, type: isSecret(header) || column?.isSecret == true ? .hidden : .text, linkedId: nil))
+        }
+        func text(_ column: Column) -> String? { values[column].flatMap(trimmed) }
+        func keep(_ column: Column, _ name: String, _ type: CustomFieldType = .text) {
+            if let value = values[column] { extra.append(CustomField(name: name, value: value, type: type, linkedId: nil)) }
+        }
+        let isOn = { (value: String?) in ["1", "true", "yes"].contains(value?.lowercased() ?? "") }
+        var username = values[.username]
+        if username == nil { username = text(.email) } else if text(.email) != trimmed(username ?? "") { keep(.email, "Email") }
+        // LastPass writes this address for a secure note.
+        let isNote = text(.url) == "http://sn"
+        let uris = isNote ? [] : addresses(text(.url))
+        let content: ItemContent
+        let hasLogin = username != nil || values[.password] != nil || !uris.isEmpty || text(.totp) != nil
+        if text(.cardNumber) != nil, values[.password] == nil {
+            let expiry = text(.cardExpiry).flatMap(OnePasswordExportMapper.monthYear)
+            if expiry == nil { keep(.cardExpiry, "Expires") }
+            if let username { extra.append(CustomField(name: "Username", value: username, type: .text, linkedId: nil)) }
+            for uri in uris { extra.append(CustomField(name: "Website", value: uri.uri, type: .text, linkedId: nil)) }
+            if let code = text(.totp) { extra.append(CustomField(name: "Verification code", value: code, type: .hidden, linkedId: nil)) }
+            content = .card(CardContent(cardholderName: text(.cardholder), brand: nil, number: text(.cardNumber), expMonth: expiry?.month,
+                                        expYear: expiry?.year, code: text(.cardCode), notes: values[.notes], customFields: extra))
+        } else {
+            keep(.cardholder, "Cardholder name"); keep(.cardNumber, "Card number", .hidden)
+            keep(.cardCode, "Security code", .hidden); keep(.cardExpiry, "Expires")
+            guard hasLogin || values[.notes] != nil || !extra.isEmpty else { return .failure(.nothingToImport) }
+            content = !hasLogin
+                ? .secureNote(SecureNoteContent(notes: values[.notes], customFields: extra))
+                : .login(LoginContent(username: username, password: values[.password], uris: uris, totp: text(.totp),
+                                      notes: values[.notes], customFields: extra))
+        }
+        let name = text(.name) ?? uris.first.flatMap { host($0.uri) } ?? username.flatMap(trimmed) ?? "Untitled"
+        let tags = (text(.tags) ?? "").split(whereSeparator: { $0 == "," || $0 == ";" }).compactMap { trimmed(String($0)) }
+        // LastPass and KeePass nest groups with a backslash, Bitwarden folders with a slash.
+        let folder = text(.folder)?.replacingOccurrences(of: "\\", with: "/")
+        return .success(MappedRow(draft: draft(name: name, content: content, favorite: isOn(text(.favorite)), reprompt: 0),
+            origin: CredentialImportOrigin(folderPath: folder.map { String($0.prefix(256)) }, tags: tags, isArchived: isOn(text(.archived)))))
+    }
+
+    private nonisolated struct MappedRow {
+        let draft: DraftVaultItem
+        let origin: CredentialImportOrigin
+    }
+
+    /// One address, or a list when every part is an address of its own: a comma may also be part of one.
+    private static func addresses(_ text: String?) -> [LoginURI] {
+        guard let text else { return [] }
+        let parts = text.split(whereSeparator: { $0 == "," || $0.isNewline }).compactMap { trimmed(String($0)) }
+        let list = parts.count > 1 && parts.allSatisfy { $0.contains("://") } ? parts : [text]
+        return list.map { LoginURI(uri: $0, matchType: nil) }
+    }
+
+    private static func isSecret(_ header: String) -> Bool {
+        let key = Column.normalized(header)
+        return ["password", "pwd", "secret", "pin", "cvc", "cvv", "ssn", "privatekey", "token", "apikey", "recovery", "otp", "2fa", "seed", "cardnumber", "비밀번호", "암호"].contains { key.contains($0) }
     }
 
     /// Bitwarden writes one "name: value" per line and splits at the last ": " when reading.

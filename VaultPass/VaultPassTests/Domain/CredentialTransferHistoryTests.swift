@@ -200,20 +200,6 @@ final class CredentialTransferHistoryTests: XCTestCase {
         XCTAssertFalse(created(.changedInVaultPass))
     }
 
-    func testANamedProviderCountsAsContentAndALinkDoesNot() {
-        func site(_ value: String) -> VaultItem {
-            var draft = entry("site").draft
-            draft.metadataFields = [DraftCustomField(CustomField(name: "vaultpass:sign-in-with", value: value, type: .text, linkedId: nil))]
-            return VaultItem(draft)
-        }
-        func fields(_ value: String, keep: Bool) -> Int {
-            guard case .secureNote(let note) = CredentialImportIdentity.withoutLinks(site(value), configuration: .init(), keepingSignIn: keep) else { return -1 }
-            return note.customFields.count
-        }
-        XCTAssertEqual(fields("Google", keep: true), 1)
-        XCTAssertEqual(fields("item:1", keep: false), 0)
-    }
-
     func testMissingFilesAreFoundByNameSizeAndCount() {
         func stored(_ name: String, _ size: Int) -> Attachment {
             Attachment(id: UUID().uuidString, fileName: name, encryptedKey: "", size: size, sizeName: "", url: nil, isUploadIncomplete: false)

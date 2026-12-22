@@ -110,6 +110,99 @@ final class VaultFileTransferTests: XCTestCase {
 
     // MARK: CSV parser
 
+    private func csv(_ text: String) throws -> (item: VaultItem, origin: CredentialImportOrigin) {
+        let batch = try CSVVaultFileMapper.batch(data: Data(text.utf8))
+        let draft = try XCTUnwrap(batch.drafts.first)
+        return (VaultItem(draft), batch.origins[draft.id] ?? CredentialImportOrigin())
+    }
+
+    func testLastPassCSVMapsKnownColumns() throws {
+        let batch = try CSVVaultFileMapper.batch(data: Data("""
+        url,username,password,totp,extra,name,grouping,fav
+        https://a.example,alice,\" pw \",JBSWY3DP,memo,Site,Work\\Mail,1
+        http://sn,,,,only text,Secret note,,0
+        """.utf8))
+        let site = try XCTUnwrap(item("Site", batch)), content = try XCTUnwrap(login(site))
+        XCTAssertEqual([content.username, content.password, content.totp, content.notes], ["alice", " pw ", "JBSWY3DP", "memo"])
+        XCTAssertTrue(site.isFavorite)
+        XCTAssertTrue(content.customFields.isEmpty)
+        XCTAssertEqual(batch.origins[site.id]?.folderPath, "Work/Mail")
+        guard case .secureNote(let note)? = item("Secret note", batch)?.content else { return XCTFail("Expected note") }
+        XCTAssertEqual(note.notes, "only text")
+    }
+
+    func testUnknownColumnsBecomeCustomFields() throws {
+        let row = try csv("Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes,Branch,Card PIN,Username2\n"
+            + "Bank,https://b.example,bob,pw,,true,true,\"home, money\",,Seoul,1234,robert\n")
+        XCTAssertEqual(fields(row.item).map(\.name), ["Branch", "Card PIN", "Username2"])
+        XCTAssertEqual(fields(row.item).map(\.type), [.text, .hidden, .text])
+        XCTAssertEqual(row.origin.tags, ["home", "money"])
+        XCTAssertTrue(row.origin.isArchived)
+        XCTAssertTrue(row.item.isFavorite)
+    }
+
+    func testRepeatedVerificationCodeColumnStaysHidden() throws {
+        let row = try csv("name,url,username,password,totp,otp\nA,https://a.example,u,p,JBSWY3DP,GEZDGNBV\n")
+        XCTAssertEqual(fields(row.item).map(\.type), [.hidden])
+    }
+
+    func testKeePassRoboFormAndNoteExports() throws {
+        let keePass = try csv("Account,Login Name,Password,Web Site,Comments\nMail,amy,pw,https://m.example,hi\n")
+        XCTAssertEqual(keePass.item.name, "Mail")
+        XCTAssertEqual(login(keePass.item)?.username, "amy")
+        XCTAssertTrue(fields(keePass.item).isEmpty)
+        let roboForm = try csv("Name,Url,MatchUrl,Login,Pwd,Note,Folder,RfFieldsV2\nR,https://r.example,https://r.example,rob,pw,,Home,\n")
+        XCTAssertEqual(login(roboForm.item)?.password, "pw")
+        XCTAssertEqual(fields(roboForm.item).map(\.name), ["MatchUrl"])
+        let both = try csv("Account,Title,Url,Username,Password\n0042,Bank,https://b.example,bob,pw\n")
+        XCTAssertEqual(both.item.name, "Bank")
+        XCTAssertEqual(fields(both.item).map(\.value), ["0042"])
+        let note = try csv("title,note\nIdea,text\n")
+        guard case .secureNote(let content) = note.item.content else { return XCTFail("Expected note") }
+        XCTAssertEqual(content.notes, "text")
+    }
+
+    func testKoreanHeadersEmailAndCommaInAnAddress() throws {
+        let korean = try csv("이름,웹사이트,사용자 이름,비밀번호,메모\n포털,\"https://p.example/a,b\",hong,pw,메모\n")
+        XCTAssertEqual(korean.item.name, "포털")
+        XCTAssertEqual(login(korean.item)?.uris.map(\.uri), ["https://p.example/a,b"])
+        XCTAssertEqual(login(korean.item)?.password, "pw")
+        let proton = try csv("type,name,url,email,username,password,note,totp,createTime,modifyTime,vault\n"
+            + "login,P,\"https://a.example, https://b.example\",a@example.com,,pw,,,1,2,Personal\n")
+        XCTAssertEqual(login(proton.item)?.username, "a@example.com")
+        XCTAssertEqual(login(proton.item)?.uris.count, 2)
+        XCTAssertEqual(proton.origin.folderPath, "Personal")
+        XCTAssertTrue(fields(proton.item).isEmpty)
+    }
+
+    func testCardRowBecomesACard() throws {
+        let row = try csv("name,url,username,password,note,cardholdername,cardnumber,cvc,expirydate,zipcode\nVisa,,,,,A B,4242424242424242,123,02/28,04524\n")
+        guard case .card(let card) = row.item.content else { return XCTFail("Expected card") }
+        XCTAssertEqual([card.cardholderName, card.number, card.code, card.expMonth, card.expYear], ["A B", "4242424242424242", "123", "02", "2028"])
+        XCTAssertEqual(card.customFields.map(\.name), ["zipcode"])
+    }
+
+    func testVaultPassLinksInAFileAreMadeAgainAndMissingIconsDropped() throws {
+        let icon = FieldIntegrationSettings().icon.fieldName, signIn = FieldIntegrationSettings().signIn.fieldName
+        func raw(_ id: String, _ fields: [[String: Any]]) -> [String: Any] {
+            ["id": id, "type": 1, "name": id, "login": ["username": id], "fields": fields]
+        }
+        let batch = try BitwardenExportMapper.batch(root: ["encrypted": false, "items": [
+            raw("a", [["name": signIn, "value": "item:b", "type": 0], ["name": icon, "value": "attachment:x", "type": 0]]),
+            raw("b", [["name": signIn, "value": "item:gone", "type": 0], ["name": icon, "value": "sf:star", "type": 0]]),
+            raw("c", [["name": FieldIntegrationSettings().related.fieldName, "value": "a,gone", "type": 0]])
+        ]])
+        let a = try XCTUnwrap(item("a", batch)), b = try XCTUnwrap(item("b", batch))
+        XCTAssertTrue(fields(a).isEmpty && a.metadataFields.isEmpty)
+        XCTAssertNotNil(batch.origins[a.id]?.signInSourceID)
+        XCTAssertEqual(batch.origins[a.id]?.signInSourceID, batch.origins[b.id]?.sourceItemID)
+        XCTAssertEqual(b.metadataFields.map(\.value), ["item:gone", "sf:star"])
+        let c = try XCTUnwrap(item("c", batch))
+        let target = try XCTUnwrap(batch.origins[a.id]?.sourceItemID)
+        XCTAssertEqual(batch.origins[c.id]?.relatedSourceIDs, [target])
+        XCTAssertEqual(c.metadataFields.map(\.value), ["gone"])
+    }
+
     func testCSVParserHandlesQuotesEscapesCRLFMultilineAndBOM() {
         let text = "\u{FEFF}a,b,c\r\n\"x, y\",\"say \"\"hi\"\"\",\"line1\nline2\"\r\n\r\nlast,,\n"
         let records = CSVRecordParser.parse(Array(text.utf8))

@@ -15,6 +15,64 @@ final class CredentialExchangeMapperTests: XCTestCase {
         .init(id: Data([2]), userName: "Fixture", email: "fixture@example.com", collections: [], items: items)
     }
 
+    func testSubtitleAndWebsiteOfACardAreKept() throws {
+        var source = item([.creditCard(.init(number: field("4242424242424242"), fullName: nil, cardType: nil, verificationNumber: nil,
+                                             pin: nil, expiryDate: nil, validFrom: nil))])
+        source.subtitle = "Travel card"
+        guard case .card(let card)? = try CredentialExchangeMapper.importAccount(account([source])).drafts.first?.content else {
+            return XCTFail("Expected card")
+        }
+        XCTAssertEqual(card.customFields.first { $0.name == "Subtitle" }?.value, "Travel card")
+        XCTAssertEqual(card.customFields.first { $0.name == "Website" }?.value?.lowercased(), "https://example.com/login")
+    }
+
+    func testReceivedCustomFieldsKeepSectionAndType() throws {
+        func typed(_ type: ASImportableEditableField.FieldType, _ value: String, _ label: String) -> ASImportableEditableField {
+            .init(id: nil, fieldType: type, value: value, label: label)
+        }
+        let source = item([.basicAuthentication(.init(userName: field("alice"), password: field("pw"))),
+                           .customFields(.init(id: nil, label: "Work", fields: [typed(.email, "a@example.com", "Mail"), typed(.date, "2030-01-02", "Until"),
+                                                                              typed(.date, "someday", "Odd"), typed(.concealedString, "s", "Key")]))])
+        guard case .login(let login)? = try CredentialExchangeMapper.importAccount(account([source])).drafts.first?.content else {
+            return XCTFail("Expected login")
+        }
+        let storage = try XCTUnwrap(CustomFieldSections.storageIndex(in: login.customFields))
+        let metadata = try CustomFieldSections.decode(try XCTUnwrap(login.customFields[storage].value))
+        XCTAssertEqual(metadata.sections.map(\.name), ["Work"])
+        XCTAssertEqual(metadata.sections.first?.fields.map(\.kind), [.email, .date, nil, nil])
+        XCTAssertEqual(login.customFields.first { $0.name == "Key" }?.type, .hidden)
+    }
+
+    /// The same field in two sections, on item kinds that add fields of their own.
+    func testIdenticalFieldsStayInTheirOwnSections() throws {
+        func group(_ label: String, _ names: [String]) -> ASImportableCredential {
+            .customFields(.init(id: nil, label: label, fields: names.map { field("same", $0) }))
+        }
+        let groups = [group("One", ["PIN", "A"]), group("Two", ["PIN"]), group("Three", ["B", "PIN"])]
+        let card = ASImportableCredential.creditCard(.init(number: field("4242424242424242"), fullName: nil, cardType: nil,
+            verificationNumber: nil, pin: field("same"), expiryDate: nil, validFrom: nil))
+        let name = ASImportableCredential.personName(.init(title: nil, given: field("Ann"), givenInformal: nil, given2: nil,
+            surnamePrefix: nil, surname: nil, surname2: nil, credentials: nil, generation: nil))
+        for main in [card, name, .note(.init(content: field("n")))] {
+            let draft = try XCTUnwrap(try CredentialExchangeMapper.importAccount(account([item([main] + groups, urls: [])])).drafts.first)
+            let layout = CustomFieldSections.layout(draft.metadataFields.map(\.customField))
+            XCTAssertNil(layout.problem)
+            XCTAssertEqual(layout.names, ["One", "Two", "Three"])
+            XCTAssertEqual(Array(layout.member.prefix(5)), [0, 0, 1, 2, 2])
+            XCTAssertTrue(layout.member.dropFirst(5).allSatisfy { $0 == nil }, "The card's own PIN is in no section")
+        }
+    }
+
+    func testSubtitleThatRepeatsTheUserNameIsNotAField() throws {
+        var source = item([.basicAuthentication(.init(userName: field("alice"), password: field("pw")))])
+        source.subtitle = "alice"
+        guard case .login(let login)? = try CredentialExchangeMapper.importAccount(account([source])).drafts.first?.content else {
+            return XCTFail("Expected login")
+        }
+        XCTAssertTrue(login.customFields.isEmpty)
+        XCTAssertEqual(login.uris.count, 1)
+    }
+
     func testExportSkipsBadFieldsAndNormalizesHost() throws {
         let login = LoginContent(username: "alice", password: "secret",
             uris: [.init(uri: "example.com/login", matchType: nil),
@@ -75,7 +133,7 @@ final class CredentialExchangeMapperTests: XCTestCase {
         guard case .card(let content) = batch.drafts[0].content else { return XCTFail("Expected card") }
         XCTAssertEqual(content.expYear, "2030")
         XCTAssertEqual(content.expMonth, "09")
-        XCTAssertEqual(content.customFields.first?.value, "4567")
+        XCTAssertTrue(content.customFields.contains { $0.value == "4567" })
         guard case .secureNote(let content) = batch.drafts[1].content else { return XCTFail("Expected note") }
         XCTAssertEqual(content.notes, "Fixture note")
     }

@@ -6,6 +6,7 @@ struct CredentialExchangeView: View {
     @ObservedObject var viewModel: CredentialExchangeViewModel
     @Environment(\.dismiss) private var dismiss
     // Internal, not private: the import review in CredentialExchangeView+Import.swift binds it.
+    @State var previewed: CredentialImportEntry?
     @State var sortOrder = [ImportReviewComparator(key: .name)]
 
     var body: some View {
@@ -48,6 +49,7 @@ struct CredentialExchangeView: View {
         } message: {
             Text("The selected passkeys are added to the logins named in the review. Those logins keep their own username, password and other values.")
         }
+        .modifier(CredentialImportOverwriteConfirmation(model: viewModel))
         .onChange(of: viewModel.errorMessage) { _, message in
             if let message { AccessibilityNotification.Announcement(message).post() }
         }

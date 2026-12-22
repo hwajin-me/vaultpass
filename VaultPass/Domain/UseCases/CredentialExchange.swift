@@ -44,6 +44,8 @@ nonisolated struct CredentialImportOrigin: Equatable, Sendable {
     var relatedSourceIDs: [String] = []
     /// Attached files, uploaded after the item itself was created.
     var attachments: [CredentialImportAttachment] = []
+    /// The picture the user gave the item in the source app.
+    var icon: CredentialImportAttachment?
 }
 
 /// A file attached in the source. Its bytes stay inside the import file, held in memory, until
@@ -98,6 +100,10 @@ nonisolated struct CredentialImportBatch {
 nonisolated struct CredentialImportTarget: Equatable, Sendable {
     let itemID: String
     let name: String
+    /// Tells targets with the same name apart: a username, or a card's last digits and expiry.
+    var detail: String?
+    /// The item's revision when the review was built; see `CredentialTransferLink.reviewedRevision`.
+    var reviewedRevision: Date?
 }
 
 nonisolated struct CredentialImportEntry: Identifiable {
@@ -106,6 +112,9 @@ nonisolated struct CredentialImportEntry: Identifiable {
     var origin = CredentialImportOrigin()
     /// Received passkeys may be added to this login instead of creating a new item.
     var mergeTarget: CredentialImportTarget?
+    /// Existing items this one may overwrite, best match first: a login for the same site and
+    /// username, a card with the same number, any other item of the same kind and name.
+    var overwriteTargets: [CredentialImportTarget] = []
     /// The same source item was received before; see `CredentialTransferPlanner.links`.
     var prior: CredentialTransferLink?
 
@@ -237,7 +246,15 @@ nonisolated enum CredentialImportIdentity {
         })
     }
 
+    /// The digits of a card number, nil when there are too few to identify a card.
+    static func cardDigits(_ number: String?) -> String? {
+        let digits = (number ?? "").filter(\.isNumber)
+        return digits.count >= 12 ? digits : nil
+    }
+
     static func keys(_ content: ItemContent) -> Set<Key> {
+        // A card is the same card under another name or with a new expiry date.
+        if case .card(let card) = content { return Set(cardDigits(card.number).map { [Key(host: "card:" + $0, username: "")] } ?? []) }
         guard case .login(let login) = content else { return [] }
         var result = keys(urls: login.uris.map(\.uri), username: login.username)
         // A passkey is the same credential wherever it is stored: same relying party and ID.
@@ -272,17 +289,6 @@ nonisolated enum CredentialImportIdentity {
             guard let target = imported[source] else { return false }
             return target != itemID && !related.contains(target)
         }
-    }
-
-    /// The content without the fields that link items. The import writes those with VaultPass
-    /// IDs, which the source cannot contain, so they say nothing about a change in the source.
-    /// - Parameter keepingSignIn: true when "Sign in with" is a provider's name, not a link: the
-    ///   source has the same text, and a different one is a change.
-    static func withoutLinks(_ item: VaultItem, configuration: FieldIntegrationSettings, keepingSignIn: Bool) -> ItemContent {
-        var draft = DraftVaultItem(item)
-        let names = Set((keepingSignIn ? [] : configuration.ownedNames(.signIn)) + configuration.ownedNames(.related))
-        draft.metadataFields.removeAll { $0.type == .text && names.contains($0.name) }
-        return VaultItem(draft).content
     }
 
     static func signature(name: String, content: ItemContent) -> Signature {
