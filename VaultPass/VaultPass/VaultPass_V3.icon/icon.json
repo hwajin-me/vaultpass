@@ -4,11 +4,19 @@
       "layers": [
         {
           "glass": true,
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "display-p3:0.52000,0.80000,0.78000,1.00000"
+              }
+            }
+          ],
           "image-name": "prism.png",
-          "name": "Key silhouette"
+          "name": "Vault and keyhole"
         }
       ],
-      "name": "Key",
+      "name": "Vault",
       "shadow": {
         "kind": "neutral",
         "opacity": 0.5
