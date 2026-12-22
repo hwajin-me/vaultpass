@@ -1,42 +1,69 @@
 {
-  "fill" : {
-    "linear-gradient" : [
-      "display-p3:0.17000,0.18000,0.38000,1.00000",
-      "display-p3:0.05000,0.05500,0.13000,1.00000"
-    ],
-    "orientation" : {
-      "start" : { "x" : 0.5, "y" : 0 },
-      "stop" : { "x" : 0.5, "y" : 1 }
-    }
-  },
-  "groups" : [
+  "groups": [
     {
-      "layers" : [
+      "layers": [
         {
-          "glass" : true,
-          "image-name" : "prism.png",
-          "name" : "prism"
+          "glass": true,
+          "image-name": "prism.png",
+          "name": "Key silhouette"
         }
       ],
-      "name" : "Prism",
-      "shadow" : { "kind" : "neutral", "opacity" : 0.5 },
-      "specular" : true,
-      "translucency" : { "enabled" : true, "value" : 0.45 }
-    },
-    {
-      "layers" : [
-        {
-          "glass" : false,
-          "image-name" : "spectrum.png",
-          "name" : "spectrum"
-        }
-      ],
-      "name" : "Light",
-      "shadow" : { "kind" : "none", "opacity" : 0.5 },
-      "translucency" : { "enabled" : false, "value" : 0.5 }
+      "name": "Key",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.25
+      }
     }
   ],
-  "supported-platforms" : {
-    "squares" : "shared"
-  }
+  "supported-platforms": {
+    "squares": "shared"
+  },
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "display-p3:0.93500,0.95300,0.95100,1.00000",
+          "display-p3:0.77000,0.82400,0.82000,1.00000"
+        ],
+        "orientation": {
+          "start": {
+            "x": 0.5,
+            "y": 0
+          },
+          "stop": {
+            "x": 0.5,
+            "y": 1
+          }
+        }
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "display-p3:0.12400,0.16400,0.18000,1.00000",
+          "display-p3:0.04100,0.06300,0.07200,1.00000"
+        ],
+        "orientation": {
+          "start": {
+            "x": 0.5,
+            "y": 0
+          },
+          "stop": {
+            "x": 0.5,
+            "y": 1
+          }
+        }
+      }
+    },
+    {
+      "appearance": "tinted",
+      "value": "automatic"
+    }
+  ]
 }

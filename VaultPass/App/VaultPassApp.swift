@@ -175,7 +175,7 @@ struct VaultPassApp: App {
         // Settings window — opened via ⌘, (macOS convention) or the gear toolbar button.
         // The Settings scene does not inherit the main window's environment, so we pass
         // the container explicitly via .environmentObject().
-        MenuBarExtra("VaultPass", systemImage: rootVM.isVaultUnlocked ? "lock.open" : "lock", isInserted: Binding(
+        MenuBarExtra("VaultPass", systemImage: rootVM.isVaultUnlocked ? "lock.open.fill" : "lock.fill", isInserted: Binding(
             get: { !container.settingsSyncViewModel.settings.hideMenuBarIcon },
             set: { container.settingsSyncViewModel.menuBarIconInsertionChanged($0) }
         )) {
