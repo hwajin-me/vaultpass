@@ -63,7 +63,11 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         XCTAssertEqual(vault.createCallCount, 1)
         XCTAssertEqual(vault.lastCreatedDraft?.name, "First")
         XCTAssertEqual(vault.lastCreatedDraft?.folderId, "selected-folder")
-        XCTAssertEqual(model.preview?.entries.map(\.id), [duplicate.id])
+        // Without problems the import closes by itself; what was not selected stays out.
+        XCTAssertFalse(model.isPresented)
+        model.sheetClosed()
+        XCTAssertNil(model.preview)
+        XCTAssertEqual(model.completion?.summary, "Imported 1 new.")
     }
 
     func testPartialFailureRetainsOnlyUncreatedItemsForRetry() async {
@@ -85,8 +89,7 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         model.perform()
         await settle(model)
         XCTAssertEqual(create.createdIDs, [first.id, second.id])
-        XCTAssertTrue(model.selection.isEmpty)
-        XCTAssertEqual(model.completed, 2)
+        XCTAssertFalse(model.isPresented)
     }
 
     func testExportRuntimeFailureIsSurfacedAndLockClearsSelection() async {
@@ -101,7 +104,6 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         model.locked()
         XCTAssertNil(model.errorMessage)
         XCTAssertTrue(model.exportItems.isEmpty)
-        XCTAssertTrue(model.selection.isEmpty)
         XCTAssertFalse(model.isPresented)
     }
 
@@ -117,10 +119,8 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         model.perform()
         await settle(model, timeout: 20)
         withExtendedLifetime(observation) {}
-        XCTAssertEqual(model.completed, 5000)
-        XCTAssertEqual(model.preview?.entries.count, 0)
-        XCTAssertTrue(model.selection.isEmpty)
-        XCTAssertEqual(previewUpdates, 1, "Remove successful IDs in one pass rather than rescanning for each item")
+        XCTAssertFalse(model.isPresented)
+        XCTAssertLessThanOrEqual(previewUpdates, 2, "One pass for the successful IDs and one for closing, not one per item")
     }
 
     func testOfflineReviewCannotCreate() async {
@@ -244,7 +244,7 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         await settle(model)
         XCTAssertEqual(vault.updateCallCount, 1)
         XCTAssertEqual(password(vault), "old", "A field left off keeps its value")
-        XCTAssertEqual(model.preview?.entries.count, 0)
+        XCTAssertFalse(model.isPresented)
     }
 
     func testTwoEntriesForOneItemDoNotOverwriteEachOther() async throws {
@@ -258,6 +258,228 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         XCTAssertTrue(model.selection.isEmpty)
         let rest = try XCTUnwrap(model.preview?.entries.first)
         XCTAssertEqual(model.previewFields(for: rest).map(\.current), ["new0"], "Compared with the item as it is now")
+    }
+
+    // MARK: Replacing, progress and the way home
+
+    private func replaceReview(_ others: [VaultItem] = [], existing: VaultItem? = nil, change: (inout CredentialImportEntry) -> Void = { _ in })
+        async -> (CredentialExchangeViewModel, MockVaultRepository, CredentialImportEntry) {
+        let mine = existing ?? login("mine", password: "old")
+        let vault = MockVaultRepository()
+        vault.storesUpdates = true
+        vault.storesCreations = true
+        vault.populate(items: [mine] + others, folders: [], organizations: [], collections: [], syncedAt: Date())
+        var entry = CredentialImportEntry(draft: DraftVaultItem(login("theirs", password: "new")), isDuplicate: true)
+        entry.overwriteTargets = [.init(itemID: mine.id, name: "Site")]
+        change(&entry)
+        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: [entry]),
+            exporter: ExportFailureFixture(), create: CreateVaultItemUseCaseImpl(repository: vault))
+        model.receive(token: UUID())
+        await settle(model)
+        return (model, vault, model.preview?.entries.first ?? entry)
+    }
+
+    func testReplaceDeletesTheExistingItemForGoodOnlyAfterConfirmation() async throws {
+        let (model, vault, entry) = await replaceReview()
+        XCTAssertTrue(model.options(for: entry).contains(.replace(itemID: "mine")))
+        model.resolveDuplicates(.replace)
+        model.perform()
+        XCTAssertTrue(model.confirmingOverwrite)
+        XCTAssertEqual(model.replaceCount, 1)
+        XCTAssertEqual(model.overwriteCount, 0)
+        XCTAssertEqual(vault.createCallCount, 0)
+        XCTAssertEqual(vault.deleteCallCount, 0)
+        model.confirmOverwrite()
+        await settle(model)
+        XCTAssertEqual(vault.populatedItems.map(\.id), ["theirs"], "Neither in the vault nor in the Trash")
+        XCTAssertEqual(vault.permanentDeleteCallCount, 1)
+        XCTAssertFalse(model.isPresented)
+    }
+
+    func testAFailedReplacementKeepsTheExistingItem() async throws {
+        let (model, vault, _) = await replaceReview()
+        vault.stubbedCreateError = CredentialExchangeError.unavailable
+        model.resolveDuplicates(.replace)
+        model.confirmOverwrite()
+        await settle(model)
+        XCTAssertEqual(vault.populatedItems.map(\.id), ["mine"])
+        XCTAssertEqual(vault.deleteCallCount, 0)
+        XCTAssertTrue(model.isPresented, "A problem keeps the result on screen")
+        XCTAssertEqual(model.progress?.rows.first?.state, .failed)
+        model.returnToReview()
+        XCTAssertNil(model.progress)
+        XCTAssertEqual(model.preview?.entries.count, 1)
+    }
+
+    func testAReplacedItemThatCannotBeDeletedForGoodIsReported() async throws {
+        let (model, vault, _) = await replaceReview()
+        vault.stubbedPermanentDeleteError = CredentialExchangeError.unavailable
+        model.resolveDuplicates(.replace)
+        model.confirmOverwrite()
+        await settle(model)
+        XCTAssertEqual(vault.populatedItems.first { $0.id == "mine" }?.isDeleted, true)
+        XCTAssertTrue(model.isPresented)
+        XCTAssertTrue(try XCTUnwrap(model.message).contains("in the Trash"))
+        XCTAssertEqual(model.progress?.rows.first?.state, .doneWithProblems)
+    }
+
+    func testAFileThatDoesNotArriveKeepsTheReplacedItem() async throws {
+        let (model, vault, _) = await replaceReview {
+            $0.origin.attachments = [CredentialImportAttachment(id: "f", fileName: "f.txt", size: 1) { Data([1]) }]
+        }
+        model.resolveDuplicates(.replace)
+        model.confirmOverwrite()
+        await settle(model)
+        XCTAssertEqual(Set(vault.populatedItems.map(\.id)), ["mine", "theirs"])
+        XCTAssertEqual(vault.deleteCallCount, 0)
+        XCTAssertTrue(try XCTUnwrap(model.message).contains("still in your vault"))
+        XCTAssertEqual(model.progress?.problems.count, 1, "The result lists the file, as its summary says")
+    }
+
+    func testLinksMoveToTheReplacement() async throws {
+        let linked = VaultItem(id: "linked", name: "Linked", isFavorite: false, isDeleted: false, creationDate: .distantPast,
+            revisionDate: .distantPast, content: .secureNote(SecureNoteContent(notes: nil, customFields: [
+                CustomField(name: FieldIntegrations.current.related.fieldName, value: "mine", type: .text, linkedId: nil)])))
+        let (model, vault, _) = await replaceReview([linked])
+        model.resolveDuplicates(.replace)
+        model.confirmOverwrite()
+        await settle(model)
+        XCTAssertEqual(vault.populatedItems.first { $0.id == "linked" }?.itemMetadata.relatedIDs, ["theirs"])
+        XCTAssertFalse(vault.populatedItems.contains { $0.id == "mine" })
+    }
+
+    func testReplacingKeepsPasskeysTheOldItemHoldsAndWarnsAboutOthers() async throws {
+        func withPasskey(_ id: String, _ credential: UInt8) -> VaultItem {
+            let base = login(id, password: "x")
+            guard case .login(let content) = base.content else { return base }
+            var changed = LoginContent(username: content.username, password: content.password, uris: content.uris, totp: nil, notes: nil,
+                                       customFields: [], passkeys: [PasskeySummary(rpId: "a.example", userName: "me", creationDate: nil,
+                                                                                    credentialId: Data([credential]))])
+            changed.updateContext = content.updateContext
+            return VaultItem(id: id, name: "Site", isFavorite: false, isDeleted: false, creationDate: base.creationDate,
+                             revisionDate: base.revisionDate, content: .login(changed))
+        }
+        let existing = withPasskey("mine", 1)
+        let (model, vault, _) = await replaceReview(existing: existing) {
+            $0.replacementDrafts = ["mine": DraftVaultItem(withPasskey("theirs", 1))]
+        }
+        model.resolveDuplicates(.replace)
+        model.perform()
+        XCTAssertNil(model.replacementLoss)
+        model.confirmOverwrite()
+        await settle(model)
+        guard case .login(let stored)? = vault.populatedItems.first?.content else { return XCTFail("No login") }
+        XCTAssertEqual(stored.passkeys.map(\.credentialId), [Data([1])])
+        let (other, _, _) = await replaceReview(existing: existing)
+        other.resolveDuplicates(.replace)
+        other.perform()
+        XCTAssertEqual(other.replacementLoss, "1 passkey")
+    }
+
+    func testTwoEntriesReplacingOneItemBothArriveAndTheItemGoesOnce() async throws {
+        let vault = MockVaultRepository()
+        vault.storesUpdates = true
+        vault.storesCreations = true
+        vault.populate(items: [login("mine", password: "old")], folders: [], organizations: [], collections: [], syncedAt: Date())
+        let entries = ["a", "b"].map { id in
+            var entry = CredentialImportEntry(draft: DraftVaultItem(login(id, password: id)), isDuplicate: true,
+                                              origin: CredentialImportOrigin(sourceItemID: "s-" + id))
+            // The first one has links, so its item is removed only at the end.
+            if id == "a" { entry.origin.relatedSourceIDs = ["s-b"] }
+            entry.overwriteTargets = [.init(itemID: "mine", name: "Site")]
+            return entry
+        }
+        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: entries),
+            exporter: ExportFailureFixture(), create: CreateVaultItemUseCaseImpl(repository: vault))
+        model.receive(token: UUID())
+        await settle(model)
+        model.resolveDuplicates(.replace)
+        model.confirmOverwrite()
+        await settle(model)
+        XCTAssertEqual(Set(vault.populatedItems.map(\.id)), ["a", "b"])
+        XCTAssertEqual(vault.permanentDeleteCallCount, 1)
+        XCTAssertEqual(vault.populatedItems.first { $0.id == "a" }?.itemMetadata.relatedIDs, ["b"])
+        XCTAssertFalse(model.isPresented, "Nothing is left to look at")
+    }
+
+    func testSharedItemsAreNeverOfferedForReplacement() async throws {
+        let base = login("mine", password: "old")
+        let shared = VaultItem(id: "mine", name: "Site", isFavorite: false, isDeleted: false, creationDate: base.creationDate,
+                               revisionDate: base.revisionDate, content: base.content, organizationId: "org")
+        let (model, _, entry) = await replaceReview(existing: shared)
+        XCTAssertFalse(model.options(for: entry).contains(.replace(itemID: "mine")))
+        XCTAssertFalse(model.canReplaceDuplicates)
+    }
+
+    func testStoppingKeepsWhatWasWrittenAndTheRestInTheReview() async throws {
+        let vault = MockVaultRepository()
+        let create = StopFixture()
+        let model = CredentialExchangeViewModel(vault: vault,
+            importer: PreviewFixture(entries: ["a", "b", "c"].map { .init(draft: draft($0), isDuplicate: false) }),
+            exporter: ExportFailureFixture(), create: create)
+        create.onCreate = { model.stopImport() }
+        model.receive(token: UUID())
+        await settle(model)
+        model.perform()
+        await settle(model)
+        XCTAssertEqual(create.count, 1)
+        XCTAssertEqual(model.preview?.entries.count, 2)
+        XCTAssertEqual(model.progress?.rows.map(\.state), [.done, .skipped, .skipped])
+        XCTAssertEqual(model.progress?.completed, 1)
+        XCTAssertTrue(model.isPresented)
+    }
+
+    func testAFinishedImportGoesHomeAndStillOffersToTrashThePlainFile() async throws {
+        let vault = MockVaultRepository()
+        let file = FileFixture(entries: [.init(draft: draft("From 1Password"), isDuplicate: false)])
+        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: []),
+            exporter: ExportFailureFixture(), create: CreateVaultItemUseCaseImpl(repository: vault), onePassword: file)
+        var wentHome = 0
+        let observation = model.importFinished.sink { wentHome += 1 }
+        let url = URL(fileURLWithPath: "/nonexistent/synthetic.1pux")
+        model.importOnePasswordFile(url)
+        await settle(model)
+        model.perform()
+        await settle(model)
+        withExtendedLifetime(observation) {}
+        XCTAssertEqual(wentHome, 1)
+        XCTAssertFalse(model.isPresented)
+        XCTAssertNil(model.completion, "Not before the sheet is gone")
+        model.sheetClosed()
+        let offered = try XCTUnwrap(model.completion?.file)
+        XCTAssertEqual(offered.url, url)
+        model.trashCompletedFile(offered)
+        for _ in 0..<100 where file.trashed.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(file.trashed, [url])
+    }
+
+    func testATransferThatArrivesWhileTheSheetClosesIsKept() async throws {
+        let model = CredentialExchangeViewModel(vault: MockVaultRepository(),
+            importer: PreviewFixture(entries: [.init(draft: draft("First"), isDuplicate: false)]),
+            exporter: ExportFailureFixture(), create: BulkCreateFixture())
+        model.receive(token: UUID())
+        await settle(model)
+        model.perform()
+        await settle(model)
+        XCTAssertFalse(model.isPresented)
+        model.receive(token: UUID())
+        model.sheetClosed()
+        await settle(model)
+        XCTAssertEqual(model.preview?.entries.count, 1)
+        XCTAssertTrue(model.isPresented)
+    }
+
+    func testPreviewShowsTheItemAsItWillBeSaved() async throws {
+        let (model, _, entry) = await replaceReview()
+        model.actions[entry.id] = .create
+        guard case .login(let created)? = model.previewedItem(for: entry)?.item.content else { return XCTFail("No login") }
+        XCTAssertEqual(created.password, "new")
+        model.actions[entry.id] = .overwrite(itemID: "mine")
+        model.setChosen([], for: entry)
+        let kept = try XCTUnwrap(model.previewedItem(for: entry)?.item)
+        XCTAssertEqual(kept.id, "mine")
+        guard case .login(let unchanged) = kept.content else { return XCTFail("No login") }
+        XCTAssertEqual(unchanged.password, "old", "Follows the choices made for each field")
     }
 
     func testOnlyNewItemsNeedADestinationCollection() async throws {
@@ -585,6 +807,17 @@ private final class PartialCreateFixture: CreateVaultItemUseCase {
         attempts += 1
         if attempts == 2 { throw CredentialExchangeError.unavailable }
         createdIDs.append(draft.id)
+        return VaultItem(draft)
+    }
+}
+
+@MainActor
+private final class StopFixture: CreateVaultItemUseCase {
+    var count = 0
+    var onCreate: () -> Void = {}
+    func execute(draft: DraftVaultItem) async throws -> VaultItem {
+        count += 1
+        onCreate()
         return VaultItem(draft)
     }
 }

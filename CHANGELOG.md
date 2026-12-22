@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Import: a progress view shows the whole import and every item, can be stopped, and returns to the first screen when
+  everything went well. Problems stay on screen until you have read them.
+- Import: Replace deletes the item you already have for good and puts the imported one in its place. The old item is
+  deleted only after the new one is complete, and links to it move along. Shared items are never replaced.
+- Import: the preview shows an item in the same detail view it will have in your vault.
+- iPhone and iPad: with Never lock on, the app switcher shows the open vault instead of a cover.
 - New app icon: a vault with a keyhole. The Safari toolbar shows the same shape.
 - Import: a duplicate can overwrite the item you already have, one by one or all at once. Every item has a
   preview that lists each difference, and you choose field by field what is overwritten. Nothing is removed unless

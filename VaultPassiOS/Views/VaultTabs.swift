@@ -45,6 +45,7 @@ struct VaultTabs: View {
                       coordinator.path(.home).wrappedValue.isEmpty, coordinator.tab == .home else { return }
                 coordinator.push(.list(.verificationCodes))
             }
+            .task { if UITestFixtures.receivesImport { coordinator.container.credentialExchange.receive(token: UUID()) } }
             // `--ui-test-open-item <id>`: open one sample item to look at its layout.
             .task {
                 let arguments = CommandLine.arguments
@@ -75,6 +76,7 @@ struct VaultTabs: View {
                 coordinator.showsCreateSend = false
                 vault.clearSends()
             }
+            .onReceive(coordinator.container.credentialExchange.importFinished) { coordinator.showHome() }
             .onReceive(NotificationCenter.default.publisher(for: .vaultDidLock)) { _ in
                 vault.clear()
                 coordinator.vaultClosed()

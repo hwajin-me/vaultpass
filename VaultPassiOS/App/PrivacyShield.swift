@@ -14,6 +14,10 @@ final class PrivacyShield {
     /// off by default). On, the app switcher's snapshot shows the vault as it was left.
     nonisolated static let showsContentKey = "privacy.showInAppSwitcher"
 
+    /// Whether an open vault is covered. "Never lock" leaves the vault open to whoever holds the
+    /// device, so a cover would protect nothing there and only hide what the user left on screen.
+    nonisolated static func coversOpenVault(neverLocks: Bool, showsContent: Bool) -> Bool { !neverLocks && !showsContent }
+
     /// Whether there is something to hide (an open vault).
     var isNeeded: () -> Bool = { false }
     /// Runs the auto-lock check; true when it locked the vault.

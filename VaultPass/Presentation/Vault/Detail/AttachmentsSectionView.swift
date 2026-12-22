@@ -20,6 +20,7 @@ import UniformTypeIdentifiers
 /// before the ViewModels from tasks 6 and 7 are wired up.
 struct AttachmentsSectionView: View {
     @Environment(\.vaultReadOnly) private var readOnly
+    @Environment(\.isItemPreview) private var isItemPreview
 
     let attachments: [Attachment]
 
@@ -55,7 +56,7 @@ struct AttachmentsSectionView: View {
             Group {
                 // No "No attachments" row: the Add button alone says it.
                 attachmentRows
-                addButton
+                if !isItemPreview { addButton }
                 if let dropProblem { dropProblemRow(dropProblem) }
             }
         }

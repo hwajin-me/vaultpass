@@ -107,6 +107,12 @@ final class VaultCoordinator {
         if away < 0 || away >= (timeout.isFinite ? max(1, timeout) : SecretDisplay.revealTimeoutSeconds) { vault.verifiedItemID = nil }
     }
 
+    /// The first screen of the Home tab.
+    func showHome() {
+        paths[.home] = []
+        tab = .home
+    }
+
     func vaultClosed() {
         codeTask?.cancel()
         afterVerification = nil

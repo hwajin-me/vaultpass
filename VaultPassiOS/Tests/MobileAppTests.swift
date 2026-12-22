@@ -23,6 +23,12 @@ final class MobileLifetimeTests: XCTestCase {
         XCTAssertFalse(MobileLifetime.shouldLockForDevice(LockTriggers(screenLock: false), protectedDataAvailable: false))
     }
 
+    func testAnOpenVaultThatNeverLocksIsNotCoveredInTheAppSwitcher() {
+        XCTAssertFalse(PrivacyShield.coversOpenVault(neverLocks: true, showsContent: false))
+        XCTAssertFalse(PrivacyShield.coversOpenVault(neverLocks: false, showsContent: true))
+        XCTAssertTrue(PrivacyShield.coversOpenVault(neverLocks: false, showsContent: false))
+    }
+
     func testNeverIsNeverByTimeAlone() {
         XCTAssertFalse(mustLock(0, after: 1_000_000))
     }

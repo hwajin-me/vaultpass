@@ -195,11 +195,15 @@ final class AppContainer: ObservableObject {
         deleteAttachment = DeleteAttachmentUseCaseImpl(repository: attachments)
         let exchangeService: any CredentialExchangeService = isolated
             ? FixtureCredentialExchange() : CredentialExchangeServiceImpl(vault: vault)
+        var importCreate: any CreateVaultItemUseCase = createVaultItemUseCase
+        #if DEBUG
+        if isolated, UITestFixtures.receivesImport { importCreate = FixtureImportCreate() }
+        #endif
         credentialExchange = CredentialExchangeViewModel(
             vault: vault,
             importer: ImportCredentialsUseCaseImpl(service: exchangeService, vault: vault),
             exporter: ExportCredentialsUseCaseImpl(service: exchangeService, vault: vault),
-            create: createVaultItemUseCase,
+            create: importCreate,
             history: CredentialTransferHistoryStoreImpl(directory: stores.directory),
             destination: { [weak auth] in
                 guard let account = auth?.storedAccount() else { return nil }

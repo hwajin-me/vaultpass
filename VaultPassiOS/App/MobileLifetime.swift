@@ -38,8 +38,11 @@ final class MobileLifetime: ObservableObject {
         // the Face ID prompt deactivates the scene and the cover would flash behind it.
         shield.isNeeded = { [weak root] in
             guard let root else { return false }
-            // The app switcher opt-out shows the open vault only; sign-in stays covered.
-            if root.isVaultUnlocked { return !AppDefaults.store.bool(forKey: PrivacyShield.showsContentKey) }
+            // "Never lock" and the app switcher opt-out show the open vault only; sign-in stays covered.
+            if root.isVaultUnlocked {
+                return PrivacyShield.coversOpenVault(neverLocks: root.neverLocks,
+                                                     showsContent: AppDefaults.store.bool(forKey: PrivacyShield.showsContentKey))
+            }
             if case .unlock = root.screen { return false }
             return true
         }

@@ -170,12 +170,16 @@ nonisolated enum CredentialImportReview {
         func files(_ name: String, _ files: [String]) -> [String] { [name] + files.sorted() }
         var documents = Set(existing.filter { !$0.attachments.isEmpty }.map { files($0.name, $0.attachments.map(\.fileName)) })
         var storedPasskeys = Set<CredentialImportIdentity.Key>()
+        var passkeyHolders: [CredentialImportIdentity.Key: Set<String>] = [:]
         var logins: [CredentialImportIdentity.Key: VaultItem] = [:]
         var targets = OverwriteTargets()
         for item in existing {
             let keys = CredentialImportIdentity.keys(item.content)
             identities.formUnion(keys)
-            storedPasskeys.formUnion(keys.filter { $0.host.hasPrefix("passkey:") })
+            for key in keys where key.host.hasPrefix("passkey:") {
+                storedPasskeys.insert(key)
+                passkeyHolders[key, default: []].insert(item.id)
+            }
             signatures.insert(CredentialImportIdentity.signature(name: item.name, content: item.content))
             targets.add(item, collections: collections)
             guard !item.isDeleted, item.canEdit(in: collections), item.content.updateContext != nil,
@@ -190,8 +194,16 @@ nonisolated enum CredentialImportReview {
         for original in batch.drafts {
             var draft = original
             var origin = origins[draft.id] ?? CredentialImportOrigin()
+            var replacements: [String: DraftVaultItem] = [:]
             let removed = stripPasskeys(&draft) { storedPasskeys.contains(passkeyKey($0)) }
             if removed > 0 {
+                let holders = passkeyKeys(original).reduce(into: Set<String>()) { $0.formUnion(passkeyHolders[$1] ?? []) }
+                for holder in holders {
+                    var replacement = original
+                    // Kept even when another item holds it too: that one may be replaced as well.
+                    _ = stripPasskeys(&replacement) { passkeyHolders[passkeyKey($0)]?.contains(holder) == false }
+                    replacements[holder] = replacement
+                }
                 origin.passkeyCount -= removed
                 pending.append(.init(title: draft.name, reason: "\(removed) passkey(s) already in your vault; not imported again"))
             }
@@ -207,6 +219,7 @@ nonisolated enum CredentialImportReview {
             identities.formUnion(keys)
             var entry = CredentialImportEntry(draft: draft, isDuplicate: duplicate, origin: origin)
             entry.overwriteTargets = targets.matching(item)
+            entry.replacementDrafts = replacements
             if origin.passkeyCount > 0, case .login(let login) = item.content {
                 let target = CredentialImportIdentity.keys(urls: login.uris.map(\.uri), username: login.username)
                     .lazy.compactMap { logins[$0] }.first
@@ -300,6 +313,10 @@ nonisolated enum CredentialImportReview {
     nonisolated private static func passkeyKey(_ credential: CryptoKitPasskeyCredential) -> CredentialImportIdentity.Key {
         // Same form as `CredentialImportIdentity.keys` uses for stored passkeys.
         .init(host: "passkey:" + credential.rpId.lowercased(), username: credential.credentialId.base64EncodedString())
+    }
+
+    nonisolated private static func passkeyKeys(_ draft: DraftVaultItem) -> [CredentialImportIdentity.Key] {
+        (draft.updateContext?.state as? ImportedPasskeys)?.credentials.map(passkeyKey) ?? []
     }
 
     /// Removes received passkeys matching `drop` from a draft, keeping its summaries in step.

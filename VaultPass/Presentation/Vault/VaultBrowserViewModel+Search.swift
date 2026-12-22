@@ -33,6 +33,14 @@ extension VaultBrowserViewModel {
         searchQuery = ""
     }
 
+    /// The first screen: All Items, without a search or an open item.
+    func showHome() {
+        deactivateGlobalSearch(restoreSelection: false)
+        searchQuery = ""
+        itemSelection = nil
+        if sidebarSelection == .allItems { refreshItems() } else { sidebarSelection = .allItems }
+    }
+
     // MARK: - Empty list recovery
 
     /// The sidebar scope a search is limited to, named for the empty state ("Work", "Login");

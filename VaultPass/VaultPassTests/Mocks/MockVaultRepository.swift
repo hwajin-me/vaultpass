@@ -194,6 +194,8 @@ final class MockVaultRepository: VaultRepository {
 
     // MARK: - create(_:) stubbing
 
+    /// Keeps created items, and deletes for good only from the Trash, as the real repository does.
+    var storesCreations = false
     var stubbedCreateResult: VaultItem?
     var stubbedCreateError: Error?
     private(set) var createCallCount: Int = 0
@@ -204,7 +206,9 @@ final class MockVaultRepository: VaultRepository {
         lastCreatedDraft = draft
         if let error = stubbedCreateError { throw error }
         guard let result = stubbedCreateResult else {
-            return VaultItem(draft)
+            let item = VaultItem(draft)
+            if storesCreations { populatedItems.append(item) }
+            return item
         }
         return result
     }
@@ -219,6 +223,10 @@ final class MockVaultRepository: VaultRepository {
         deleteCallCount += 1
         lastDeletedId = id
         if let error = stubbedDeleteError { throw error }
+        if storesCreations, let index = populatedItems.firstIndex(where: { $0.id == id }) {
+            populatedItems[index] = populatedItems[index].with(isDeleted: true)
+            return
+        }
         populatedItems.removeAll { $0.id == id }
     }
 
@@ -232,6 +240,7 @@ final class MockVaultRepository: VaultRepository {
         permanentDeleteCallCount += 1
         lastPermanentDeletedId = id
         if let error = stubbedPermanentDeleteError { throw error }
+        if storesCreations, populatedItems.contains(where: { $0.id == id && !$0.isDeleted }) { throw VaultError.notInTrash }
         populatedItems.removeAll { $0.id == id }
     }
 

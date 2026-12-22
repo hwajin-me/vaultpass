@@ -41,6 +41,14 @@ struct VaultPassApp: App {
             browser?.refreshItems()
             browser?.refreshCounts()
         }
+        let browser = root.vaultBrowserVM
+        c.credentialExchange.previewServices = .init(faviconLoader: c.faviconLoader,
+            loadMetadataIcon: { [loader = c.metadataIconLoader] in await loader.load($0) },
+            makeEditViewModel: { [unowned c] in
+                c.makeItemEditViewModel(for: $0, folders: browser.folders, organizations: browser.organizations, collections: browser.collections)
+            },
+            makeCodesViewModel: { [unowned c] in c.makeTOTPCodesViewModel() },
+            copy: { [weak browser] in browser?.copy($0) })
     }
 
     var body: some Scene {
@@ -55,6 +63,7 @@ struct VaultPassApp: App {
                     // Sheets of the real account belong to its own screens, never over the demo.
                     rootView.environment(\.enterDemo, { showingDemo = true })
                         .modifier(CredentialExchangePresentation(viewModel: container.credentialExchange))
+                        .onReceive(container.credentialExchange.importFinished) { rootVM.vaultBrowserVM.showHome() }
                         .modifier(SafariSavePresentation(saves: container.safariSaves))
                         .modifier(SecurityPromptPresentation(prompts: container.securityPrompts))
                 }

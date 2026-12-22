@@ -115,6 +115,9 @@ nonisolated struct CredentialImportEntry: Identifiable {
     /// Existing items this one may overwrite, best match first: a login for the same site and
     /// username, a card with the same number, any other item of the same kind and name.
     var overwriteTargets: [CredentialImportTarget] = []
+    /// By existing item ID: the draft for replacing that item. It keeps the passkeys that `draft`
+    /// lacks because that item already holds them; they would otherwise be deleted with it.
+    var replacementDrafts: [String: DraftVaultItem] = [:]
     /// The same source item was received before; see `CredentialTransferPlanner.links`.
     var prior: CredentialTransferLink?
 

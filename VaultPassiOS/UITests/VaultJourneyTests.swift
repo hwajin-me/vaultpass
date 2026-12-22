@@ -537,6 +537,36 @@ final class VaultJourneyTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Import"].waitForNonExistence(timeout: 5))
     }
 
+    func testImportPreviewsAnItemShowsProgressAndReturnsHome() {
+        launch("--ui-test-vault", "--ui-test-import")
+        let preview = app.buttons["Preview Imported Site 1"].firstMatch
+        expect(app.navigationBars["Import"], "Import review")
+        for _ in 0..<6 where !preview.isHittable { app.swipeUp() }
+        expect(preview, "Preview button")
+        shoot("import-review")
+        preview.tap()
+        expect(app.staticTexts["detail.name"].firstMatch, "The item's own detail view")
+        XCTAssertTrue(app.staticTexts["sample@example.com"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["sample-1"].exists, "The password stays hidden until revealed")
+        XCTAssertFalse(app.buttons["Add Attachment"].exists, "Nothing can be added to an item that is not saved yet")
+        shoot("import-preview")
+        app.buttons["import.preview.done"].firstMatch.tap()
+        let destination = app.switches["import.destination"].firstMatch
+        for _ in 0..<6 where !destination.isHittable { app.swipeDown() }
+        if destination.exists { destination.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+        let start = app.buttons["import.confirm"].firstMatch
+        expect(start, "Import button")
+        start.tap()
+        expect(app.progressIndicators["import.progress"].firstMatch, "Overall progress")
+        shoot("import-progress")
+        let done = app.alerts["Import"]
+        XCTAssertTrue(done.waitForExistence(timeout: 30), "The result is told at home")
+        XCTAssertFalse(app.navigationBars["Import"].exists)
+        shoot("import-finished")
+        done.buttons["OK"].tap()
+        XCTAssertTrue(app.tabBars.buttons["Home"].isSelected)
+    }
+
     func testNewItemSettingsGeneratorAndSecurity() {
         launch("--ui-test-vault")
         let home = app.tabBars.buttons["Home"]

@@ -22,6 +22,12 @@ struct VaultPassMobileApp: App {
             browser?.refreshItems()
             browser?.refreshCounts()
         }
+        let browser = root.vaultBrowserVM
+        container.credentialExchange.previewServices = .init(faviconLoader: container.faviconLoader,
+            loadMetadataIcon: { [loader = container.metadataIconLoader] in await loader.load($0) },
+            makeEditViewModel: { [unowned container] in container.makeItemEditViewModel(for: $0, browser: browser) },
+            makeCodesViewModel: { [unowned container] in container.makeTOTPCodesViewModel() },
+            copy: { [weak browser] in browser?.copy($0) })
         _container = StateObject(wrappedValue: container)
         _root = StateObject(wrappedValue: root)
         _lifetime = StateObject(wrappedValue: MobileLifetime(container: container, root: root))

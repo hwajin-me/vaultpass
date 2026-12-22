@@ -351,8 +351,40 @@ nonisolated struct FixtureCredentialIdentities: CredentialIdentityStore {
 /// Apple Passwords import, export and two-way sync would write fixture items into the user's
 /// real Passwords app, so they fail with a message instead.
 final class FixtureCredentialExchange: CredentialExchangeService {
-    func receive(token: UUID) async throws -> CredentialImportBatch { throw FixtureRunError.unavailable }
+    func receive(token: UUID) async throws -> CredentialImportBatch {
+        #if DEBUG
+        if UITestFixtures.receivesImport { return UITestFixtures.importBatch }
+        #endif
+        throw FixtureRunError.unavailable
+    }
     func send(items: [VaultItem], expectedGeneration: UInt64) async throws -> CredentialExportSummary {
         throw FixtureRunError.unavailable
     }
 }
+
+#if DEBUG
+extension UITestFixtures {
+    /// With `--ui-test-import`, another app hands over a few made-up items at launch.
+    static var receivesImport: Bool { isEnabled && CommandLine.arguments.contains("--ui-test-import") }
+
+    static var importBatch: CredentialImportBatch {
+        let items = (1...12).map { index in
+            VaultItem(id: "import-\(index)", name: "Imported Site \(index)", isFavorite: false, isDeleted: false,
+                      creationDate: Date(), revisionDate: Date(),
+                      content: .login(LoginContent(username: "sample@example.com", password: "sample-\(index)",
+                                                   uris: [LoginURI(uri: "https://import\(index).example", matchType: nil)],
+                                                   totp: nil, notes: "From another app", customFields: [])))
+        }
+        return CredentialImportBatch(drafts: items.map { DraftVaultItem($0) }, pending: [])
+    }
+}
+
+/// Accepts new items without a server, slowly enough to see the progress.
+@MainActor
+final class FixtureImportCreate: CreateVaultItemUseCase {
+    func execute(draft: DraftVaultItem) async throws -> VaultItem {
+        try await Task.sleep(for: .milliseconds(250))
+        return VaultItem(draft)
+    }
+}
+#endif

@@ -33,7 +33,8 @@ struct CredentialExchangeView: View {
                         ContentUnavailableView("Apple Passwords Sync Unavailable", systemImage: "key.icloud",
                                                description: Text("Open Import & Export from the VaultPass window to sync with Apple Passwords."))
                     }
-                case .importing: importReview
+                case .importing:
+                    if let progress = viewModel.progress { CredentialImportProgressView(progress: progress) } else { importReview }
                 case .exporting: exportSelection
                 }
             }
@@ -42,7 +43,7 @@ struct CredentialExchangeView: View {
             .toolbar { toolbar }
         }
         .frame(minWidth: ControlMetrics.exchangeMinWidth, minHeight: ControlMetrics.exchangeMinHeight)
-        .interactiveDismissDisabled(viewModel.busy)
+        .interactiveDismissDisabled(viewModel.busy || viewModel.progress != nil)
         .confirmationDialog("Add passkeys to existing logins?", isPresented: $viewModel.confirmingPasskeyMerge) {
             Button("Add Passkeys") { viewModel.confirmPasskeyMerge() }
             Button("Cancel", role: .cancel) {}
@@ -56,7 +57,6 @@ struct CredentialExchangeView: View {
         .onChange(of: viewModel.message) { _, message in
             if let message { AccessibilityNotification.Announcement(message).post() }
         }
-        .onDisappear { viewModel.clear() }
     }
 
     private var title: String {
@@ -75,6 +75,29 @@ struct CredentialExchangeView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        if let progress = viewModel.progress { progressToolbar(progress) } else { standardToolbar }
+    }
+
+    /// While it runs the import can only be stopped; its result leads back to the rest or home.
+    @ToolbarContentBuilder
+    private func progressToolbar(_ progress: CredentialImportProgress) -> some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            if viewModel.busy {
+                Button("Stop") { viewModel.stopImport() }.disabled(!progress.canStop)
+                    .help("Stop after the item being imported; what was imported stays")
+            } else if viewModel.preview?.entries.isEmpty == false {
+                Button("Back to Review") { viewModel.returnToReview() }
+            }
+        }
+        if !viewModel.busy {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done") { viewModel.finishImport() }.keyboardShortcut(.defaultAction).accessibilityIdentifier("import.finish")
+            }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var standardToolbar: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
             if viewModel.message != nil || viewModel.mode == .hub || viewModel.mode == .history || viewModel.mode == .vaultExport {
                 Button("Done") { viewModel.clear(); dismiss() }.keyboardShortcut(.defaultAction)
@@ -99,16 +122,9 @@ struct CredentialExchangeView: View {
     }
 
     @ViewBuilder private var progress: some View {
-        if viewModel.busy {
-            if viewModel.total > 0 {
-                ProgressView(value: Double(viewModel.completed), total: Double(viewModel.total))
-                    .accessibilityLabel("Import progress")
-            }
+        if viewModel.busy, viewModel.progress == nil {
             ProgressView(viewModel.mode == .exporting ? "Waiting for macOS approval…" : "Working…")
                 .accessibilityLabel("Credential transfer in progress")
-            if viewModel.mode == .importing, viewModel.total > 0 {
-                Text("Imported \(viewModel.completed) items").font(Typography.utility)
-            }
         }
     }
 

@@ -120,6 +120,7 @@ struct ItemDetailView: View {
 
     @State private var arrangesLayout = false
     @Environment(\.isReviewDemo) private var isReviewDemo
+    @Environment(\.isItemPreview) private var isItemPreview
 
     var body: some View {
         if let item {
@@ -390,7 +391,7 @@ struct ItemDetailView: View {
             .lineLimit(1)
             .accessibilityElement(children: .combine)
             Spacer(minLength: Spacing.headerGap)
-            if ItemArrangement.shared.canEdit {
+            if ItemArrangement.shared.canEdit, !isItemPreview {
                 Button("Change Order…", systemImage: "arrow.up.arrow.down") { arrangesLayout = true }
                     .buttonStyle(.borderless)
                     .font(Typography.utility)
@@ -675,7 +676,7 @@ struct ItemDetailView: View {
         case .related: relatedItemsSection(for: item)
         case .attachments:
             if let attachmentError { InlineNotice(message: attachmentError, isError: true) }
-            attachmentsSection(for: item)
+            if !isItemPreview || !item.attachments.isEmpty { attachmentsSection(for: item) }
         case .history:
             ItemHistorySection(item: item, hasChangeHistory: itemHistory != nil,
                                onShowPasswordHistory: { openPasswordHistory(for: item) },
@@ -694,7 +695,7 @@ struct ItemDetailView: View {
             onAttachmentsChanged?()
         }, faviconLoader: faviconLoader, signInRow: part == .main ? signInRow(for: item) : nil,
             signInTargets: { signInTargets(provider: $0, account: $1, for: item) }, openItem: onSelectRelated,
-            offersPasskeySetup: part == .main && !isReviewDemo && PasskeySetupOffer.website(for: l) != nil,
+            offersPasskeySetup: part == .main && !isReviewDemo && !isItemPreview && PasskeySetupOffer.website(for: l) != nil,
             parts: [part])
         case .card(let c):       CardDetailView(item: item, card: c, onCopy: onCopy, parts: [part])
         case .identity(let i):   IdentityDetailView(item: item, identity: i, onCopy: onCopy, parts: [part])

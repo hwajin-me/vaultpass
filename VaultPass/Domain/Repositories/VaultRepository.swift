@@ -94,8 +94,15 @@ protocol VaultRepository: AnyObject, Sendable {
     /// Soft-deletes the item with `id` by calling `PUT /ciphers/{id}/delete`.
     func deleteItem(id: String) async throws
 
+    /// Like `deleteItem(id:)`, but refuses with `VaultError.revisionConflict` when the item is no longer at
+    /// `expectedRevision`. Checked while no other edit of the item can run.
+    func deleteItem(id: String, expectedRevision: Date) async throws
+
     /// Permanently removes the trashed item with `id` by calling `DELETE /ciphers/{id}`.
     func permanentDeleteItem(id: String) async throws
+
+    /// Like `permanentDeleteItem(id:)`, with the revision check of `deleteItem(id:expectedRevision:)`.
+    func permanentDeleteItem(id: String, expectedRevision: Date) async throws
 
     /// Permanently removes an item that could not be decrypted (so it is not in the vault and
     /// cannot go to Trash) by calling `DELETE /ciphers/{id}`. Refuses a readable item.
@@ -234,5 +241,17 @@ extension VaultRepository {
         let activeIDs = Set(active.map(\.id))
         // De-duplicated so a store that lists archived items in both never doubles them.
         return active + (try await items(for: .archive)).filter { !activeIDs.contains($0.id) }
+    }
+}
+
+extension VaultRepository {
+    func deleteItem(id: String, expectedRevision: Date) async throws {
+        guard try await itemDetail(id: id).revisionDate == expectedRevision else { throw VaultError.revisionConflict }
+        try await deleteItem(id: id)
+    }
+
+    func permanentDeleteItem(id: String, expectedRevision: Date) async throws {
+        guard try await itemDetail(id: id).revisionDate == expectedRevision else { throw VaultError.revisionConflict }
+        try await permanentDeleteItem(id: id)
     }
 }

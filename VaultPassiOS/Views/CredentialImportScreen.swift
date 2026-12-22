@@ -5,9 +5,10 @@ struct CredentialImportPresentation: ViewModifier {
     @ObservedObject var model: CredentialExchangeViewModel
 
     func body(content: Content) -> some View {
-        content.sheet(isPresented: $model.isPresented, onDismiss: { model.clear() }) {
+        content.sheet(isPresented: $model.isPresented, onDismiss: { model.sheetClosed() }) {
             CredentialImportScreen(model: model)
         }
+        .modifier(CredentialImportCompletionAlert(model: model))
     }
 }
 
@@ -21,29 +22,23 @@ struct CredentialImportScreen: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                if let error = model.errorMessage { Section { InlineNotice(message: error, isError: true) } }
-                if let message = model.message { Section { InlineNotice(message: message, isError: false) } }
-                if let notice = model.historyNotice { Section { InlineNotice(message: notice, isError: true) } }
-                if model.needsMasterPassword, previewed == nil {
-                    Section {
-                        MasterPasswordPrompt(count: model.protectedTargetCount, error: model.masterPasswordError, busy: model.busy,
-                            verify: { model.verifyMasterPasswordAndSend($0) }, cancel: { model.cancelMasterPassword() },
-                            text: "\(model.protectedTargetCount) selected existing items ask for your master password before they are changed.",
-                            actionTitle: "Verify and Import")
-                    }
-                }
-                if let preview = model.preview {
-                    review(preview)
-                } else if model.busy {
-                    Section { ProgressView("Receiving…") }
-                } else {
-                    instructions
-                }
+            Group {
+                if let progress = model.progress { running(progress) } else { form }
             }
             .navigationTitle("Import")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let progress = model.progress {
+                    ToolbarItem(placement: .cancellationAction) {
+                        if model.busy { Button("Stop") { model.stopImport() }.disabled(!progress.canStop) }
+                        else if model.preview?.entries.isEmpty == false { Button("Back to Review") { model.returnToReview() } }
+                    }
+                    if !model.busy {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { model.finishImport() }.accessibilityIdentifier("import.finish")
+                        }
+                    }
+                } else {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(model.preview == nil || model.message != nil ? "Close" : "Cancel") { dismiss() }
                 }
@@ -54,14 +49,50 @@ struct CredentialImportScreen: View {
                             .accessibilityIdentifier("import.confirm")
                     }
                 }
+                }
             }
             .modifier(CredentialImportOverwriteConfirmation(model: model))
             .sheet(item: $previewed) { CredentialImportPreviewView(model: model, entry: $0) }
-            .interactiveDismissDisabled(model.busy || model.preview?.entries.isEmpty == false)
+            .interactiveDismissDisabled(model.busy || model.progress != nil || model.preview?.entries.isEmpty == false)
             .confirmationDialog("Add passkeys to existing logins?", isPresented: $model.confirmingPasskeyMerge, titleVisibility: .visible) {
                 Button("Add Passkeys") { model.confirmPasskeyMerge() }
                 Button("Cancel", role: .cancel) {}
             } message: { Text("The selected passkeys are added to logins you already have. Nothing else in those logins changes.") }
+        }
+    }
+
+    private var form: some View {
+        Form {
+            if let error = model.errorMessage { Section { InlineNotice(message: error, isError: true) } }
+            if let message = model.message { Section { InlineNotice(message: message, isError: false) } }
+            if let notice = model.historyNotice { Section { InlineNotice(message: notice, isError: true) } }
+            if model.needsMasterPassword, previewed == nil {
+                Section {
+                    MasterPasswordPrompt(count: model.protectedTargetCount, error: model.masterPasswordError, busy: model.busy,
+                        verify: { model.verifyMasterPasswordAndSend($0) }, cancel: { model.cancelMasterPassword() },
+                        text: "\(model.protectedTargetCount) selected existing items ask for your master password before they are changed.",
+                        actionTitle: "Verify and Import")
+                }
+            }
+            if let preview = model.preview {
+                review(preview)
+            } else if model.busy {
+                Section { ProgressView("Receiving…") }
+            } else {
+                instructions
+            }
+        }
+    }
+
+    private func running(_ progress: CredentialImportProgress) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.headerGap) {
+            Group {
+                if let error = model.errorMessage { InlineNotice(message: error, isError: true) }
+                if let message = model.message { InlineNotice(message: message, isError: false) }
+                if let notice = model.historyNotice { InlineNotice(message: notice, isError: true) }
+            }
+            .padding(.horizontal, Spacing.pageMargin)
+            CredentialImportProgressView(progress: progress)
         }
     }
 
@@ -105,9 +136,6 @@ struct CredentialImportScreen: View {
                         .disabled(model.busy)
                 }
             }
-        }
-        if model.busy {
-            Section { ProgressView("Importing…", value: Double(model.completed), total: Double(max(model.total, 1))) }
         }
         if let kept = preview.notConvertedDescription { Section("Kept as data") { Text(kept) } }
         if preview.passkeysNeedingTransfer > 0 {

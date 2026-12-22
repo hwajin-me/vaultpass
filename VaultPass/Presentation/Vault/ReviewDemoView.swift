@@ -3,6 +3,8 @@ import SwiftUI
 
 extension EnvironmentValues {
     @Entry var isReviewDemo = false
+    /// The item shown is not in the vault yet (import preview): nothing can be added to it.
+    @Entry var isItemPreview = false
 }
 
 extension EnvironmentValues {

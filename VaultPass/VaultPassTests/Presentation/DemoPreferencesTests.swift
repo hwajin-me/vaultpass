@@ -48,7 +48,8 @@ final class DemoPreferencesTests: XCTestCase {
         try XCTUnwrap(probe.width).wrappedValue = 500
         XCTAssertEqual(demo.string(forKey: sortKey), otherSort.rawValue)
         XCTAssertEqual(demo.double(forKey: widthKey), 500)
-        XCTAssertNil(AppDefaults.store.object(forKey: sortKey))
+        // Not `nil`: test processes that run side by side share this store and may save the default.
+        XCTAssertNotEqual(AppDefaults.store.string(forKey: sortKey), otherSort.rawValue)
         XCTAssertEqual(AppDefaults.store.double(forKey: widthKey), 300)
         withExtendedLifetime(view) {}
     }

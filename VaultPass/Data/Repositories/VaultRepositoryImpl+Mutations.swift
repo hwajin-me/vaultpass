@@ -309,13 +309,25 @@ extension VaultRepositoryImpl {
     /// - Security goal: no vault key material is needed — only the cipher ID is sent.
     ///   The access token (held by `VaultPassAPIClientImpl`) authorises the operation.
     /// - Bitwarden endpoint: `PUT /api/ciphers/{id}/delete` — moves the cipher to Trash.
-    func deleteItem(id: String) async throws {
+    func deleteItem(id: String) async throws { try await softDelete(id: id, expectedRevision: nil) }
+
+    func deleteItem(id: String, expectedRevision: Date) async throws {
+        try await softDelete(id: id, expectedRevision: expectedRevision)
+    }
+
+    private func softDelete(id: String, expectedRevision: Date?) async throws {
         let generation = sessionGeneration
         let lease = try await acquireItem(id, generation: generation)
         defer { releaseItem(lease) }
         guard generation == sessionGeneration else { throw VaultError.vaultLocked }
         try await accessState?.requireWritable()
-        guard let item = items.first(where: { $0.id == id }) else { return }
+        guard let item = items.first(where: { $0.id == id }) else {
+            // A caller that checks the revision needs to know what happened to the item.
+            if expectedRevision != nil { throw VaultError.itemNotFound(id) }
+            return
+        }
+        // Under the item's lease: no edit of this app can come between this check and the request.
+        if let expectedRevision, item.revisionDate != expectedRevision { throw VaultError.revisionConflict }
         guard item.canDelete(in: collectionStore) else { throw VaultError.readOnlyItem }
         try await apiClient.softDeleteCipher(id: id)
         guard generation == sessionGeneration else { throw VaultError.vaultLocked }
@@ -332,17 +344,28 @@ extension VaultRepositoryImpl {
     ///
     /// - Security goal: same as `deleteItem` — only the cipher ID is sent; no key material.
     /// - Bitwarden endpoint: `DELETE /api/ciphers/{id}` — permanently removes the cipher.
-    func permanentDeleteItem(id: String) async throws {
+    func permanentDeleteItem(id: String) async throws { try await deleteForGood(id: id, expectedRevision: nil) }
+
+    func permanentDeleteItem(id: String, expectedRevision: Date) async throws {
+        try await deleteForGood(id: id, expectedRevision: expectedRevision)
+    }
+
+    private func deleteForGood(id: String, expectedRevision: Date?) async throws {
         let generation = sessionGeneration
         let lease = try await acquireItem(id, generation: generation)
         defer { releaseItem(lease) }
         guard generation == sessionGeneration else { throw VaultError.vaultLocked }
         try await accessState?.requireWritable()
-        guard let item = items.first(where: { $0.id == id }) else { return }
+        guard let item = items.first(where: { $0.id == id }) else {
+            // A caller that checks the revision needs to know what happened to the item.
+            if expectedRevision != nil { throw VaultError.itemNotFound(id) }
+            return
+        }
         // Checked under the item's lease, so a restore (here or from a sync) that finished while
         // this call waited is seen: an active item is never deleted for good. The server would
         // accept it, as DELETE /ciphers/{id} also removes items outside Trash.
         guard item.isDeleted else { throw VaultError.notInTrash }
+        if let expectedRevision, item.revisionDate != expectedRevision { throw VaultError.revisionConflict }
         guard item.canDelete(in: collectionStore) else { throw VaultError.readOnlyItem }
         try await apiClient.permanentDeleteCipher(id: id)
         guard generation == sessionGeneration else { throw VaultError.vaultLocked }
