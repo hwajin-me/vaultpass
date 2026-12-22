@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New app icon: a vault with a keyhole. The Safari toolbar shows the same shape.
 - Import: a duplicate can overwrite the item you already have, one by one or all at once. Every item has a
   preview that lists each difference, and you choose field by field what is overwritten. Nothing is removed unless
   you ask for it, and an item that changed after the review is not overwritten.
