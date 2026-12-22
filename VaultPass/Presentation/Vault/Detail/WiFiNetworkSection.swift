@@ -90,16 +90,30 @@ struct WiFiNetworkSection: View {
         }
     }
 
+    /// The code's share of the available width: its white tile adds a twelfth on each side.
+    private static let largerQRShare: CGFloat = 6.0 / 7.0
+
     private var largerSheet: some View {
         VStack(spacing: Spacing.cardBottom) {
+            #if os(macOS)
             Text(network.ssid).font(Typography.sectionHeader).accessibilityAddTraits(.isHeader)
             if let qrImage {
                 qrCode(qrImage, side: ControlMetrics.compactSheetWidth)
             }
             Button("Done") { showLarger = false }
                 .keyboardShortcut(.defaultAction)
+            #else
+            if let qrImage {
+                // As large as the phone allows, margins included.
+                GeometryReader { area in
+                    let side = min(area.size.width, area.size.height) * Self.largerQRShare
+                    qrCode(qrImage, side: side).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            #endif
         }
         .padding(Spacing.pageMargin)
+        .sheetActions(title: network.ssid, cancel: EmptyView(), confirm: Button("Done") { showLarger = false })
     }
 
     /// On a white tile with a margin: scanners need the light border around the code, also in Dark Mode.

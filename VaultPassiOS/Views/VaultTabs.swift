@@ -54,7 +54,7 @@ struct VaultTabs: View {
                 coordinator.push(.item(arguments[flag + 1]))
                 // `--ui-test-edit`: also open its editor.
                 guard arguments.contains("--ui-test-edit") else { return }
-                for _ in 0..<30 {
+                for _ in 0..<150 {
                     try? await Task.sleep(for: .milliseconds(100))
                     if !vault.isReadOnly, let item = vault.metadataItems.first(where: { $0.id == arguments[flag + 1] }) {
                         coordinator.perform(.edit, on: item)

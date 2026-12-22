@@ -61,6 +61,17 @@ enum LoginPreference {
         return 0
     }
 
+    /// The field "Prefer on this site" stands for, so the form does not show it a second time
+    /// under Custom Fields. A number set by hand (10, -5) says more than the switch can: that
+    /// field stays visible, as "Login Priority".
+    static func managedIndex(_ fields: [DraftCustomField], configuration: FieldIntegrationSettings) -> Int? {
+        guard configuration.priority.isEnabled,
+              let found = LoginMatchRanking.priorityField(in: fields.map(\.customField),
+                                                          fieldNames: configuration.readNames(.priority)),
+              found.priority == 1 else { return nil }
+        return found.index
+    }
+
     static func isPreferred(_ fields: [DraftCustomField], configuration: FieldIntegrationSettings) -> Bool {
         priority(fields, configuration: configuration) > 0
     }

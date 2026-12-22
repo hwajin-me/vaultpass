@@ -83,7 +83,8 @@ final class VaultJourneyTests: XCTestCase {
         expect(edit, "Editor")
         edit.tap()
         let add = app.buttons["Add Website or App"].firstMatch
-        expect(add, "Add Website")
+        expect(app.navigationBars["Edit Item"], "Editor sheet")
+        reveal(add, "Add Website")
         // Native apps are added by their ID.
         let addApp = app.buttons["Add App for AutoFill…"].firstMatch
         expect(addApp, "Add App")
@@ -204,9 +205,12 @@ final class VaultJourneyTests: XCTestCase {
         expect(login, "Login choice")
         login.tap()
         let add = app.buttons["Add Field"].firstMatch
-        for _ in 0..<4 {
+        expect(app.navigationBars.buttons["Cancel"].firstMatch, "Editor")
+        for _ in 0..<12 {
             if add.exists && add.isHittable && add.frame.midY < app.frame.height * 0.85 { break }
-            app.swipeUp()
+            // From above the keyboard: a swipe that starts on it does not scroll the form.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
         }
         expect(add, "Add Field")
         add.tap()
@@ -565,6 +569,142 @@ final class VaultJourneyTests: XCTestCase {
         shoot("import-finished")
         done.buttons["OK"].tap()
         XCTAssertTrue(app.tabBars.buttons["Home"].isSelected)
+    }
+
+    /// Scrolls the editor until `element` can be tapped.
+    private func reveal(_ element: XCUIElement, _ what: String) {
+        for _ in 0..<12 where !(element.exists && element.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(element.isHittable, "\(what) cannot be reached")
+    }
+
+    /// Each choice of the login editor opens in its own titled sheet that can be closed.
+    func testLoginEditorPickers() {
+        launch("--ui-test-vault", "--ui-test-open-item", "alpha", "--ui-test-edit")
+        let generate = app.buttons["generator.button.trigger"].firstMatch
+        XCTAssertTrue(app.navigationBars.buttons["Cancel"].waitForExistence(timeout: 20), "Editor")
+        reveal(generate, "Password generator button")
+        generate.tap()
+        expect(app.navigationBars["Password Generator"], "Generator title")
+        shoot("edit-generator")
+        app.navigationBars["Password Generator"].buttons["Cancel"].tap()
+
+        let signIn = app.buttons["edit.signInWith"].firstMatch
+        reveal(signIn, "Sign in with")
+        shoot("edit-credentials")
+        signIn.tap()
+        expect(app.navigationBars["Sign in with"], "Sign in with title")
+        shoot("edit-sign-in-picker")
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("beta")
+        let beta = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Beta Mail'")).firstMatch
+        expect(beta, "Search result")
+        beta.tap()
+        XCTAssertTrue(signIn.waitForExistence(timeout: 10))
+        XCTAssertTrue((signIn.value as? String ?? "").contains("Beta Mail"), "Chosen login shows in the form")
+
+        let prefer = app.switches["Prefer on this site"].firstMatch
+        reveal(prefer, "Prefer on this site")
+        prefer.switches.firstMatch.tap()
+        XCTAssertEqual(prefer.value as? String, "1")
+        app.swipeUp()
+        shoot("edit-custom-fields")
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'vaultpass:' OR value CONTAINS 'vaultpass:'"))
+            .firstMatch.exists, "Internal field names must not show")
+
+        let change = app.buttons["Change Icon"].firstMatch
+        reveal(change, "Change Icon")
+        shoot("edit-metadata")
+        change.tap()
+        expect(app.navigationBars["Icon"], "Icon title")
+        shoot("edit-icon-symbols")
+        app.buttons["cart"].firstMatch.tap()
+        expect(app.buttons["Use Automatic Icon"].firstMatch, "Way back to the automatic icon")
+        app.buttons["Image"].firstMatch.tap()
+        expect(app.buttons["Choose from Photos"].firstMatch, "Photo library")
+        shoot("edit-icon-image")
+        app.navigationBars["Icon"].buttons["Done"].tap()
+
+        let related = app.buttons["edit.relatedItems"].firstMatch
+        reveal(related, "Related items")
+        related.tap()
+        expect(app.navigationBars["Related Items"], "Related Items title")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Beta Mail'")).firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Gamma No Seed'")).firstMatch.tap()
+        shoot("edit-related-picker")
+        app.navigationBars["Related Items"].buttons["Done"].tap()
+        expect(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Remove Beta Mail'")).firstMatch, "Related item in the form")
+        shoot("edit-related")
+        // Choosing an icon must not put back what was changed in the form before it.
+        for _ in 0..<8 where !(signIn.exists && signIn.isHittable) { app.swipeDown() }
+        XCTAssertTrue((signIn.value as? String ?? "").contains("Beta Mail"), "Sign in with survives the icon change")
+    }
+
+    /// "+82" typed into the phone field picks the country; both country lists are full sheets.
+    func testPhoneCountryAndCountryPickers() {
+        launch("--ui-test-vault", "--ui-test-detail-samples", "--ui-test-open-item", "home", "--ui-test-edit")
+        XCTAssertTrue(app.navigationBars.buttons["Cancel"].waitForExistence(timeout: 20), "Editor")
+        let code = app.buttons["edit.phoneCountry"].firstMatch
+        reveal(code, "Phone country")
+        shoot("edit-phone")
+        let phone = app.textFields.matching(NSPredicate(format: "placeholderValue == 'Phone number'")).firstMatch
+        phone.tap()
+        if let old = phone.value as? String, old != "Phone number" {
+            phone.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
+        }
+        phone.typeText("+81")
+        XCTAssertTrue((code.value as? String ?? "").contains("+81"), "Country chosen while typing: \(code.value ?? "")")
+        phone.typeText("9012345678")
+        XCTAssertEqual(phone.value as? String, "9012345678")
+        shoot("edit-phone-typed")
+        code.tap()
+        expect(app.navigationBars["Country Code"], "Country Code title")
+        shoot("edit-calling-codes")
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("82")
+        let korea = app.buttons.matching(NSPredicate(format: "label CONTAINS '+82'")).firstMatch
+        expect(korea, "Found by number")
+        korea.tap()
+        XCTAssertTrue(code.waitForExistence(timeout: 10))
+        XCTAssertTrue((code.value as? String ?? "").contains("+82"))
+        let country = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Country' AND NOT label CONTAINS 'code'")).firstMatch
+        reveal(country, "Country")
+        country.tap()
+        expect(app.navigationBars["Country"], "Country title")
+        shoot("edit-country")
+        app.navigationBars["Country"].buttons["Cancel"].tap()
+        expect(country, "Back in the form")
+    }
+
+    /// The Send editor fits the phone's width and keeps its actions in the navigation bar.
+    func testSendEditorFitsTheScreen() {
+        launch("--ui-test-vault")
+        expect(app.tabBars.buttons["Home"], "Home tab")
+        let sends = app.staticTexts["Sends"].firstMatch
+        for _ in 0..<6 where !(sends.exists && sends.isHittable) { app.swipeUp() }
+        sends.tap()
+        let new = app.buttons["New Send"].firstMatch
+        expect(new, "New Send")
+        new.tap()
+        let create = app.navigationBars.buttons["Create Send"]
+        expect(create, "Create Send in the navigation bar")
+        XCTAssertLessThanOrEqual(create.frame.maxX, app.frame.width)
+        shoot("edit-send")
+        app.navigationBars.buttons["Cancel"].firstMatch.tap()
+        expect(new, "Back in Sends")
+    }
+
+    func testOptionalDatesInTemplate() {
+        launch("--ui-test-vault", "--ui-test-detail-samples", "--ui-test-open-item", "software", "--ui-test-edit")
+        XCTAssertTrue(app.navigationBars.buttons["Cancel"].waitForExistence(timeout: 20), "Editor")
+        let clear = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Clear '")).firstMatch
+        let add = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Add ' AND label ENDSWITH 'Date'")).firstMatch
+        reveal(add, "Add date")
+        shoot("edit-dates-empty")
+        add.tap()
+        expect(clear, "Clear button once a date is set")
+        shoot("edit-dates-set")
     }
 
     func testNewItemSettingsGeneratorAndSecurity() {

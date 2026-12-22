@@ -66,7 +66,7 @@ final class SearchUITests: XCTestCase {
     func testLinkSearchFoldsBothSides() {
         let item = VaultItem(id: "1", name: "Ｃafé Login", isFavorite: false, isDeleted: false, creationDate: .now, revisionDate: .now,
                              content: .login(LoginContent(username: nil, password: nil, uris: [], totp: nil, notes: nil, customFields: [])))
-        XCTAssertEqual(ItemLinkSearch.matches("cafe log", in: [item], excluding: []).map(\.id), ["1"])
-        XCTAssertTrue(ItemLinkSearch.matches("cafe bank", in: [item], excluding: []).isEmpty)
+        XCTAssertEqual(PickerSearch.filter([.init(id: "a", options: ItemPickerOptions.options([item], excluding: []))], query: "cafe log").flatMap(\.options).map(\.id), ["item:1"])
+        XCTAssertTrue(PickerSearch.filter([.init(id: "a", options: ItemPickerOptions.options([item], excluding: []))], query: "cafe bank").isEmpty)
     }
 }

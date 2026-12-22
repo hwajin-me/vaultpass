@@ -584,7 +584,7 @@ nonisolated extension VaultSearchIndex {
                 where !markerNames.contains(field.name) {
                 let label = template.flatMap { template in
                     template.fields.first { template.prefix + $0.key == field.name }?.label
-                } ?? field.name
+                } ?? InternalFieldName.label(field.name, configuration: configuration)
                 add(.customField(label), label)
                 // Concealed values (`isConcealed`) stay out; booleans and linked fields carry no text.
                 if field.type == .text && !VaultConcealedSearch.isConcealed(field) {

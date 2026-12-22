@@ -79,4 +79,38 @@ final class ItemMetadataTests: XCTestCase {
         XCTAssertNil(provider.signInItemID)
     }
 
+
+    // MARK: Names of VaultPass's own fields
+
+    func testInternalFieldNamesReadAsWords() {
+        var settings = FieldIntegrationSettings()
+        XCTAssertEqual(InternalFieldName.label("vaultpass:priority", configuration: settings), "Login Priority")
+        XCTAssertEqual(InternalFieldName.label("prizm:related", configuration: settings), "Related Items")
+        XCTAssertEqual(InternalFieldName.label("vaultpass:some-new.thing", configuration: settings), "Some New Thing")
+        XCTAssertEqual(InternalFieldName.label("My field", configuration: settings), "My field")
+        settings.priority.isEnabled = false
+        XCTAssertEqual(InternalFieldName.label("vaultpass:priority", configuration: settings), "Login Priority",
+                       "also with the feature off")
+        for template in ItemTemplate.allCases {
+            for field in template.fields {
+                let label = InternalFieldName.label(template.prefix + field.key, configuration: settings)
+                XCTAssertEqual(label, field.label)
+                XCTAssertFalse(label.contains("vaultpass"), label)
+            }
+        }
+    }
+
+    @MainActor
+    func testPreferenceSwitchStandsForItsFieldOnlyWhenItSaysItAll() {
+        let settings = FieldIntegrationSettings()
+        func field(_ value: String) -> [DraftCustomField] {
+            [DraftCustomField(CustomField(name: "Note", value: "x", type: .text, linkedId: nil)),
+             DraftCustomField(CustomField(name: "vaultpass:priority", value: value, type: .text, linkedId: nil))]
+        }
+        XCTAssertEqual(LoginPreference.managedIndex(field("1"), configuration: settings), 1)
+        XCTAssertNil(LoginPreference.managedIndex(field("10"), configuration: settings), "a number set by hand stays editable")
+        var off = settings
+        off.priority.isEnabled = false
+        XCTAssertNil(LoginPreference.managedIndex(field("1"), configuration: off))
+    }
 }

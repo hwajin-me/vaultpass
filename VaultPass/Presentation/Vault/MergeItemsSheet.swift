@@ -15,7 +15,7 @@ struct MergeItemsSheet: View {
         case .success(let draft):
             Text(draft.name)
             ForEach(Array(draft.metadataFields.enumerated()), id: \.offset) { _, field in
-                Label(field.name, systemImage: field.type == .hidden ? "lock" : "text.alignleft")
+                Label(InternalFieldName.label(field.name), systemImage: field.type == .hidden ? "lock" : "text.alignleft")
             }
             if case .login(let login) = draft.content {
                 Text("\(login.uris.count) websites")

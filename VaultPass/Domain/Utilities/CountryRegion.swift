@@ -107,6 +107,18 @@ nonisolated enum CountryRegion {
         return result
     }
 
+    /// Every code, ordered by its localized name as the user's language sorts.
+    static func codesByName(locale: Locale = .current) -> [String] {
+        codes.map { (code: $0, name: name($0, locale: locale) ?? $0) }
+            .sorted { $0.name.compare($1.name, options: [.caseInsensitive, .diacriticInsensitive], range: nil, locale: locale) == .orderedAscending }
+            .map(\.code)
+    }
+
+    /// Other names a country is searched by: its code and its English name.
+    static func searchNames(_ code: String) -> [String] {
+        [code, name(code, locale: Locale(identifier: "en_US"))].compactMap { $0 }
+    }
+
     /// Codes whose code or name (in `locale` or English) contains every word of `query`.
     static func search(_ query: String, locale: Locale = .current) -> [String] {
         let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)

@@ -17,6 +17,13 @@ struct LoginEditForm: View {
     var name: Binding<String>? = nil
     /// New logins offer a generated password, like a browser's strong password suggestion.
     var isCreating = false
+    /// The vault's items, for "Sign in with".
+    var items: [VaultItem] = []
+    var itemID = ""
+    /// Whether the "Prefer on this site" switch stands for the priority field. Decided when the
+    /// form opens or the switch is used, not on every change: typing "10" into a visible
+    /// Login Priority field must not remove the field after the "1".
+    @State private var switchOwnsPreference: Bool?
     @Environment(\.oneTimeCodeQRDetector) private var qrDetector
     @Environment(\.oneTimeCodeGenerator) private var codeGenerator
     @Environment(\.randomnessProvider) private var randomness
@@ -44,6 +51,9 @@ struct LoginEditForm: View {
                         Button("Use Strong Password", systemImage: "key.viewfinder", action: suggestPassword)
                             .buttonStyle(.borderless)
                             .help("Fill in a password made with your generator settings")
+                    }
+                    if FieldIntegrations.current[.signIn].isEnabled {
+                        SignInWithField(fields: $draft.customFields, items: items, itemID: itemID)
                     }
                 }
 
@@ -123,7 +133,10 @@ struct LoginEditForm: View {
                         Text("The app's ID, such as com.example.app. AutoFill shows it, with Copy App ID, when an app has no saved login.")
                     }
                     if let preferred = LoginPreference.binding(for: $draft.customFields, configuration: FieldIntegrations.current) {
-                        Toggle("Prefer on this site", isOn: preferred)
+                        Toggle("Prefer on this site", isOn: Binding(get: { preferred.wrappedValue }, set: {
+                            switchOwnsPreference = true
+                            preferred.wrappedValue = $0
+                        }))
                             .font(Typography.fieldValue)
                             .help(LoginPreference.help)
                             .accessibilityHint(LoginPreference.help)
@@ -134,10 +147,20 @@ struct LoginEditForm: View {
                     OptionalEditFieldRow(label: "Notes", value: $draft.notes)
                 }
 
-                CustomFieldsEditSection(fields: $draft.customFields, linkTargets: LinkedFieldChoices.targets(for: .login), offersDirectory: true)
+                CustomFieldsEditSection(fields: $draft.customFields, linkTargets: LinkedFieldChoices.targets(for: .login), offersDirectory: true,
+                                        managedElsewhere: managedPreference)
             }
         }
+        .onAppear {
+            if switchOwnsPreference == nil { switchOwnsPreference = preferenceIndex != nil }
+        }
+    }
 
+    private var preferenceIndex: Int? {
+        LoginPreference.managedIndex(draft.customFields, configuration: FieldIntegrations.current)
+    }
+    private var managedPreference: Set<Int> {
+        switchOwnsPreference == true ? Set([preferenceIndex].compactMap { $0 }) : []
     }
 
     /// The first website's host, recorded by forwarding services with a new alias.

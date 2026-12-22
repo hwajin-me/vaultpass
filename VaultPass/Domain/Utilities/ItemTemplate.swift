@@ -440,6 +440,27 @@ nonisolated enum ItemTemplate: String, CaseIterable {
     }
 }
 
+/// Names of the custom fields VaultPass keeps its own data in ("vaultpass:priority"), as people
+/// should read them. The stored name is an implementation detail and is never shown.
+nonisolated enum InternalFieldName {
+    static func isInternal(_ name: String) -> Bool { LegacyNames.current(name).hasPrefix("vaultpass:") }
+
+    /// Any other name is returned unchanged.
+    static func label(_ name: String, configuration: FieldIntegrationSettings) -> String {
+        guard isInternal(name) else { return name }
+        if let feature = FieldIntegrationSettings.Feature.allCases.first(where: { configuration.ownedNames($0).contains(name) }) {
+            return feature.title
+        }
+        let current = LegacyNames.current(name)
+        for template in ItemTemplate.allCases {
+            if let field = template.fields.first(where: { template.prefix + $0.key == current }) { return field.label }
+        }
+        // A field of a newer version: its own words, without the prefix.
+        let words = current.dropFirst("vaultpass:".count).split { "-_.: ".contains($0) }
+        return words.isEmpty ? "VaultPass Field" : words.map(\.capitalized).joined(separator: " ")
+    }
+}
+
 nonisolated extension VaultItem {
     func template(configuration: FieldIntegrationSettings) -> ItemTemplate? {
         guard let template = ItemTemplate.parse(metadataFields, configuration: configuration) else { return nil }

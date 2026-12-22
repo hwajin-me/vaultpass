@@ -56,9 +56,9 @@ final class FieldIntegrationConsumersTests: XCTestCase {
         let before = note("n", [])
         let after = note("n", [text("vaultpass:template", "passport")])
         let offDeltas = ItemFieldDiff.deltas(from: before, to: after, configuration: off(.itemType))
-        XCTAssertTrue(offDeltas.contains { $0.label == "vaultpass:template" })
+        XCTAssertTrue(offDeltas.contains { $0.label == "Item Type" })
         let onDeltas = ItemFieldDiff.deltas(from: before, to: after, configuration: FieldIntegrationSettings())
-        XCTAssertFalse(onDeltas.contains { $0.label == "vaultpass:template" }, "the marker is not content while on")
+        XCTAssertFalse(onDeltas.contains { $0.label == "Item Type" }, "the marker is not content while on")
     }
 
     // MARK: - Expiry

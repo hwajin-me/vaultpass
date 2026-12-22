@@ -146,6 +146,11 @@ nonisolated enum AccessibilityID {
         static let deleteButton  = "edit.button.delete"
         /// The inline error banner shown on save failure.
         static let errorBanner   = "edit.errorBanner"
+        /// Open the item picker for "Sign in with" and "Related items".
+        static let signInWith    = "edit.signInWith"
+        static let relatedItems  = "edit.relatedItems"
+        /// Opens the calling-code picker of a phone field.
+        static let phoneCountry  = "edit.phoneCountry"
     }
 
     // MARK: - Trash (delete-restore-items)

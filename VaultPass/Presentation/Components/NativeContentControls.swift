@@ -254,7 +254,9 @@ struct LargeTypeView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.rowHorizontal) {
+            #if os(macOS)
             Text(title).font(Typography.sectionHeader).accessibilityAddTraits(.isHeader)
+            #endif
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: ControlMetrics.largeTypeCell), spacing: Spacing.small)],
                           spacing: Spacing.headerGap) {
@@ -274,15 +276,18 @@ struct LargeTypeView: View {
                     }
                 }
             }
+            #if os(macOS)
             HStack {
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
+            #endif
         }
         .padding(Spacing.pageMargin)
         #if os(macOS)
         .frame(minWidth: ControlMetrics.editorMinWidth, minHeight: ControlMetrics.compactSheetWidth)
         #endif
+        .sheetActions(title: title, cancel: EmptyView(), confirm: Button("Done") { dismiss() })
         .onChange(of: phase) { if phase != .active { dismiss() } }
         .onReceive(NotificationCenter.default.publisher(for: .vaultDidLock)) { _ in dismiss() }
         .onReceive(NotificationCenter.default.publisher(for: PlatformActivity.didResignActive)) { _ in dismiss() }

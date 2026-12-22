@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Password/passphrase generator popover.
-/// Receives a binding to write the generated value into the target field.
+/// Password/passphrase generator: the result first, then the options that shape it.
+/// A popover on macOS; on iOS a form that fills its sheet or screen, with "Use Password" kept
+/// in reach at the bottom. Receives a binding to write the generated value into.
 struct PasswordGeneratorView: View {
 
     @ObservedObject var viewModel: PasswordGeneratorViewModel
@@ -20,56 +21,99 @@ struct PasswordGeneratorView: View {
         visibleByDefault: AppDefaults.store.bool(forKey: SecretVisibility.defaultsKey))
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.pageMargin) {
-            // The result first, large, as 1Password and Apple Passwords show it; the options
-            // that shape it follow.
-            previewCard
-
-            Picker("Mode", selection: $viewModel.mode) {
-                Text("Password").tag(PasswordGeneratorConfig.Mode.password)
-                Text("Passphrase").tag(PasswordGeneratorConfig.Mode.passphrase)
+        layout
+            .onExitCommand { dismiss() }
+            // Restarts on a new value too, so each value gets the full reveal window.
+            .task(id: RevealKey(revealed: revealed, value: viewModel.generatedValue)) {
+                guard revealed,
+                      let delay = SecretVisibility.autoHideDelay(visibleByDefault: visibleByDefault, timeout: revealTimeout)
+                else { return }
+                do { try await Task.sleep(for: .seconds(delay)); revealed = false }
+                catch { /* Concealment timer cancelled when visibility changes. */ }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .accessibilityLabel("Mode")
-            .accessibilityIdentifier(AccessibilityID.Generator.modePicker)
-            // Says why some controls cannot go lower or be turned off.
-            if let notice = viewModel.policyNotice {
-                InlineNotice(message: notice)
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active { revealed = SecretVisibility.initiallyRevealed(visibleByDefault: visibleByDefault) }
             }
+    }
 
-            VStack(alignment: .leading, spacing: Spacing.rowHorizontal) {
+    @ViewBuilder private var layout: some View {
+        #if os(iOS)
+        Form {
+            Section { result }
+            Section {
+                modePicker
+                // Says why some controls cannot go lower or be turned off.
+                if let notice = viewModel.policyNotice { InlineNotice(message: notice) }
                 switch viewModel.mode {
-                case .password: passwordControls
-                case .passphrase: passphraseControls
+                case .password: lengthControls
+                case .passphrase: wordControls
+                }
+            }
+            Section(viewModel.mode == .password ? "Characters" : "Options") {
+                switch viewModel.mode {
+                case .password: characterToggles
+                case .passphrase: passphraseToggles
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if showsUseButton {
+                useButton
+                    .buttonStyle(.glassProminent)
+                    .controlSize(.large)
+                    .padding(.horizontal, Spacing.pageMargin)
+                    .padding(.bottom, Spacing.pageHeaderBottom)
+            }
+        }
+        #else
+        VStack(alignment: .leading, spacing: Spacing.pageMargin) {
+            result
+                .padding(Spacing.rowHorizontal)
+                .modifier(CardBackground())
+            modePicker
+            if let notice = viewModel.policyNotice { InlineNotice(message: notice) }
+            VStack(alignment: .leading, spacing: Spacing.headerGap) {
+                switch viewModel.mode {
+                case .password:
+                    lengthControls
+                    Divider()
+                    characterToggles
+                case .passphrase:
+                    wordControls
+                    Divider()
+                    passphraseToggles
                 }
             }
             .padding(Spacing.rowHorizontal)
             .modifier(CardBackground())
-
-            actionRow
-        }
-        .onExitCommand { dismiss() }
-        // Restarts on a new value too, so each value gets the full reveal window.
-        .task(id: RevealKey(revealed: revealed, value: viewModel.generatedValue)) {
-            guard revealed,
-                  let delay = SecretVisibility.autoHideDelay(visibleByDefault: visibleByDefault, timeout: revealTimeout)
-            else { return }
-            do { try await Task.sleep(for: .seconds(delay)); revealed = false }
-            catch { /* Concealment timer cancelled when visibility changes. */ }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active { revealed = SecretVisibility.initiallyRevealed(visibleByDefault: visibleByDefault) }
+            if showsUseButton { HStack { Spacer(); useButton.buttonStyle(.borderedProminent) } }
         }
         .padding()
         .frame(minWidth: ControlMetrics.compactSheetWidth, idealWidth: ControlMetrics.codesColumnIdeal)
+        #endif
+    }
+
+    private var modePicker: some View {
+        Picker("Mode", selection: $viewModel.mode) {
+            Text("Password").tag(PasswordGeneratorConfig.Mode.password)
+            Text("Passphrase").tag(PasswordGeneratorConfig.Mode.passphrase)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .accessibilityLabel("Mode")
+        .accessibilityIdentifier(AccessibilityID.Generator.modePicker)
     }
 
     // MARK: - Password controls
 
-    @ViewBuilder
-    private var passwordControls: some View {
+    private var lengthControls: some View {
         VStack(alignment: .leading, spacing: Spacing.headerGap) {
+            Stepper(value: $viewModel.length, in: viewModel.minimumLength...PasswordGenerator.lengthRange.upperBound) {
+                LabeledContent("Length") {
+                    Text("\(viewModel.length)").font(Typography.fieldValue.monospacedDigit())
+                }
+            }
+            .accessibilityValue("\(viewModel.length) characters")
             Slider(
                 value: Binding(
                     get: { Double(viewModel.length) },
@@ -81,10 +125,11 @@ struct PasswordGeneratorView: View {
             .accessibilityLabel("Password length")
             .accessibilityValue("\(viewModel.length) characters")
             .accessibilityIdentifier(AccessibilityID.Generator.lengthSlider)
-            Stepper("Length: \(viewModel.length) characters", value: $viewModel.length,
-                    in: viewModel.minimumLength...PasswordGenerator.lengthRange.upperBound)
-            Divider()
+        }
+    }
 
+    @ViewBuilder private var characterToggles: some View {
+        Group {
             NativeToggle(title: "Uppercase (A–Z)", isOn: $viewModel.includeUppercase)
                 .disabled(isLastEnabledSet(\.includeUppercase) || viewModel.policy?.useUppercase == true)
                 .accessibilityIdentifier(AccessibilityID.Generator.uppercaseToggle)
@@ -106,13 +151,18 @@ struct PasswordGeneratorView: View {
 
     // MARK: - Passphrase controls
 
-    @ViewBuilder
-    private var passphraseControls: some View {
-        VStack(alignment: .leading, spacing: Spacing.headerGap) {
-            Stepper("Words: \(viewModel.wordCount)", value: $viewModel.wordCount,
-                    in: viewModel.minimumWordCount...PasswordGenerator.wordCountRange.upperBound)
-                .accessibilityIdentifier(AccessibilityID.Generator.wordCountStepper)
-            Divider()
+    private var wordControls: some View {
+        Stepper(value: $viewModel.wordCount, in: viewModel.minimumWordCount...PasswordGenerator.wordCountRange.upperBound) {
+            LabeledContent("Words") {
+                Text("\(viewModel.wordCount)").font(Typography.fieldValue.monospacedDigit())
+            }
+        }
+        .accessibilityValue("\(viewModel.wordCount) words")
+        .accessibilityIdentifier(AccessibilityID.Generator.wordCountStepper)
+    }
+
+    @ViewBuilder private var passphraseToggles: some View {
+        Group {
             LabeledContent("Separator") {
                 TextField("Separator", text: $viewModel.separator, prompt: Text("-"))
                     .labelsHidden()
@@ -129,88 +179,76 @@ struct PasswordGeneratorView: View {
         }
     }
 
-    // MARK: - Preview
+    // MARK: - Result
 
     /// The generated value, colour-coded like 1Password (digits and symbols stand out from
-    /// letters, so a value read aloud or typed by hand is easier to check), with its strength.
-    private var previewCard: some View {
+    /// letters, so a value read aloud or typed by hand is easier to check), with its strength
+    /// and the three things to do with it.
+    private var result: some View {
         VStack(alignment: .leading, spacing: Spacing.rowHorizontal) {
-            HStack(alignment: .top, spacing: Spacing.headerGap) {
-                if let error = viewModel.errorMessage {
-                    InlineNotice(message: error, isError: true)
-                } else {
-                    Text(revealed ? GeneratedValueStyle.styled(viewModel.generatedValue) : AttributedString("••••••••••••"))
-                        .font(Typography.generatedValue)
-                        // Grows to show every character: the value must stay checkable by eye.
-                        .fixedSize(horizontal: false, vertical: true)
-                        .modifier(GeneratedValueSelection(revealed: revealed))
-                        .privacySensitive()
-                        .frame(maxWidth: .infinity, minHeight: ControlMetrics.generatorPreviewMinHeight, alignment: .leading)
-                        .accessibilityIdentifier(AccessibilityID.Generator.preview)
-                }
-                Toggle("Reveal generated value", systemImage: revealed ? "eye.slash" : "eye", isOn: $revealed)
-                    .toggleStyle(.button)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help(revealed ? "Hide" : "Show")
-                    .accessibilityIdentifier(AccessibilityID.Generator.revealToggle)
-                Button {
-                    viewModel.generate()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .buttonStyle(.borderless)
-                .help("Generate new")
-                .accessibilityLabel("Generate new password")
-                .accessibilityIdentifier(AccessibilityID.Generator.refreshButton)
+            if let error = viewModel.errorMessage {
+                InlineNotice(message: error, isError: true)
+            } else {
+                Text(revealed ? GeneratedValueStyle.styled(viewModel.generatedValue) : AttributedString("••••••••••••"))
+                    .font(Typography.generatedValue)
+                    // Grows to show every character: the value must stay checkable by eye.
+                    .fixedSize(horizontal: false, vertical: true)
+                    .modifier(GeneratedValueSelection(revealed: revealed))
+                    .privacySensitive()
+                    .frame(maxWidth: .infinity, minHeight: ControlMetrics.generatorPreviewMinHeight, alignment: .leading)
+                    .accessibilityIdentifier(AccessibilityID.Generator.preview)
             }
-            VStack(alignment: .leading, spacing: Spacing.small) {
+            HStack(spacing: Spacing.headerGap) {
                 ProgressView(value: viewModel.strengthFraction)
                     .tint(GeneratedValueStyle.strengthColor(viewModel.strengthFraction))
                     .accessibilityLabel("Estimated strength")
                     .accessibilityValue(viewModel.strengthLabel)
                 Text(viewModel.strengthLabel)
                     .font(Typography.fieldLabel)
-                    .foregroundStyle(.secondary)
+                    .secondaryText()
                     .accessibilityHidden(true)
             }
-        }
-        .padding(Spacing.rowHorizontal)
-        .modifier(CardBackground())
-    }
-
-    // MARK: - Actions
-
-    @ViewBuilder
-    private var actionRow: some View {
-        Group {
-            // Touch targets of at least 44 points on iOS.
-            HStack {
-                Button("Copy", systemImage: "doc.on.doc") {
-                    viewModel.copyToClipboard()
+            HStack(spacing: Spacing.itemRowGap) {
+                Button { revealed.toggle() } label: {
+                    ResultActionLabel(title: revealed ? "Hide" : "Show", symbol: revealed ? "eye.slash" : "eye")
+                }
+                .accessibilityLabel(revealed ? "Hide generated value" : "Show generated value")
+                .accessibilityIdentifier(AccessibilityID.Generator.revealToggle)
+                Button { viewModel.generate() } label: {
+                    ResultActionLabel(title: "New", symbol: "arrow.clockwise")
+                }
+                .help("Generate new")
+                .accessibilityLabel("Generate new password")
+                .accessibilityIdentifier(AccessibilityID.Generator.refreshButton)
+                Button { viewModel.copyToClipboard() } label: {
+                    ResultActionLabel(title: "Copy", symbol: "doc.on.doc")
                 }
                 .disabled(viewModel.errorMessage != nil)
                 .accessibilityHint("Copies to clipboard")
-                .buttonStyle(.bordered)
                 .accessibilityIdentifier(AccessibilityID.Generator.copyButton)
-
-                Spacer()
-
-                if showsUseButton {
-                    Button(viewModel.mode == .password ? "Use Password" : "Use Passphrase") {
-                        targetValue = viewModel.generatedValue
-                        dismiss()
-                    }
-                    .disabled(viewModel.errorMessage != nil)
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .accessibilityIdentifier(AccessibilityID.Generator.useButton)
-                }
             }
+            .buttonStyle(.bordered)
+            .lineLimit(1)
+            #if os(iOS)
+            .controlSize(.large)
+            .font(Typography.fieldLabel)
+            #endif
         }
-        #if os(iOS)
-        .controlSize(.large)
-        #endif
+    }
+
+    private var useButton: some View {
+        Button {
+            targetValue = viewModel.generatedValue
+            dismiss()
+        } label: {
+            Text(viewModel.mode == .password ? "Use Password" : "Use Passphrase")
+                #if os(iOS)
+                .frame(maxWidth: .infinity)
+                #endif
+        }
+        .disabled(viewModel.errorMessage != nil)
+        .keyboardShortcut(.defaultAction)
+        .accessibilityIdentifier(AccessibilityID.Generator.useButton)
     }
 
     // MARK: - Helpers
@@ -224,6 +262,21 @@ struct PasswordGeneratorView: View {
             viewModel.includeSymbols
         ].filter { $0 }.count
         return enabled == 1 && viewModel[keyPath: keyPath]
+    }
+}
+
+/// Symbol and word side by side. `Label` in a form reserves a wide icon column, which left no
+/// room for the word in three buttons on one line.
+private struct ResultActionLabel: View {
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        HStack(spacing: Spacing.small) {
+            Image(systemName: symbol)
+            Text(title)
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 

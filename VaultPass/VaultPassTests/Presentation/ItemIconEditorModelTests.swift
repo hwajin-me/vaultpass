@@ -315,10 +315,10 @@ final class ItemIconEditorModelTests: XCTestCase {
         await model.chooseSymbol("star.fill")
         XCTAssertEqual(committer.value, "sf:star.fill")
         model.symbolQuery = "lock"
-        XCTAssertTrue(model.symbols.contains("lock.fill"))
-        XCTAssertFalse(model.symbols.contains("airplane"))
+        XCTAssertTrue(model.symbolGroups.flatMap(\.names).contains("lock.fill"))
+        XCTAssertFalse(model.symbolGroups.flatMap(\.names).contains("airplane"))
         model.symbolQuery = ""
-        XCTAssertEqual(model.symbols, ItemIconSymbols.available)
+        XCTAssertEqual(model.symbolGroups.flatMap(\.names), ItemIconSymbols.available)
     }
 
     func testUnavailableEditorRefusesChanges() async {

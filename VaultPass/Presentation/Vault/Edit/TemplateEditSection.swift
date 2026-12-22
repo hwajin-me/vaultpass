@@ -38,32 +38,10 @@ struct TemplateEditSection: View {
                             options: [(value: "", label: "None")] + field.options.map { (value: $0, label: $0) },
                             radio: (2...4).contains(field.options.count + 1))
         case .date:
-            LabeledContent(label) {
-                HStack(spacing: Spacing.headerGap) {
-                    Toggle("Set \(field.label)", isOn: Binding(
-                        get: { !binding(field).wrappedValue.isEmpty },
-                        set: { binding(field).wrappedValue = $0 ? ItemTemplate.isoDate(Date()) : "" }
-                    ))
-                    .toggleStyle(.checkbox)
-                    .labelsHidden()
-                    .help("Set \(field.label)")
-                    if !binding(field).wrappedValue.isEmpty {
-                        DatePicker(field.label, selection: Binding(
-                            get: { ItemTemplate.date(binding(field).wrappedValue) ?? Date() },
-                            set: { binding(field).wrappedValue = ItemTemplate.isoDate($0) }
-                        ), displayedComponents: .date)
-                        .datePickerStyle(.field)
-                        .labelsHidden()
-                        .environment(\.calendar, ItemTemplate.dateCalendar)
-                        .environment(\.timeZone, ItemTemplate.dateTimeZone)
-                    } else {
-                        Text("Not set").foregroundStyle(.secondary)
-                    }
-                }
-            }
-            #if os(iOS)
-            .labeledContentStyle(.vertical)
-            #endif
+            LabeledContent(label) { OptionalDateInput(title: label, text: binding(field)) }
+                #if os(iOS)
+                .labeledContentStyle(.vertical)
+                #endif
         case .country:
             // Stores an ISO code when one is chosen; text another client stored stays as written.
             CountryField(label: label, value: binding(field))

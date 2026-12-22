@@ -271,6 +271,8 @@ enum ControlMetrics {
     static var iconSmall: CGFloat { InterfaceAppearance.points(16) }
     static var iconRegular: CGFloat { InterfaceAppearance.points(32) }
     static var iconLarge: CGFloat { InterfaceAppearance.points(48) }
+    /// The icon at the top of the icon editor.
+    static var iconEditorPreview: CGFloat { InterfaceAppearance.points(72) }
     static var notesMinimumHeight: CGFloat { InterfaceAppearance.points(96) }
     static var previewWidth: CGFloat { InterfaceAppearance.points(480) }
     /// Menu bar quick access panel.
@@ -513,6 +515,17 @@ extension View {
 }
 
 extension View {
+    /// The size of a sheet's window on macOS. iOS sheets take the screen: a minimum width made
+    /// for a window is wider than an iPhone, and the content was cut off on both sides.
+    @ViewBuilder func sheetFrame(minWidth: CGFloat, idealWidth: CGFloat? = nil, minHeight: CGFloat? = nil,
+                                 idealHeight: CGFloat? = nil) -> some View {
+        #if os(iOS)
+        frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        #else
+        frame(minWidth: minWidth, idealWidth: idealWidth, minHeight: minHeight, idealHeight: idealHeight)
+        #endif
+    }
+
     /// A sheet's Cancel and Save live in its toolbar. macOS draws that along the sheet's edge by
     /// itself; iOS draws it only inside a navigation container.
     @ViewBuilder func sheetNavigation() -> some View {

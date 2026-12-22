@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import CoreTransferable
 import UniformTypeIdentifiers
@@ -61,48 +62,105 @@ struct ItemIconPreview: View {
     }
 }
 
-// MARK: - Popover
+// MARK: - Editor
 
-/// Every way to change an icon, in one popover: upload, paste, drop, web address, symbol, remove.
+/// Every way to change an icon: the icon as it will look on top, then a symbol or an image.
+/// A popover on macOS, a full-height sheet on iOS (`pickerPresentation`).
 struct ItemIconEditor: View {
     @Bindable var model: ItemIconEditorModel
-    /// Opens the file picker. It is owned by the presenting view, so it survives the popover
-    /// closing while the open panel is in front.
+    /// macOS: opens the file picker. It is owned by the presenting view, so it survives the
+    /// popover closing while the open panel is in front. iOS presents it from this sheet instead,
+    /// since a view cannot present the picker while its own sheet is still closing.
     let onUpload: () -> Void
 
+    private enum Source: String, CaseIterable, Identifiable {
+        case symbol = "Symbol", image = "Image"
+        var id: Self { self }
+    }
+    @State private var source = Source.symbol
+    @State private var photo: PhotosPickerItem?
+    @State private var choosesPhoto = false
+    #if os(iOS)
+    @State private var choosesFile = false
+    #endif
+
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.headerGap) {
-            header
-            status
-            imageActions
+        VStack(spacing: Spacing.none) {
+            VStack(spacing: Spacing.rowHorizontal) {
+                header
+                status
+                Picker("Icon source", selection: $source) {
+                    ForEach(Source.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            .padding(Spacing.pageMargin)
             Divider()
-            urlControls
-            Divider()
-            symbolControls
+            switch source {
+            case .symbol: symbols
+            case .image: images
+            }
         }
-        .padding(Spacing.pageMargin)
-        .frame(width: ControlMetrics.compactSheetWidth)
-        .pasteDestination(for: IconImagePayload.self) { payloads in
-            guard let payload = payloads.first else { return }
-            Task { @MainActor in await model.importData(payload.data) }
+        #if os(macOS)
+        .frame(width: ControlMetrics.compactSheetWidth, height: Spacing.pickerHeight)
+        #else
+        .frame(maxHeight: .infinity, alignment: .top)
+        .fileImporter(isPresented: $choosesFile, allowedContentTypes: AttachmentIconService.supportedSourceTypes) { result in
+            Task { await model.importFile(result) }
+        }
+        #endif
+        .pasteDestination(for: IconImagePayload.self) { payloads in use(payloads.first) }
+        .onAppear {
+            // Open where the current icon came from.
+            switch ItemMetadata.parseIcon(model.value) {
+            case .attachment, .url: source = .image
+            case .symbol, nil: source = model.pendingImage == nil ? .symbol : .image
+            }
+        }
+        .onChange(of: photo) { _, chosen in
+            guard let chosen else { return }
+            photo = nil
+            Task { await model.importPhoto { try await chosen.loadTransferable(type: IconImagePayload.self)?.data } }
         }
     }
 
+    private func use(_ payload: IconImagePayload?) {
+        guard let payload, !model.isBusy else { return }
+        Task { @MainActor in await model.importData(payload.data) }
+    }
+
     private var header: some View {
-        HStack(spacing: Spacing.rowHorizontal) {
+        VStack(spacing: Spacing.headerGap) {
             ItemIconPreview(value: model.value, localImage: model.localPreview, pendingImage: model.pendingImage,
                             item: model.previewItem, fallbackSymbol: model.fallbackSymbol,
-                            size: ControlMetrics.iconLarge)
+                            size: ControlMetrics.iconEditorPreview)
                 .dropDestination(for: IconImagePayload.self) { payloads, _ in
-                    guard let payload = payloads.first, !model.isBusy else { return false }
-                    Task { await model.importData(payload.data) }
+                    guard payloads.first != nil, !model.isBusy else { return false }
+                    use(payloads.first)
                     return true
                 }
-            VStack(alignment: .leading, spacing: Spacing.compact) {
-                Text("Icon").font(Typography.sectionHeader).accessibilityAddTraits(.isHeader)
-                Text(model.summary).font(Typography.utility).foregroundStyle(.secondary)
+            VStack(spacing: Spacing.compact) {
+                Text(model.summaryTitle).font(Typography.sectionHeader).accessibilityAddTraits(.isHeader)
+                if let detail = model.summaryDetail {
+                    Text(detail).font(Typography.fieldLabel).secondaryText().lineLimit(1).truncationMode(.middle)
+                }
             }
+            .accessibilityElement(children: .combine)
+            HStack(spacing: Spacing.itemRowGap) {
+                if model.canUndo {
+                    Button("Undo", systemImage: "arrow.uturn.backward") { Task { await model.undo() } }
+                        .accessibilityHint("Restores the previous icon")
+                }
+                if model.hasCustomIcon {
+                    Button("Use Automatic Icon", systemImage: "arrow.counterclockwise") { Task { await model.remove() } }
+                        .accessibilityHint("Goes back to the website icon or the item type icon")
+                }
+            }
+            .buttonStyle(.bordered)
+            .disabled(model.isBusy)
         }
+        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder private var status: some View {
@@ -119,84 +177,105 @@ struct ItemIconEditor: View {
         }
     }
 
-    private var imageActions: some View {
-        VStack(alignment: .leading, spacing: Spacing.small) {
-            HStack(spacing: Spacing.headerGap) {
-                Button("Upload Image…", systemImage: "square.and.arrow.up", action: onUpload)
-                    .help("Choose a PNG, JPEG, HEIC, WebP, GIF or ICO image")
-                PasteButton(payloadType: IconImagePayload.self) { payloads in
-                    guard let payload = payloads.first else { return }
-                    Task { @MainActor in await model.importData(payload.data) }
-                }
-                Spacer()
-                if model.canUndo {
-                    Button("Undo") { Task { await model.undo() } }
-                        .accessibilityHint("Restores the previous icon")
-                }
-                Button("Remove", role: .destructive) { Task { await model.remove() } }
-                    .disabled(!model.hasCustomIcon)
-                    .accessibilityHint("Goes back to the website icon or the item type icon")
-            }
-            .disabled(model.isBusy)
-            Text("You can also drop an image on the icon or paste one.")
-                .font(Typography.utility)
-                .foregroundStyle(.secondary)
-        }
-    }
+    // MARK: Symbols
 
-    private var urlControls: some View {
-        VStack(alignment: .leading, spacing: Spacing.small) {
-            Text("From URL").font(Typography.fieldLabel).accessibilityAddTraits(.isHeader)
-            HStack(spacing: Spacing.headerGap) {
-                TextField("https://example.com/icon.png", text: $model.urlText)
+    private var symbols: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: Spacing.pageMargin) {
+                TextField("Search symbols", text: $model.symbolQuery)
                     .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("Icon web address")
-                    .onSubmit { Task { await model.useURL() } }
-                Button("Use") { Task { await model.useURL() } }
-                    .disabled(model.urlText.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-            .disabled(model.isBusy)
-        }
-    }
-
-    private var symbolControls: some View {
-        VStack(alignment: .leading, spacing: Spacing.small) {
-            Text("Symbol").font(Typography.fieldLabel).accessibilityAddTraits(.isHeader)
-            TextField("Search symbols", text: $model.symbolQuery)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityLabel("Search symbols")
-            let symbols = model.symbols
-            if symbols.isEmpty {
-                Text("No matching symbols. Type a full SF Symbol name to use it.")
-                    .font(Typography.utility)
-                    .foregroundStyle(.secondary)
-            }
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: ControlMetrics.iconRegular), spacing: Spacing.small)],
-                          spacing: Spacing.small) {
-                    ForEach(symbols, id: \.self) { name in
-                        symbolButton(name)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .accessibilityLabel("Search symbols")
+                let groups = model.symbolGroups
+                if groups.isEmpty {
+                    ContentUnavailableView("No Matching Symbols", systemImage: "magnifyingglass",
+                                           description: Text("Type a full SF Symbol name to use it."))
+                }
+                ForEach(groups) { group in
+                    VStack(alignment: .leading, spacing: Spacing.headerGap) {
+                        Text(group.title).font(Typography.fieldLabelProminent).secondaryText()
+                            .accessibilityAddTraits(.isHeader)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: ControlMetrics.folderIconCell), spacing: Spacing.itemRowGap)],
+                                  spacing: Spacing.itemRowGap) {
+                            ForEach(group.names, id: \.self) { symbolButton($0) }
+                        }
                     }
                 }
             }
-            .frame(height: ControlMetrics.reviewTableMinHeight)
-            .disabled(model.isBusy)
+            .padding(Spacing.pageMargin)
         }
+        .disabled(model.isBusy)
+        #if os(iOS)
+        .scrollDismissesKeyboard(.immediately)
+        #endif
     }
 
     private func symbolButton(_ name: String) -> some View {
-        let selected = model.value == "sf:" + name
+        let selected = model.value == "sf:" + name && model.pendingImage == nil
+        let shape = RoundedRectangle(cornerRadius: ControlMetrics.cardCornerRadius, style: .continuous)
         return Button { Task { await model.chooseSymbol(name) } } label: {
             Image(systemName: name)
                 .font(Typography.sectionHeader)
-                .foregroundStyle(selected ? Color.accentColor : Color.primary)
-                .frame(width: ControlMetrics.iconRegular, height: ControlMetrics.iconRegular)
-                .contentShape(.rect)
+                .foregroundStyle(selected ? Color.white : Color.primary)
+                .frame(maxWidth: .infinity, minHeight: ControlMetrics.folderIconCell)
+                .background(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: shape)
+                .contentShape(shape)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
         .help(name)
         .accessibilityLabel(ItemIconSymbols.spokenName(name))
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    // MARK: Images
+
+    private var images: some View {
+        Form {
+            Section {
+                Button { choosesPhoto = true } label: {
+                    Label("Choose from Photos", systemImage: "photo.on.rectangle").detailActionTarget()
+                }
+                .photosPicker(isPresented: $choosesPhoto, selection: $photo, matching: .images)
+                Button {
+                    #if os(iOS)
+                    choosesFile = true
+                    #else
+                    onUpload()
+                    #endif
+                } label: {
+                    Label("Choose File…", systemImage: "folder").detailActionTarget()
+                }
+                .help("Choose a PNG, JPEG, HEIC, WebP, GIF or ICO image")
+                LabeledContent("Copied image") {
+                    PasteButton(payloadType: IconImagePayload.self) { payloads in use(payloads.first) }
+                }
+            } footer: {
+                #if os(macOS)
+                Text("You can also drop an image on the icon.")
+                #endif
+            }
+            Section("Web Address") {
+                TextField("Icon web address", text: $model.urlText, prompt: Text(verbatim: "https://example.com/icon.png"))
+                    .labelsHidden()
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .accessibilityLabel("Icon web address")
+                    .onSubmit { Task { await model.useURL() } }
+                Button { Task { await model.useURL() } } label: {
+                    Label("Use This Address", systemImage: "link").detailActionTarget()
+                }
+                .disabled(model.urlText.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .formStyle(.grouped)
+        .buttonStyle(.borderless)
+        .disabled(model.isBusy)
     }
 }
 
@@ -292,7 +371,7 @@ struct ItemIconButton<Icon: View>: View {
             isPresented = true
             Task { @MainActor in await model.importData(payload.data) }
         }
-        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+        .pickerPresentation(isPresented: $isPresented, title: "Icon", closeTitle: "Done") {
             ItemIconEditor(model: model, onUpload: { importing = true })
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: AttachmentIconService.supportedSourceTypes) { result in
@@ -383,6 +462,7 @@ struct DraftItemIconControl: View {
     var showsSummary = false
     @Environment(\.vaultReadOnly) private var readOnly
     @State private var model: ItemIconEditorModel?
+    @State private var values: DraftIconCommitter.FormValues?
     @State private var presented = false
 
     private var availability: ItemIconAvailability {
@@ -418,10 +498,24 @@ struct DraftItemIconControl: View {
             }
         }
         .onAppear {
+            // A row scrolled out of the form gets no `onChange`: catch up when it returns.
+            values?.fields = fields
+            values?.pendingIconData = pendingIconData
+            model?.committerChanged()
             guard model == nil else { return }
-            let committer = DraftIconCommitter(fields: $fields, pendingIconData: $pendingIconData, itemID: itemID,
+            let values = DraftIconCommitter.FormValues(fields: fields, pendingIconData: pendingIconData)
+            self.values = values
+            let committer = DraftIconCommitter(values: values, fields: $fields, pendingIconData: $pendingIconData, itemID: itemID,
                                                isCreating: isCreating, transaction: transaction, item: item)
             model = ItemIconEditorModel(committer: committer, availability: availability, fallbackSymbol: fallbackSymbol)
+        }
+        .onChange(of: fields) {
+            values?.fields = fields
+            model?.committerChanged()
+        }
+        .onChange(of: pendingIconData) {
+            values?.pendingIconData = pendingIconData
+            model?.committerChanged()
         }
         .onChange(of: availability) { _, newValue in model?.update(availability: newValue) }
     }

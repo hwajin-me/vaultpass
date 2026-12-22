@@ -35,11 +35,7 @@ struct GeneratorScreen: View {
             _model = StateObject(wrappedValue: PasswordGeneratorViewModel(provider: randomness, defaults: defaults))
         }
         var body: some View {
-            ScrollView {
-                PasswordGeneratorView(viewModel: model, targetValue: .constant(nil), showsUseButton: false)
-                    .frame(maxWidth: MobileMetrics.formMaxWidth)
-                    .frame(maxWidth: .infinity)
-            }
+            PasswordGeneratorView(viewModel: model, targetValue: .constant(nil), showsUseButton: false)
         }
     }
 }

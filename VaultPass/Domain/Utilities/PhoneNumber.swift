@@ -22,6 +22,19 @@ nonisolated struct PhoneNumber: Equatable, Sendable {
         var id: String { region }
     }
 
+    /// Splits "+82 10…" while it is being typed: as soon as the digits after "+" complete a
+    /// calling code, without waiting for a number (`init(parsing:)` needs one). No calling code
+    /// is the start of another (ITU-T E.164), so the first match is the only one.
+    static func typedCallingCode(_ text: String) -> (callingCode: String, rest: String)? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first, first == "+" || first == "＋" else { return nil }
+        let number = trimmed.dropFirst().drop { $0 == " " }
+        let digits = String(number.prefix { $0.isASCII && $0.isNumber })
+        guard let code = (1...3).lazy.filter({ digits.count >= $0 }).map({ String(digits.prefix($0)) })
+            .first(where: allCallingCodes.contains) else { return nil }
+        return (code, String(number.dropFirst(code.count)))
+    }
+
     init?(parsing raw: String, defaultRegion: String? = nil) {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.lowercased().hasPrefix("tel:") { text.removeFirst(4) }

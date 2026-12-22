@@ -116,7 +116,7 @@ nonisolated enum ItemFieldDiff {
             let occurrence = occurrences[field.name, default: 0]
             occurrences[field.name] = occurrence + 1
             let templateField = template.flatMap { kind in kind.fields.first { kind.prefix + $0.key == field.name } }
-            let label = templateField?.label ?? field.name
+            let label = templateField?.label ?? InternalFieldName.label(field.name, configuration: configuration)
             let concealed = field.type == .hidden || templateField?.hidden == true
                 || ItemTemplate.isNationalNumberField(field.name)
             list.append(entry("field:\(field.name)#\(occurrence)", label.isEmpty ? "Custom Field" : label, field.value,

@@ -312,7 +312,8 @@ nonisolated enum CredentialImportMerge {
     }
 
     private static func label(_ field: DraftCustomField) -> String {
-        field.name.isEmpty ? "Field" : CustomFieldSections.displayLabel(field.name)
+        field.name.isEmpty ? "Field" : InternalFieldName.label(CustomFieldSections.displayLabel(field.name),
+                                                               configuration: FieldIntegrationSettings())
     }
 
     /// The fields that are compared and written, numbered among themselves. Both steps use this

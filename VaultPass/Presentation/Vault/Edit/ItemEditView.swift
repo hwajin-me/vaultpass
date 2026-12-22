@@ -102,7 +102,8 @@ struct ItemEditView: View {
             typeEditForm
                 ItemMetadataEditSection(fields: $viewModel.draft.metadataFields,
                                         items: viewModel.metadataItems, itemID: viewModel.draft.id,
-                                        pendingIconData: $viewModel.pendingIconData, isCreating: !viewModel.isEditing)
+                                        pendingIconData: $viewModel.pendingIconData, isCreating: !viewModel.isEditing,
+                                        showsSignIn: !isLogin)
 
 
             // Delete button — shown only when editing an existing item (not during creation).
@@ -247,6 +248,11 @@ struct ItemEditView: View {
                     .secondaryText()
             }
         }
+    }
+
+    private var isLogin: Bool {
+        if case .login = viewModel.draft.content { return true }
+        return false
     }
 
     private var ownerName: String {
@@ -416,7 +422,8 @@ struct ItemEditView: View {
                     return c
                 },
                 set:  { newContent in viewModel.draft.content = .login(newContent) }
-            ), name: $viewModel.draft.name, isCreating: !viewModel.isEditing)
+            ), name: $viewModel.draft.name, isCreating: !viewModel.isEditing,
+                          items: viewModel.metadataItems, itemID: viewModel.draft.id)
 
         case .card(let content):
             CardEditForm(draft: Binding(

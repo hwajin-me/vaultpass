@@ -72,6 +72,10 @@ nonisolated extension ItemMetadata {
     }
 }
 
+nonisolated extension InternalFieldName {
+    static func label(_ name: String) -> String { label(name, configuration: FieldIntegrations.current) }
+}
+
 nonisolated extension CustomField {
     var isItemMetadata: Bool { ItemMetadata.isReserved(self) }
 }

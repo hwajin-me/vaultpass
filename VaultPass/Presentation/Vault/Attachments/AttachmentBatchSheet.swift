@@ -22,7 +22,7 @@ struct AttachmentBatchSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.none) {
 
-            // Header
+            #if os(macOS)
             Text("Add Attachments")
                 .font(Typography.pageTitle)
                 .padding(.top, Spacing.pageTop)
@@ -30,6 +30,7 @@ struct AttachmentBatchSheet: View {
                 .padding(.bottom, Spacing.pageHeaderBottom)
 
             Divider()
+            #endif
 
             // File list
             ScrollView {
@@ -40,7 +41,9 @@ struct AttachmentBatchSheet: View {
                     }
                 }
             }
+            #if os(macOS)
             .frame(minHeight: ControlMetrics.batchListMinHeight, maxHeight: ControlMetrics.batchListMaxHeight)
+            #endif
 
             Divider()
 
@@ -54,31 +57,35 @@ struct AttachmentBatchSheet: View {
                 .accessibilityValue(Text("\(Int(overall * 100)) percent"))
             }
 
-            // Confirm / Cancel
+            #if os(macOS)
             HStack {
-                // Cancel stays enabled during upload; unfinished files are rolled back.
-                Button("Cancel") {
-                    viewModel.cancel()
-                }
-                .keyboardShortcut(.cancelAction)
-                .accessibilityHint(viewModel.isUploading ? "Stops the uploads. Files not finished are not added." : "")
-
+                cancelButton
                 Spacer()
-
-                Button(viewModel.hasFailures ? "Retry Failed" : "Upload") {
-                    viewModel.confirm()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!viewModel.canConfirm)
-                .vaultMutationControl()
+                uploadButton
             }
             .padding(.horizontal, Spacing.pageMargin)
             .padding(.vertical, Spacing.rowVertical * 1.5)
+            #endif
         }
-        .frame(minWidth: ControlMetrics.sheetMinWidth, idealWidth: ControlMetrics.sheetIdealWidth)
+        .sheetFrame(minWidth: ControlMetrics.sheetMinWidth, idealWidth: ControlMetrics.sheetIdealWidth)
         .onChange(of: viewModel.isDismissed) { _, dismissed in
             if dismissed { dismiss() }
         }
+        .sheetActions(title: "Add Attachments", cancel: cancelButton, confirm: uploadButton)
+    }
+
+    /// Stays enabled during upload; unfinished files are rolled back.
+    private var cancelButton: some View {
+        Button("Cancel") { viewModel.cancel() }
+            .keyboardShortcut(.cancelAction)
+            .accessibilityHint(viewModel.isUploading ? "Stops the uploads. Files not finished are not added." : "")
+    }
+
+    private var uploadButton: some View {
+        Button(viewModel.hasFailures ? "Retry Failed" : "Upload") { viewModel.confirm() }
+            .keyboardShortcut(.defaultAction)
+            .disabled(!viewModel.canConfirm)
+            .vaultMutationControl()
     }
 
     // MARK: - Row

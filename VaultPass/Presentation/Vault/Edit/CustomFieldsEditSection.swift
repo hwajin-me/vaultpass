@@ -12,6 +12,8 @@ struct CustomFieldsEditSection: View {
     /// "Linked" in the Add Field menu (notes and SSH keys have none).
     var linkTargets: [LinkedFieldId] = []
     var offersDirectory = false
+    /// Fields another control of the form edits.
+    var managedElsewhere: Set<Int> = []
     @State private var pendingDeletion: Int?
     @State private var bindingRevision = UUID()
     /// Why the last change was refused (the layout would be too large to read back).
@@ -26,6 +28,7 @@ struct CustomFieldsEditSection: View {
         // second copy under an earlier name, is not read and stays visible and editable.
         var reserved = ItemMetadata.reservedIndices(in: fields, configuration: configuration)
             .union(Self.tagIndices(fields))
+            .union(managedElsewhere)
         // Imported "sign in with" fields edit through the Sign in with control (Item Metadata).
         if configuration[.signIn].isEnabled {
             reserved.formUnion(SignInWithFields.managedIndices(in: fields.map(\.customField)))
@@ -376,7 +379,10 @@ private struct CustomFieldEditRow: View {
     @State private var isDropTarget = false
     @Environment(\.colorSchemeContrast) private var contrast
 
-    private var displayName: String { field.name.isEmpty ? "Field \(position)" : field.name }
+    private var displayName: String { field.name.isEmpty ? "Field \(position)" : InternalFieldName.label(field.name) }
+    /// VaultPass's own field: its name is fixed, since renaming would disconnect it. While a
+    /// name is being typed the text field stays, even if it happens to spell one.
+    private var hasFixedName: Bool { InternalFieldName.isInternal(field.name) && !nameFocused }
 
     var body: some View {
         LabeledContent {
@@ -442,10 +448,14 @@ private struct CustomFieldEditRow: View {
                     .foregroundStyle(.secondary)
                     .help("Drag to reorder")
                     .accessibilityHidden(true)
-                TextField("Name", text: $field.name, prompt: Text("Field name"))
-                    .labelsHidden()
-                    .accessibilityLabel("Name of custom field \(position)")
-                    .focused($nameFocused)
+                if hasFixedName {
+                    Text(displayName)
+                } else {
+                    TextField("Name", text: $field.name, prompt: Text("Field name"))
+                        .labelsHidden()
+                        .accessibilityLabel("Name of custom field \(position)")
+                        .focused($nameFocused)
+                }
             }
             #if os(iOS)
             .editorFocusArea($nameFocused)
@@ -510,12 +520,14 @@ private struct CustomFieldEditRow: View {
                 ConcealedValueField(label: displayName, value: $field.value)
             }
         case .boolean:
-            Toggle(displayName, isOn: Binding(
-                get: { field.value == "true" },
-                set: { field.value = $0 ? "true" : "false" }
-            ))
-            .toggleStyle(.checkbox)
-            .labelsHidden()
+            let isOn = Binding(get: { field.value == "true" }, set: { field.value = $0 ? "true" : "false" })
+            #if os(iOS)
+            // The value in words leading, the switch trailing, as every other switch row.
+            Toggle(isOn: isOn) { Text(isOn.wrappedValue ? "On" : "Off").foregroundStyle(.secondary) }
+                .accessibilityLabel(displayName)
+            #else
+            Toggle(displayName, isOn: isOn).toggleStyle(.checkbox).labelsHidden()
+            #endif
         case .linked:
             Text(field.linkedId.map { "Linked to \($0.displayName)" } ?? "Linked field")
                 .foregroundStyle(.secondary)
@@ -537,7 +549,11 @@ private struct CustomFieldEditRow: View {
                         InlineNotice(message: "Value is not in the choices. It will be saved as typed.", isError: true)
                     }
                 }
-            } else if field.kind == .date || field.kind == .monthYear || field.kind == .japaneseDate {
+            } else if field.kind == .phone {
+                PhoneNumberInput(title: displayName, value: $field.value, focus: $valueFocused)
+            } else if field.kind == .date {
+                OptionalDateInput(title: displayName, text: rawText)
+            } else if field.kind == .monthYear || field.kind == .japaneseDate {
                 VStack(alignment: .leading, spacing: Spacing.compact) {
                     TextField(field.kind == .monthYear ? "YYYY-MM" : field.kind == .japaneseDate ? "YYYY-MM-DD or R6.5.1" : "YYYY-MM-DD", text: rawText)
                         .accessibilityLabel(displayName)
@@ -681,27 +697,44 @@ nonisolated enum LinkedFieldChoices {
     }
 }
 
+/// "12.50 USD": the amount as typed and a searchable currency list.
 private struct CurrencyCustomFieldInput: View {
     @Binding var value: String
     let label: String
-    @State private var search = ""
+    @State private var showsPicker = false
+
+    /// The trailing ISO 4217 code, when the value ends with one.
+    private var code: String? {
+        value.split(separator: " ").last.map(String.init).flatMap { Self.codes.contains($0) ? $0 : nil }
+    }
+    private static let codes = Set(Locale.commonISOCurrencyCodes)
+
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.compact) {
-            TextField("Amount ISO-code (12.50 USD)", text: $value)
+        HStack(spacing: Spacing.itemRowGap) {
+            TextField("Amount", text: $value, prompt: Text(verbatim: "12.50 USD")).labelsHidden()
                 .accessibilityLabel("Amount and currency of \(label)")
-            TextField("Search ISO currency codes", text: $search)
-                .accessibilityLabel("Search currency for \(label)")
-            Menu("Choose Currency") {
-                ForEach(Locale.commonISOCurrencyCodes.filter { search.isEmpty || $0.localizedCaseInsensitiveContains(search) }.sorted(), id: \.self) { code in
-                    Button(code) {
-                        let parts = value.split(separator: " ", omittingEmptySubsequences: false)
-                        // Only replace a recognizable code; preserve all invalid amount text.
-                        if let last = parts.last, Locale.commonISOCurrencyCodes.contains(String(last)) {
-                            value = parts.dropLast().joined(separator: " ") + " " + code
-                        } else { value += " " + code }
-                    }
-                }
+            Button { showsPicker = true } label: {
+                HStack(spacing: Spacing.small) { Text(code ?? "Currency"); PickerChevron() }
+                    #if os(iOS)
+                    .frame(minHeight: MobileMetrics.touchTarget)
+                    #endif
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityLabel("Currency of \(label)")
+            .accessibilityValue(code ?? "None")
+        }
+        .pickerPresentation(isPresented: $showsPicker, title: "Currency") {
+            OptionPickerList(prompt: "Search currencies", selected: Set([code].compactMap { $0 }), load: {
+                let options = Self.codes.map { PickerOption(id: $0, title: Locale.current.localizedString(forCurrencyCode: $0) ?? $0, detail: $0) }
+                return [PickerOptionSection(id: "all", options: options.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending })]
+            }, choose: { chosen in
+                // Only a recognizable code is replaced; any other text stays as typed.
+                let amount = code == nil ? value : value.split(separator: " ").dropLast().joined(separator: " ")
+                value = amount.isEmpty ? chosen : amount + " " + chosen
+                showsPicker = false
+            }) { PickerOptionRow(option: $0) }
         }
     }
 }

@@ -169,10 +169,26 @@ final class DraftIconCommitter: ItemIconCommitting {
         self.service = service
     }
 
-    convenience init(fields: Binding<[DraftCustomField]>, pendingIconData: Binding<Data?>, itemID: String,
+    /// The form's current values. A `Binding` kept beyond the render it came from can go on
+    /// returning the value of that render: the editor then showed the old icon, and writing the
+    /// new one put back every custom field as it was when the form opened. The view keeps this
+    /// up to date instead (`DraftItemIconControl`).
+    @MainActor
+    final class FormValues {
+        var fields: [DraftCustomField]
+        var pendingIconData: Data?
+        init(fields: [DraftCustomField], pendingIconData: Data?) {
+            self.fields = fields
+            self.pendingIconData = pendingIconData
+        }
+    }
+
+    convenience init(values: FormValues, fields: Binding<[DraftCustomField]>, pendingIconData: Binding<Data?>, itemID: String,
                      isCreating: Bool, transaction: IconAttachmentTransaction, item: VaultItem?) {
-        self.init(fields: { fields.wrappedValue }, setFields: { fields.wrappedValue = $0 },
-                  pendingImage: { pendingIconData.wrappedValue }, setPendingImage: { pendingIconData.wrappedValue = $0 },
+        self.init(fields: { values.fields },
+                  setFields: { values.fields = $0; fields.wrappedValue = $0 },
+                  pendingImage: { values.pendingIconData },
+                  setPendingImage: { values.pendingIconData = $0; pendingIconData.wrappedValue = $0 },
                   itemID: itemID, isCreating: isCreating, transaction: transaction, item: item)
     }
 
@@ -372,7 +388,7 @@ final class ItemIconEditorModel {
     var pendingImage: Data? { _ = revision; return committer.pendingImage }
     var previewItem: VaultItem? { _ = revision; return committer.item }
     var hasCustomIcon: Bool { !value.isEmpty || pendingImage != nil }
-    var symbols: [String] { ItemIconSymbols.matching(symbolQuery) }
+    var symbolGroups: [ItemIconSymbols.Group] { ItemIconSymbols.groups(matching: symbolQuery) }
 
     func update(availability: ItemIconAvailability) { self.availability = availability }
 
@@ -440,6 +456,17 @@ final class ItemIconEditorModel {
         defer { finish() }
         do {
             stage = .preparing
+            try await applyImage(try await process(data))
+        } catch { fail(error) }
+    }
+
+    /// A picture from the photo library. `load` runs only when the editor is free.
+    func importPhoto(_ load: () async throws -> Data?) async {
+        guard begin() else { return }
+        defer { finish() }
+        do {
+            stage = .preparing
+            guard let data = try await load() else { throw AttachmentIconService.IconError.invalidImage }
             try await applyImage(try await process(data))
         } catch { fail(error) }
     }
@@ -538,21 +565,52 @@ final class ItemIconEditorModel {
 /// A curated, searchable set of SF Symbols that read well as item icons. Any other valid
 /// symbol name can be typed into the search field and chosen too.
 enum ItemIconSymbols {
-    static let curated = [
-        "key.fill", "lock.fill", "lock.shield.fill", "shield.fill", "checkmark.seal.fill", "person.badge.key.fill",
-        "person.fill", "person.crop.circle.fill", "person.2.fill", "building.2.fill", "building.columns.fill",
-        "briefcase.fill", "house.fill", "creditcard.fill", "banknote.fill", "dollarsign.circle.fill",
-        "bitcoinsign.circle.fill", "wallet.pass.fill", "cart.fill", "bag.fill", "gift.fill", "envelope.fill",
-        "phone.fill", "message.fill", "bubble.left.fill", "globe", "network", "wifi", "server.rack",
-        "desktopcomputer", "laptopcomputer", "iphone", "cpu.fill", "externaldrive.fill", "printer.fill",
-        "terminal.fill", "chevron.left.forwardslash.chevron.right", "gamecontroller.fill", "tv.fill", "music.note",
-        "film.fill", "camera.fill", "photo.fill", "book.fill", "graduationcap.fill", "heart.fill",
-        "cross.case.fill", "pills.fill", "stethoscope", "car.fill", "airplane", "tram.fill", "bicycle", "map.fill",
-        "location.fill", "star.fill", "bolt.fill", "flame.fill", "leaf.fill", "pawprint.fill", "cloud.fill",
-        "folder.fill", "doc.fill", "doc.text.fill", "signature", "wrench.and.screwdriver.fill", "hammer.fill",
-        "bell.fill", "calendar", "clock.fill", "flag.fill", "tag.fill", "bookmark.fill", "crown.fill", "sparkles",
-        "cup.and.saucer.fill", "fork.knife", "dumbbell.fill", "sportscourt.fill", "chart.line.uptrend.xyaxis"
+    struct Group: Identifiable, Equatable {
+        let title: String
+        let names: [String]
+        var id: String { title }
+    }
+
+    private static let curatedGroups: [Group] = [
+        Group(title: "Security", names: [
+            "key.fill", "lock.fill", "lock.shield.fill", "shield.fill", "checkmark.seal.fill",
+            "person.badge.key.fill", "signature"]),
+        Group(title: "People & Places", names: [
+            "person.fill", "person.crop.circle.fill", "person.2.fill", "house.fill", "building.2.fill",
+            "building.columns.fill", "briefcase.fill", "graduationcap.fill", "map.fill", "location.fill"]),
+        Group(title: "Money & Shopping", names: [
+            "creditcard.fill", "banknote.fill", "dollarsign.circle.fill", "bitcoinsign.circle.fill",
+            "wallet.pass.fill", "cart.fill", "bag.fill", "gift.fill", "tag.fill", "chart.line.uptrend.xyaxis"]),
+        Group(title: "Communication", names: [
+            "envelope.fill", "phone.fill", "message.fill", "bubble.left.fill", "bell.fill", "calendar", "clock.fill"]),
+        Group(title: "Devices & Internet", names: [
+            "globe", "network", "wifi", "cloud.fill", "server.rack", "desktopcomputer", "laptopcomputer", "iphone",
+            "cpu.fill", "externaldrive.fill", "printer.fill", "terminal.fill",
+            "chevron.left.forwardslash.chevron.right"]),
+        Group(title: "Media & Leisure", names: [
+            "gamecontroller.fill", "tv.fill", "music.note", "film.fill", "camera.fill", "photo.fill", "book.fill",
+            "cup.and.saucer.fill", "fork.knife", "dumbbell.fill", "sportscourt.fill"]),
+        Group(title: "Health & Travel", names: [
+            "heart.fill", "cross.case.fill", "pills.fill", "stethoscope", "pawprint.fill", "leaf.fill", "car.fill",
+            "airplane", "tram.fill", "bicycle"]),
+        Group(title: "Objects & Symbols", names: [
+            "folder.fill", "doc.fill", "doc.text.fill", "bookmark.fill", "wrench.and.screwdriver.fill", "hammer.fill",
+            "star.fill", "bolt.fill", "flame.fill", "flag.fill", "crown.fill", "sparkles"]),
     ]
+    static let curated = curatedGroups.flatMap(\.names)
+
+    /// The groups with the names this system can draw.
+    static let groups: [Group] = curatedGroups.compactMap { group in
+        let names = group.names.filter { isValid($0) }
+        return names.isEmpty ? nil : Group(title: group.title, names: names)
+    }
+
+    /// What the picker shows: the groups, or one group of matches while searching.
+    static func groups(matching query: String) -> [Group] {
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return groups }
+        let names = matching(query)
+        return names.isEmpty ? [] : [Group(title: "Results", names: names)]
+    }
 
     /// The curated names this system can draw.
     static let available: [String] = curated.filter { Self.isValid($0) }

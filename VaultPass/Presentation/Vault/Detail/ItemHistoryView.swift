@@ -130,7 +130,7 @@ nonisolated enum ItemHistoryList {
     static func rows(changes: [ItemFieldChange], passwordHistory: [PasswordHistoryEntry]) -> [ItemHistoryViewModel.Row] {
         var result = changes.map { change in
             ItemHistoryViewModel.Row(
-                id: change.id.uuidString, fieldKey: change.fieldKey, label: change.label, value: change.oldValue,
+                id: change.id.uuidString, fieldKey: change.fieldKey, label: InternalFieldName.label(change.label), value: change.oldValue,
                 change: change.change, concealed: change.concealed, date: change.date,
                 source: change.source == .thisMac ? "Changed on \(DeviceWording.thisDevice)" : "Changed on another device",
                 truncated: change.truncated)

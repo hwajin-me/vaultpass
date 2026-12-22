@@ -19,7 +19,7 @@ struct AttachmentConfirmSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.none) {
 
-            // Header
+            #if os(macOS)
             Text("Add Attachment")
                 .font(Typography.pageTitle)
                 .padding(.top, Spacing.pageTop)
@@ -27,6 +27,7 @@ struct AttachmentConfirmSheet: View {
                 .padding(.bottom, Spacing.pageHeaderBottom)
 
             Divider()
+            #endif
 
             // File details
             VStack(alignment: .leading, spacing: Spacing.headerGap) {
@@ -84,33 +85,37 @@ struct AttachmentConfirmSheet: View {
                 .accessibilityElement(children: .combine)
             }
 
+            #if os(macOS)
             Divider()
 
-            // Confirm / Cancel buttons
             HStack {
-                // Cancel remains enabled during upload (task 6.4b)
-                Button("Cancel") {
-                    viewModel.cancel()
-                }
-                .keyboardShortcut(.cancelAction)
-                .accessibilityHint(viewModel.isUploading ? "Stops the upload. Nothing is added to the item." : "")
-
+                cancelButton
                 Spacer()
-
-                Button(viewModel.uploadError == nil ? "Upload" : "Try Again") {
-                    viewModel.confirm()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(viewModel.isUploading)
-                .vaultMutationControl()
+                uploadButton
             }
             .padding(.horizontal, Spacing.pageMargin)
             .padding(.vertical, Spacing.rowVertical * 1.5)
+            #endif
         }
-        .frame(minWidth: ControlMetrics.sheetMinWidth, idealWidth: ControlMetrics.sheetIdealWidth)
+        .sheetFrame(minWidth: ControlMetrics.sheetMinWidth, idealWidth: ControlMetrics.sheetIdealWidth)
         .interactiveDismissDisabled(viewModel.isUploading)
         .onChange(of: viewModel.isDismissed) { _, dismissed in
             if dismissed { dismiss() }
         }
+        .sheetActions(title: "Add Attachment", cancel: cancelButton, confirm: uploadButton)
+    }
+
+    /// Remains enabled during upload.
+    private var cancelButton: some View {
+        Button("Cancel") { viewModel.cancel() }
+            .keyboardShortcut(.cancelAction)
+            .accessibilityHint(viewModel.isUploading ? "Stops the upload. Nothing is added to the item." : "")
+    }
+
+    private var uploadButton: some View {
+        Button(viewModel.uploadError == nil ? "Upload" : "Try Again") { viewModel.confirm() }
+            .keyboardShortcut(.defaultAction)
+            .disabled(viewModel.isUploading)
+            .vaultMutationControl()
     }
 }

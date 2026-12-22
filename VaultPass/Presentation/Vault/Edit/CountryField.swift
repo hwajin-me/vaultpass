@@ -12,133 +12,109 @@ struct CountryField: View {
     var body: some View {
         let display = CountryRegion.display(value)
         LabeledContent(label) {
-            Button {
-                showsPicker = true
-            } label: {
-                HStack(spacing: Spacing.headerGap) {
-                    Text(value.isEmpty ? "Choose…" : display.text)
-                        .foregroundStyle(value.isEmpty ? .secondary : .primary)
-                    Image(systemName: "chevron.up.chevron.down").foregroundStyle(.secondary).accessibilityHidden(true)
-                }
+            Button { showsPicker = true } label: {
+                PickerValueLabel(text: value.isEmpty ? "Choose a country" : display.text, isPlaceholder: value.isEmpty)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .help("Choose \(label)")
             .accessibilityLabel(label)
             .accessibilityValue(value.isEmpty ? "None" : display.name)
             .accessibilityHint("Opens a searchable list of countries and regions")
-            .popover(isPresented: $showsPicker, arrowEdge: .trailing) {
-                CountryPickerList(current: value) { chosen in
-                    if let chosen { value = chosen }
-                    showsPicker = false
-                }
+        }
+        #if os(iOS)
+        .labeledContentStyle(.vertical)
+        #endif
+        .font(Typography.fieldValue)
+        .pickerPresentation(isPresented: $showsPicker, title: label, arrowEdge: .trailing) {
+            CountryPicker(current: value) { chosen in
+                value = chosen
+                showsPicker = false
             }
         }
-        .font(Typography.fieldValue)
     }
 }
 
-/// The searchable list. The search field has focus; ↓ moves into the list, Return or a double
-/// click chooses, Esc closes without a change.
-private struct CountryPickerList: View {
+/// The countries and calling codes the pickers list, by localized name.
+nonisolated enum CountryPickerOptions {
+    /// Clears the field. Not a region code, so it can never be stored.
+    static let none = "none"
+
+    static func countries(current: String, recent: [String], locale: Locale = .current) -> [PickerOptionSection] {
+        let chosen = CountryRegion.code(current)
+        var top = CountryRegion.suggested(recent: [chosen].compactMap { $0 } + recent, locale: locale)
+            .map { option($0, locale: locale) }
+        if !current.isEmpty { top.insert(PickerOption(id: none, title: "None", isSearchable: false), at: 0) }
+        return [
+            PickerOptionSection(id: "suggested", title: "Suggested", options: top),
+            PickerOptionSection(id: "all", title: "All Countries and Regions",
+                                options: CountryRegion.codesByName(locale: locale).map { option($0, locale: locale) }),
+        ]
+    }
+
+    static func callingCodes(current: String?, recent: [String], locale: Locale = .current) -> [PickerOptionSection] {
+        let codes = Dictionary(PhoneNumber.countries.map { ($0.region, $0.callingCode) }, uniquingKeysWith: { first, _ in first })
+        func row(_ region: String) -> PickerOption? {
+            codes[region].map { option(region, callingCode: $0, locale: locale) }
+        }
+        var top = CountryRegion.suggested(recent: [current].compactMap { $0 } + recent, locale: locale).compactMap(row)
+        if current != nil { top.insert(PickerOption(id: none, title: "No Country Code", isSearchable: false), at: 0) }
+        return [
+            PickerOptionSection(id: "suggested", title: "Suggested", options: top),
+            PickerOptionSection(id: "all", title: "All Countries and Regions",
+                                options: CountryRegion.codesByName(locale: locale).compactMap(row)),
+        ]
+    }
+
+    private static func option(_ region: String, callingCode: String? = nil, locale: Locale) -> PickerOption {
+        PickerOption(id: region, title: CountryRegion.name(region, locale: locale) ?? region,
+                     flag: CountryRegion.flag(region), detail: callingCode.map { "+" + $0 },
+                     keywords: CountryRegion.searchNames(region))
+    }
+}
+
+/// Countries chosen lately, offered first in both pickers.
+enum RecentCountries {
+    static let key = "countryPicker.recent"
+    private static let limit = 5
+
+    static func list(_ stored: String) -> [String] { stored.split(separator: ",").map(String.init) }
+    static func adding(_ code: String, to stored: String) -> String {
+        ([code] + list(stored).filter { $0 != code }).prefix(limit).joined(separator: ",")
+    }
+}
+
+private struct CountryPicker: View {
     let current: String
-    /// The value to store, or nil to keep the current one.
-    let choose: (String?) -> Void
-    @State private var query = ""
-    @State private var selection: String?
-    @FocusState private var searchFocused: Bool
-    @FocusState private var listFocused: Bool
-    @Preference(Self.recentKey) private var recentStorage = ""
-
-    private static let recentKey = "countryPicker.recent"
-    private static let recentLimit = 5
-    /// Row value that clears the field.
-    private static let none = "\u{0}none"
-    /// Row value that keeps free text another client stored.
-    private static let keep = "\u{0}keep"
-
-    private var recent: [String] { recentStorage.split(separator: ",").map(String.init) }
-    private var isFreeText: Bool { !current.isEmpty && CountryRegion.code(current) == nil }
+    /// The value to store: a code, or "" to clear the field.
+    let choose: (String) -> Void
+    @Preference(RecentCountries.key) private var recent = ""
 
     var body: some View {
-        let matches = CountryRegion.search(query)
-        let suggested = query.isEmpty ? CountryRegion.suggested(recent: recent) : []
-        VStack(alignment: .leading, spacing: Spacing.headerGap) {
-            TextField("Search countries and regions", text: $query)
-                .textFieldStyle(.roundedBorder)
-                .focused($searchFocused)
-                .accessibilityLabel("Search countries and regions")
-                .onSubmit { if let first = matches.first { commit(first) } }
-                .onKeyPress(.downArrow) {
-                    selection = selection ?? (suggested.first ?? matches.first)
-                    listFocused = true
-                    return .handled
-                }
-            List(selection: $selection) {
-                if query.isEmpty {
-                    Section {
-                        if isFreeText {
-                            Text("Keep “\(current)”").tag(Optional(Self.keep))
-                        }
-                        if !current.isEmpty {
-                            Text("None").tag(Optional(Self.none))
-                        }
-                        ForEach(suggested, id: \.self) { row($0) }
-                    } header: {
-                        Text("Suggested")
-                    }
-                }
-                Section {
-                    ForEach(matches, id: \.self) { row($0) }
-                } header: {
-                    Text(query.isEmpty ? "All Countries and Regions" : "Matches")
-                }
-            }
-            .focused($listFocused)
-            .contextMenu(forSelectionType: String.self, menu: { _ in }, primaryAction: { chosen in
-                if let first = chosen.first { commit(first) }
-            })
-            .onKeyPress(.return) {
-                guard let selection else { return .ignored }
-                commit(selection)
-                return .handled
-            }
-            .accessibilityLabel("Countries and regions")
-            if matches.isEmpty {
-                Text("No country or region matches “\(query)”.")
-                    .font(Typography.fieldLabel)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(Spacing.rowHorizontal)
-        .frame(width: ControlMetrics.compactSheetWidth, height: ControlMetrics.quickAccessListHeight)
-        .onAppear {
-            selection = CountryRegion.code(current)
-            searchFocused = true
-        }
-        .onExitCommand { choose(nil) }
+        OptionPickerList(prompt: "Search countries and regions",
+                         selected: Set([CountryRegion.code(current)].compactMap { $0 }),
+                         load: { CountryPickerOptions.countries(current: current, recent: RecentCountries.list(recent)) },
+                         choose: { chosen in
+                             guard let code = CountryRegion.code(chosen) else { return choose("") }
+                             recent = RecentCountries.adding(code, to: recent)
+                             choose(code)
+                         }) { PickerOptionRow(option: $0) }
     }
+}
 
-    private func row(_ code: String) -> some View {
-        let name = CountryRegion.name(code) ?? code
-        return HStack(spacing: Spacing.headerGap) {
-            Text(CountryRegion.flag(code)).accessibilityHidden(true)
-            Text(name)
-            Spacer()
-            Text(code).font(Typography.utility).foregroundStyle(.secondary).accessibilityHidden(true)
-        }
-        .tag(Optional(code))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(name)
-    }
+/// Calling codes with their flags; found by country name, region code or number ("82").
+struct CallingCodePicker: View {
+    let region: String?
+    /// The chosen region, or nil for no calling code.
+    let choose: (String?) -> Void
+    @Preference(RecentCountries.key) private var recent = ""
 
-    private func commit(_ row: String) {
-        switch row {
-        case Self.keep: choose(nil)
-        case Self.none: choose("")
-        default:
-            guard let code = CountryRegion.code(row) else { return choose(nil) }
-            recentStorage = ([code] + recent.filter { $0 != code }).prefix(Self.recentLimit).joined(separator: ",")
-            choose(code)
-        }
+    var body: some View {
+        OptionPickerList(prompt: "Search country or code", selected: Set([region].compactMap { $0 }),
+                         load: { CountryPickerOptions.callingCodes(current: region, recent: RecentCountries.list(recent)) },
+                         choose: { chosen in
+                             guard chosen != CountryPickerOptions.none else { return choose(nil) }
+                             recent = RecentCountries.adding(chosen, to: recent)
+                             choose(chosen)
+                         }) { PickerOptionRow(option: $0) }
     }
 }

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Edit: "Sign in with" sits beside the username and password, and opens a searchable list of every login. Related items
+  use the same list, where several can be checked at once.
+- Edit: the icon editor, password generator and country lists are redesigned. On iPhone they fill their sheet and have a
+  title and a close button. Icons can also come from Photos.
+- Edit: phone numbers show the country's flag, and typing +82 chooses the country by itself.
+- Edit: dates start with Add Date and can be cleared, instead of a switch. Currencies have a searchable list.
+- Fields VaultPass keeps for itself show a proper name, never "vaultpass:…". "Prefer on this site" no longer adds a
+  visible custom field.
+- iPhone: the Send, Move to Organization, attachment, large type and Wi-Fi code sheets fit the screen.
+- Fixed: choosing an icon while editing could undo changes made to custom fields since the editor opened.
 - Import: a progress view shows the whole import and every item, can be stopped, and returns to the first screen when
   everything went well. Problems stay on screen until you have read them.
 - Import: Replace deletes the item you already have for good and puts the imported one in its place. The old item is

@@ -90,7 +90,7 @@ struct CustomFieldsSection: View {
 
     @ViewBuilder
     private func customFieldRow(_ field: CustomField, draftField: DraftCustomField, isSectionMember: Bool) -> some View {
-        let label = isSectionMember ? CustomFieldSections.displayLabel(field.name) : field.name
+        let label = isSectionMember ? InternalFieldName.label(CustomFieldSections.displayLabel(field.name)) : InternalFieldName.label(field.name)
         let normalized = field.type == .text ? LegacyCustomFieldNormalizer.normalize(field.value ?? "") : LegacyCustomFieldNormalizer.Result(value: field.value ?? "", kind: nil)
         let kind = draftField.kind ?? normalized.kind ?? CustomFieldKind.fallback(field.type)
         let country = draftField.country ?? identityCountry
@@ -247,7 +247,7 @@ struct CustomFieldGroupSections: View {
                                 let kind = draft.entries[position].field.kind ?? CustomFieldKind.fallback(field.type)
                                 guard field.type != .hidden, field.type != .linked, kind.storageType != .hidden else { return nil }
                                 let value = kind == .json ? field.value ?? "" : LegacyCustomFieldNormalizer.normalize(field.value ?? "").value
-                                return "\(CustomFieldSections.layout(fields).usedFallback && group.section != nil ? CustomFieldSections.displayLabel(field.name) : field.name): \(value)"
+                                return "\(CustomFieldSections.layout(fields).usedFallback && group.section != nil ? InternalFieldName.label(CustomFieldSections.displayLabel(field.name)) : InternalFieldName.label(field.name)): \(value)"
                             }
                             onCopy(lines.joined(separator: "\n"))
                         } label: {

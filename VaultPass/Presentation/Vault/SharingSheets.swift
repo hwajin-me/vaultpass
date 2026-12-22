@@ -83,12 +83,17 @@ struct ShareItemSheet: View {
                 .keyboardShortcut(.defaultAction)
         }
         .padding(Spacing.authCardPadding)
+        #if os(macOS)
         .frame(width: ControlMetrics.compactSheetWidth)
+        #else
+        .presentationDetents([.medium])
+        #endif
     }
 
     private var mover: some View {
         VStack(alignment: .leading, spacing: Spacing.headerGap) {
             Text("Move \u{201C}\(item.name)\u{201D} to Organization").font(Typography.sectionHeader).accessibilityAddTraits(.isHeader)
+                .sheetTextInset()
             Form {
                 Picker("Organization", selection: $organizationId) {
                     Text("Choose an organization").tag("")
@@ -112,35 +117,53 @@ struct ShareItemSheet: View {
             }
             .formStyle(.grouped)
             .disabled(busy || finishedWithWarning)
-            summary
-            if legacyAttachmentCount > 0 {
-                InlineNotice(message: "\(legacyAttachmentCount) attachment(s) use an older format. If the move is refused, save them to disk, delete them from the item, move it, then attach them again.")
-            }
-            if let error { InlineNotice(message: error, isError: true) }
-            if busy {
-                HStack(spacing: Spacing.headerGap) {
-                    ProgressView().controlSize(.small)
-                    Text("Moving…").font(Typography.progressLabel)
+            Group {
+                summary
+                if legacyAttachmentCount > 0 {
+                    InlineNotice(message: "\(legacyAttachmentCount) attachment(s) use an older format. If the move is refused, save them to disk, delete them from the item, move it, then attach them again.")
                 }
-                .accessibilityElement(children: .combine)
+                if let error { InlineNotice(message: error, isError: true) }
+                if busy {
+                    HStack(spacing: Spacing.headerGap) {
+                        ProgressView().controlSize(.small)
+                        Text("Moving…").font(Typography.progressLabel)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
             }
+            .sheetTextInset()
+            #if os(macOS)
             // Both buttons trailing, the action last, as macOS sheets place them.
             HStack {
                 Spacer()
-                if finishedWithWarning {
-                    Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-                } else {
-                    Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
-                    Button("Move") { share() }
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(readOnly || busy || organizationId.isEmpty || selected.isEmpty)
-                        .vaultMutationControl()
-                }
+                cancelButton
+                moveButton
             }
+            #endif
         }
+        #if os(macOS)
         .padding(Spacing.pageMargin)
-        .frame(minWidth: ControlMetrics.sheetMinWidth, idealWidth: ControlMetrics.sheetIdealWidth, minHeight: ControlMetrics.sheetMinHeight)
+        #endif
+        .sheetFrame(minWidth: ControlMetrics.sheetMinWidth, idealWidth: ControlMetrics.sheetIdealWidth, minHeight: ControlMetrics.sheetMinHeight)
+        .sheetActions(title: "Move to Organization", cancel: cancelButton, confirm: moveButton)
+    }
+
+    @ViewBuilder private var cancelButton: some View {
+        if !finishedWithWarning {
+            Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
+        }
+    }
+
+    @ViewBuilder private var moveButton: some View {
+        if finishedWithWarning {
+            Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+        } else {
+            Button("Move") { share() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(readOnly || busy || organizationId.isEmpty || selected.isEmpty)
+                .vaultMutationControl()
+        }
     }
 
     /// Plain-language consequences, updated as the user chooses.
@@ -250,14 +273,18 @@ struct SendEditorSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.headerGap) {
             if let created = model.created {
-                createdView(created)
+                createdView(created).sheetTextInset()
             } else {
                 form
             }
         }
+        #if os(macOS)
         .padding(Spacing.pageMargin)
-        .frame(minWidth: ControlMetrics.sheetMinWidth, idealWidth: ControlMetrics.sheetIdealWidth,
-               minHeight: ControlMetrics.listSheetMinHeight, idealHeight: ControlMetrics.listSheetIdealHeight)
+        #endif
+        .sheetFrame(minWidth: ControlMetrics.sheetMinWidth, idealWidth: ControlMetrics.sheetIdealWidth,
+                    minHeight: ControlMetrics.listSheetMinHeight, idealHeight: ControlMetrics.listSheetIdealHeight)
+        .modifier(SendSheetBar(title: model.created == nil ? model.title : "Send Created", showsActions: model.created == nil,
+                               cancel: cancelButton, submit: submitButton))
         .interactiveDismissDisabled(model.busy)
         .task {
             nameFocused = true
@@ -289,25 +316,10 @@ struct SendEditorSheet: View {
 
     @ViewBuilder
     private var form: some View {
+        #if os(macOS)
         Text(model.title).font(Typography.sectionHeader).accessibilityAddTraits(.isHeader)
-        if model.isLoadingDetails {
-            HStack(spacing: Spacing.headerGap) {
-                ProgressView().controlSize(.small)
-                Text("Loading Send…").font(Typography.fieldLabel)
-            }
-        }
-        if let reason = model.editBlockedReason {
-            InlineNotice(message: reason)
-        } else if readOnly {
-            // Offline: say why Save is disabled instead of leaving a dead button.
-            InlineNotice(message: VaultAccessError.readOnly.localizedDescription)
-        }
-        if let summary = model.accessSummary {
-            Label(summary, systemImage: "envelope.badge.shield.half.filled")
-                .font(Typography.fieldLabel)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel("Access limited. \(summary)")
-        }
+        #endif
+        Group { formNotices }.sheetTextInset()
         Form {
             if !model.isEditing && model.canCreateFiles {
                 Picker("Type", selection: $model.kind) {
@@ -387,25 +399,58 @@ struct SendEditorSheet: View {
                 .opacity(dropTargeted ? 1 : 0)
                 .allowsHitTesting(false)
         }
-        if let message = model.visibleValidationMessage ?? model.errorMessage {
-            InlineNotice(message: message, isError: true)
+        Group {
+            if let message = model.visibleValidationMessage ?? model.errorMessage {
+                InlineNotice(message: message, isError: true)
+            }
+            if model.busy { progressView }
         }
-        if model.busy { progressView }
+        .sheetTextInset()
         // The sheet's action bar is the control layer: neutral glass to leave, prominent glass
         // for the one action the sheet exists for. The form above stays plain content.
+        #if os(macOS)
         HStack {
-            Button(model.busy ? "Stop" : "Cancel", role: .cancel) { model.cancel() }
-                .modifier(FloatingActionStyle())
-                .keyboardShortcut(.cancelAction)
-                .accessibilityHint(model.busy ? "Stops the transfer. Nothing is created." : "Closes without saving")
+            cancelButton.modifier(FloatingActionStyle())
             Spacer()
-            Button(model.isEditing ? "Save" : "Create Send") { model.submit() }
-                .modifier(FloatingActionStyle(prominent: true))
-                .keyboardShortcut(.defaultAction)
-                .disabled(readOnly || model.busy || model.isLoadingDetails || model.editBlockedReason != nil
-                          || limitTextIsInvalid)
-                .vaultMutationControl()
+            submitButton.modifier(FloatingActionStyle(prominent: true))
         }
+        #endif
+    }
+
+    /// What the user should know before filling in the form.
+    @ViewBuilder private var formNotices: some View {
+        if model.isLoadingDetails {
+            HStack(spacing: Spacing.headerGap) {
+                ProgressView().controlSize(.small)
+                Text("Loading Send…").font(Typography.fieldLabel)
+            }
+        }
+        if let reason = model.editBlockedReason {
+            InlineNotice(message: reason)
+        } else if readOnly {
+            // Offline: say why Save is disabled instead of leaving a dead button.
+            InlineNotice(message: VaultAccessError.readOnly.localizedDescription)
+        }
+        if let summary = model.accessSummary {
+            Label(summary, systemImage: "envelope.badge.shield.half.filled")
+                .font(Typography.fieldLabel)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel("Access limited. \(summary)")
+        }
+    }
+
+    private var cancelButton: some View {
+        Button(model.busy ? "Stop" : "Cancel", role: .cancel) { model.cancel() }
+            .keyboardShortcut(.cancelAction)
+            .accessibilityHint(model.busy ? "Stops the transfer. Nothing is created." : "Closes without saving")
+    }
+
+    private var submitButton: some View {
+        Button(model.isEditing ? "Save" : "Create Send") { model.submit() }
+            .keyboardShortcut(.defaultAction)
+            .disabled(readOnly || model.busy || model.isLoadingDetails || model.editBlockedReason != nil
+                      || limitTextIsInvalid)
+            .vaultMutationControl()
     }
 
     /// The typed limit cannot be used; Save waits so the last valid value is not saved silently.
@@ -510,7 +555,9 @@ struct SendEditorSheet: View {
 
     @ViewBuilder
     private func createdView(_ send: TextSend) -> some View {
+        #if os(macOS)
         Text("Send created").font(Typography.sectionHeader).accessibilityAddTraits(.isHeader)
+        #endif
         Text("Anyone with this link can open the Send until it is deleted, expires or reaches its access limit. The link contains the key, so share it only with the recipient.")
             .font(Typography.fieldLabel)
             .fixedSize(horizontal: false, vertical: true)
@@ -612,5 +659,19 @@ nonisolated enum SendAvailability {
         let time = date.formatted(style.hour().minute())
         let zone = date.formatted(style.timeZone(.specificName(.short)))
         return "\(day) at \(time) (\(zone))"
+    }
+}
+
+/// The Send editor's iOS navigation bar. The "Send created" page keeps its own buttons, so the
+/// bar shows only the title there.
+private struct SendSheetBar<Cancel: View, Submit: View>: ViewModifier {
+    let title: String
+    let showsActions: Bool
+    let cancel: Cancel
+    let submit: Submit
+
+    func body(content: Content) -> some View {
+        content.sheetActions(title: title, cancel: Group { if showsActions { cancel } },
+                             confirm: Group { if showsActions { submit } })
     }
 }

@@ -9,8 +9,17 @@ struct LabeledTextInput: View {
     var error: String?
     var submitted = false
     @State private var edited = false
+    /// On iOS the label sits above the field, so an empty field without a hint is a blank line
+    /// that does not look like it takes text.
+    private var prompt: String {
+        #if os(iOS)
+        example.isEmpty ? "Add \(title)" : example
+        #else
+        example
+        #endif
+    }
     private var input: some View {
-        TextField(title, text: $text, prompt: Text(example)).labelsHidden()
+        TextField(title, text: $text, prompt: Text(prompt)).labelsHidden()
             .accessibilityLabel(title)
             .onChange(of: text) { edited = true }
     }
@@ -125,8 +134,12 @@ struct NativeSelection<Value: Hashable>: View {
     let options: [(value: Value, label: String)]
     var radio = false
     var body: some View {
-        if radio { picker.pickerStyle(.radioGroup) }
-        else { picker.pickerStyle(.menu) }
+        // iOS has no radio buttons; a segmented control in a form would drop the title.
+        #if os(macOS)
+        if radio { picker.pickerStyle(.radioGroup) } else { picker.pickerStyle(.menu) }
+        #else
+        picker.pickerStyle(.menu)
+        #endif
     }
     private var picker: some View {
         Picker(title, selection: $selection) {
@@ -234,7 +247,20 @@ nonisolated struct PhoneEntry: Equatable {
     }
 }
 
-/// Countries for the calling-code menu: the current region first, then by localized name.
+nonisolated extension PhoneEntry {
+    /// The entry after `text` was typed or pasted into the number field. "+82" picks the calling
+    /// code the moment it is complete and leaves only the number in the field.
+    func typing(_ text: String) -> PhoneEntry {
+        guard let typed = PhoneNumber.typedCallingCode(text) else {
+            // `stored` puts the space after the code; one typed there would double it.
+            return PhoneEntry(callingCode: callingCode, local: callingCode == nil ? text : String(text.drop { $0 == " " }))
+        }
+        let separators: Set<Character> = [" ", "-", ".", "\u{00A0}"]
+        return PhoneEntry(callingCode: typed.callingCode, local: String(typed.rest.drop { separators.contains($0) }))
+    }
+}
+
+/// Countries for the calling-code picker: the current region first, then by localized name.
 @MainActor
 enum PhoneCountries {
     nonisolated struct Entry: Identifiable, Hashable {
@@ -267,61 +293,93 @@ enum PhoneCountries {
     }
 }
 
-/// Phone input: a calling-code menu (type a country name to jump) beside the number.
-/// Pasting "+82 10-1234-5678" into the number field moves "+82" into the menu.
+/// Phone input with its label. `PhoneNumberInput` is the control alone.
 struct PhoneNumberField: View {
     @FocusState private var inputFocused: Bool
     let title: String
     @Binding var value: String?
+
+    var body: some View {
+        LabeledContent(title) { PhoneNumberInput(title: title, value: $value, focus: $inputFocused) }
+            #if os(iOS)
+            .labeledContentStyle(.vertical)
+            .editorFocusArea($inputFocused)
+            #endif
+    }
+}
+
+/// The country's flag and calling code, then the number. The button opens a searchable list;
+/// typing or pasting "+82 10-1234-5678" chooses the country by itself.
+struct PhoneNumberInput: View {
+    let title: String
+    @Binding var value: String?
+    var focus: FocusState<Bool>.Binding
     @State private var entry = PhoneEntry(callingCode: nil, local: "")
     @State private var region: String?
     @State private var loaded = false
+    @State private var showsPicker = false
 
     var body: some View {
-        LabeledContent(title) {
-            HStack(spacing: Spacing.headerGap) {
-                Picker("Country calling code for \(title)", selection: Binding(
-                    get: { region },
-                    set: { newRegion in
-                        region = newRegion
-                        entry.callingCode = PhoneCountries.all.first { $0.region == newRegion }?.callingCode
-                        write()
-                    })) {
-                    Text("No Code").tag(String?.none)
-                    Divider()
-                    ForEach(PhoneCountries.all) { country in
-                        Text(country.title).tag(Optional(country.region))
-                    }
-                }
+        HStack(spacing: Spacing.itemRowGap) {
+            countryButton
+            TextField(title, text: Binding(get: { entry.local }, set: type), prompt: Text("Phone number"))
                 .labelsHidden()
-                .pickerStyle(.menu)
-                .fixedSize()
-                TextField(title, text: Binding(
-                    get: { entry.local },
-                    set: { text in
-                        if text.trimmingCharacters(in: .whitespaces).hasPrefix("+") {
-                            let pasted = PhoneEntry(stored: text)
-                            if pasted.callingCode != nil {
-                                entry = pasted
-                                region = PhoneCountries.region(for: pasted.callingCode)
-                                write()
-                                return
-                            }
-                        }
-                        entry.local = text
-                        write()
-                    }), prompt: Text("Phone number"))
-                    .labelsHidden()
-                    .focused($inputFocused)
-                    .accessibilityLabel(title)
-            }
+                .focused(focus)
+                #if os(iOS)
+                .keyboardType(.phonePad)
+                .textContentType(.telephoneNumber)
+                #endif
+                .accessibilityLabel(title)
+                .accessibilityHint("Start with a plus sign and a country code to choose the country.")
         }
-        #if os(iOS)
-        .labeledContentStyle(.vertical)
-        .editorFocusArea($inputFocused)
-        #endif
         .onAppear(perform: load)
         .onChange(of: value) { if !loaded || value != (entry.stored.isEmpty ? nil : entry.stored) { load() } }
+        .pickerPresentation(isPresented: $showsPicker, title: "Country Code") {
+            CallingCodePicker(region: region) { chosen in
+                region = chosen
+                entry.callingCode = PhoneCountries.all.first { $0.region == chosen }?.callingCode
+                write()
+                showsPicker = false
+            }
+        }
+    }
+
+    private var countryButton: some View {
+        Button { showsPicker = true } label: {
+            HStack(spacing: Spacing.small) {
+                if let region { Text(CountryRegion.flag(region)).font(Typography.sectionHeader) }
+                else { Image(systemName: "globe").foregroundStyle(.secondary) }
+                if let code = entry.callingCode { Text("+" + code).font(Typography.fieldValue.monospacedDigit()) }
+                PickerChevron()
+            }
+            .padding(.horizontal, Spacing.itemRowGap)
+            .padding(.vertical, Spacing.small)
+            .background(.quaternary, in: Capsule())
+            #if os(iOS)
+            .frame(minHeight: MobileMetrics.touchTarget)
+            #endif
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("Choose the country calling code")
+        .accessibilityLabel("Country code for \(title)")
+        .accessibilityValue(PhoneCountries.all.first { $0.region == region }?.title
+                            ?? entry.callingCode.map { "+" + $0 } ?? "None")
+        .accessibilityIdentifier(AccessibilityID.Edit.phoneCountry)
+    }
+
+    private func type(_ text: String) {
+        let next = entry.typing(text)
+        // Same code again: keep the country, several share one (+1, +7, +44).
+        if next.callingCode != entry.callingCode {
+            region = PhoneCountries.region(for: next.callingCode)
+            if let country = PhoneCountries.all.first(where: { $0.region == region }) {
+                AccessibilityNotification.Announcement("Country set to \(country.title)").post()
+            }
+        }
+        entry = next
+        write()
     }
 
     private func load() {
@@ -334,6 +392,55 @@ struct PhoneNumberField: View {
     private func write() {
         let stored = entry.stored
         value = stored.isEmpty ? nil : stored
+    }
+}
+
+// MARK: - Optional dates
+
+/// A date that may be missing: "Add Date" until there is one, then the date and a clear button.
+/// (A switch beside "Not set" looked like a setting and did not say what it would do.)
+struct OptionalDateInput: View {
+    let title: String
+    /// ISO 8601 calendar date (yyyy-MM-dd), or "" for none.
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: Spacing.headerGap) {
+            if text.isEmpty {
+                Button { text = ItemTemplate.isoDate(Date()) } label: {
+                    Label("Add Date", systemImage: "calendar.badge.plus").detailActionTarget()
+                        .foregroundStyle(AccentStyle.text)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Add \(title)")
+            } else {
+                if let date = ItemTemplate.date(text) {
+                    DatePicker(title, selection: Binding(get: { date }, set: { text = ItemTemplate.isoDate($0) }),
+                               displayedComponents: .date)
+                        .datePickerStyle(.field)
+                        .labelsHidden()
+                        .environment(\.calendar, ItemTemplate.dateCalendar)
+                        .environment(\.timeZone, ItemTemplate.dateTimeZone)
+                } else {
+                    // Written by another client in its own format: shown and edited as written.
+                    // A date picker would show today and hide what is stored.
+                    TextField(title, text: $text, prompt: Text(verbatim: "YYYY-MM-DD")).labelsHidden()
+                        .accessibilityLabel(title)
+                }
+                #if os(iOS)
+                Spacer(minLength: Spacing.none)
+                #endif
+                Button("Clear \(title)", systemImage: "xmark.circle.fill") { text = "" }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Clear")
+                    #if os(iOS)
+                    .frame(minWidth: MobileMetrics.touchTarget, minHeight: MobileMetrics.touchTarget)
+                    .contentShape(Rectangle())
+                    #endif
+            }
+        }
     }
 }
 

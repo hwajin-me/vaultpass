@@ -96,6 +96,14 @@ struct MaskedEditFieldRow: View {
     @Preference("secretRevealTimeoutSeconds") private var revealTimeoutSeconds = SecretDisplay.revealTimeoutSeconds
 
     private var hasValue: Bool { !(value ?? "").isEmpty }
+    /// As in `LabeledTextInput`: below its label an empty field needs a hint to look editable.
+    private var prompt: String {
+        #if os(iOS)
+        "Add \(label)"
+        #else
+        ""
+        #endif
+    }
 
     var body: some View {
         LabeledContent(label) {
@@ -109,7 +117,7 @@ struct MaskedEditFieldRow: View {
                             get:  { value ?? "" },
                             set:  { value = $0.isEmpty ? nil : $0 }
                         ),
-                        prompt: Text(verbatim: "")
+                        prompt: Text(verbatim: prompt)
                     ) { Text(label) }
                     .labelsHidden()
                     .accessibilityLabel(label)
@@ -123,7 +131,7 @@ struct MaskedEditFieldRow: View {
                             get:  { value ?? "" },
                             set:  { value = $0.isEmpty ? nil : $0 }
                         ),
-                        prompt: Text(verbatim: "")
+                        prompt: Text(verbatim: prompt)
                     ) { Text(label) }
                     .labelsHidden()
                     .accessibilityLabel(label)
@@ -144,7 +152,7 @@ struct MaskedEditFieldRow: View {
                     showGenerator.toggle()
                 }
                 .accessibilityIdentifier(AccessibilityID.Generator.triggerButton)
-                .popover(isPresented: $showGenerator) {
+                .pickerPresentation(isPresented: $showGenerator, title: "Password Generator") {
                     if let vm = generatorVM {
                         PasswordGeneratorView(
                             viewModel: vm,
