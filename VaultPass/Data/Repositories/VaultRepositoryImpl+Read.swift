@@ -99,7 +99,7 @@ extension VaultRepositoryImpl: VaultSearchRepository {
                              collections: [OrgCollection], includeConcealed: Bool) async throws -> VaultSearchResults {
         try Task.checkCancellation()
         let hidden = try includeConcealed
-            ? VaultConcealedSearch.matches(query, in: base, collections: collections) : [:]
+            ? VaultConcealedSearch.matches(query, in: base, collections: collections, configuration: index.configuration) : [:]
         return try index.search(query, in: base, concealedMatches: hidden)
     }
 }

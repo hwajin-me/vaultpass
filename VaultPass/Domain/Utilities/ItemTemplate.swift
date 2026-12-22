@@ -9,6 +9,7 @@ import Foundation
 /// number) are never written to `ssn`: that field means a US Social Security number to every
 /// other Bitwarden client and to AutoFill.
 nonisolated enum ItemTemplate: String, CaseIterable {
+    case certificate
     case person
     case bankAccount = "bank-account"
     case router
@@ -85,6 +86,7 @@ nonisolated enum ItemTemplate: String, CaseIterable {
         case .softwareLicense: "Software License"
         case .bankAccount: "Bank Account"
         case .router: "Router / Wi-Fi"
+        case .certificate: "Certificate"
         case .apiCredential: "API Credential"
         case .idCard: "ID Card"
         case .driversLicense: "Driver's License"
@@ -113,6 +115,7 @@ nonisolated enum ItemTemplate: String, CaseIterable {
         case .softwareLicense: "key"
         case .bankAccount: "building.columns"
         case .router: "wifi.router"
+        case .certificate: "doc.badge.plus"
         case .apiCredential: "key.horizontal"
         case .idCard, .jpMyNumberCard, .jpResidenceCard, .krResidentRegistrationCard: "person.crop.rectangle"
         case .driversLicense, .jpDriversLicense, .krDriversLicense: "car"
@@ -211,6 +214,10 @@ nonisolated enum ItemTemplate: String, CaseIterable {
                     .init(key: "ssid", label: "Network Name (SSID)"), .init(key: "wifiPassword", label: "Wi-Fi Password", hidden: true),
                     .init(key: "security", label: "Security", options: ["WPA3", "WPA2", "WPA", "WEP", "None"]),
                     .init(key: "hidden", label: "Hidden Network", toggle: true), .init(key: "storagePassword", label: "Attached Storage Password", hidden: true)]
+        case .certificate:
+            return [.init(key: "file", label: "File"), .init(key: "format", label: "Format"),
+                    .init(key: "subject", label: "Subject"), .init(key: "serial", label: "Serial Number"),
+                    .init(key: "expires", label: "Valid Until"), .init(key: "size", label: "Bytes"), .init(key: "digest", label: "File SHA-256")]
         case .apiCredential:
             return [.init(key: "username", label: "Username"), .init(key: "key", label: "Credential / API Key", hidden: true),
                     .init(key: "type", label: "Type", options: ["Bearer Token", "API Key", "OAuth Client", "Other"]),
@@ -436,7 +443,7 @@ nonisolated enum ItemTemplate: String, CaseIterable {
     })
     /// Fields shown by the template section instead of the custom field list.
     func hides(_ name: String, configuration: FieldIntegrationSettings) -> Bool {
-        configuration.readNames(.itemType).contains(name) || fields.contains { prefix + $0.key == LegacyNames.current(name) }
+        (self == .certificate && name.hasPrefix(CertificateFile.partPrefix)) || configuration.readNames(.itemType).contains(name) || fields.contains { prefix + $0.key == LegacyNames.current(name) }
     }
 }
 
@@ -463,6 +470,7 @@ nonisolated enum InternalFieldName {
 
 nonisolated extension VaultItem {
     func template(configuration: FieldIntegrationSettings) -> ItemTemplate? {
+        if isCertificate { return .certificate }
         guard let template = ItemTemplate.parse(metadataFields, configuration: configuration) else { return nil }
         switch content {
         case .identity: return template.isIdentity ? template : nil
@@ -475,6 +483,7 @@ nonisolated extension VaultItem {
             if template == .bankAccount {
                 return [template.value("bankName", in: metadataFields) ?? "Bank", template.value("accountNumber", in: metadataFields).map { "••" + $0.suffix(4) }].compactMap { $0 }.joined(separator: " · ")
             }
+            if template == .certificate { return template.value("format", in: metadataFields) }
             if template == .apiCredential { return "API · " + (template.value("hostname", in: metadataFields) ?? "") }
             if template == .router { return template.value("ssid", in: metadataFields) }
             if template == .softwareLicense { return template.value("version", in: metadataFields) }

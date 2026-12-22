@@ -139,7 +139,10 @@ final class ItemEditViewModel: ObservableObject {
         }
     }
 
+    private(set) var creatingCertificate = false
+
     var canSave: Bool {
+        (!creatingCertificate || CertificateFile.intact(draft.metadataFields.map(\.customField))) &&
         ownershipRefusal == nil &&
         !draft.name.trimmingCharacters(in: .whitespaces).isEmpty && !isSaving && !iconTransaction.busy
             && (!isEditing || draft.reprompt == 0 || repromptVerified) && revisionIsCurrent
@@ -230,6 +233,7 @@ final class ItemEditViewModel: ObservableObject {
          editUseCase: (any EditVaultItemUseCase)? = nil,
          policies: EffectivePolicies = OrganizationPolicyState.shared.effective) {
         self.iconTransaction = IconAttachmentTransaction()
+        creatingCertificate = template == .certificate
         var blank = template.map { DraftVaultItem.blank(template: $0) } ?? DraftVaultItem.blank(type: type)
         blank.folderId       = folderId
         blank.organizationId = organizationId

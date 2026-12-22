@@ -122,7 +122,7 @@ struct ItemDetailScreen: View {
                 Button("Restore") { coordinator.perform(.restore, on: item) }
                     .disabled(!permissions.restore).vaultMutationControl()
             }
-        } else {
+        } else if !item.isCertificate {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(item.isFavorite ? "Remove from Favorites" : "Add to Favorites", systemImage: item.isFavorite ? "star.fill" : "star") {
                     vault.toggleFavorite(item: item)

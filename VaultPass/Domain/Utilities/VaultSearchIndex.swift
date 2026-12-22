@@ -62,6 +62,10 @@ nonisolated struct VaultSearchIndex: Sendable {
         let hasOneTimeCode: Bool
         let hasPasskey: Bool
         let hasAttachment: Bool
+        var nameOnly: Bool {
+            typeKey == ItemType.sshKey.rawValue || typeKey == ItemTemplate.certificate.rawValue ||
+                typeKey == ItemTemplate.apiCredential.rawValue
+        }
     }
 
     private(set) var entries: [String: Entry] = [:]
@@ -78,7 +82,7 @@ nonisolated struct VaultSearchIndex: Sendable {
     /// custom-field feature changes what is content, so every entry is folded again.
     private(set) var integrationsRevision: Int?
     /// The settings of the last `rebuild`, for items searched before they were indexed.
-    private var configuration = FieldIntegrationSettings()
+    private(set) var configuration = FieldIntegrationSettings()
 
     init() {}
 
@@ -106,7 +110,7 @@ nonisolated struct VaultSearchIndex: Sendable {
             // Only disposable builds may abandon the index. Repository rebuilds always finish.
             if discardIfCancelled && next.count & 255 == 0 && Task.isCancelled { return 0 }
             let canView = item.canViewPassword(in: collections)
-            let fingerprint = Self.fingerprint(item, canView: canView)
+            let fingerprint = Self.fingerprint(item, canView: canView, configuration: configuration)
             if let existing = entries[item.id], existing.fingerprint == fingerprint {
                 next[item.id] = existing
             } else {
@@ -152,7 +156,7 @@ nonisolated struct VaultSearchIndex: Sendable {
                             }
                             let visible = item.canViewPassword(in: [])
                             batch.append(entry(for: item, canView: visible,
-                                               fingerprint: fingerprint(item, canView: visible),
+                                               fingerprint: fingerprint(item, canView: visible, configuration: config),
                                                configuration: config, creationText: created?.1))
                         }
                         return (base, batch)
@@ -181,7 +185,7 @@ nonisolated struct VaultSearchIndex: Sendable {
     mutating func update(_ item: VaultItem, configuration: FieldIntegrationSettings, integrationsRevision revision: Int) -> Bool {
         guard integrationsRevision == revision else { return false }
         let canView = item.canViewPassword(in: collections)
-        let fingerprint = Self.fingerprint(item, canView: canView)
+        let fingerprint = Self.fingerprint(item, canView: canView, configuration: configuration)
         let previous = entries[item.id]
         guard previous?.fingerprint != fingerprint else { return true }
         let entry = Self.entry(for: item, canView: canView, fingerprint: fingerprint, configuration: configuration)
@@ -316,6 +320,7 @@ nonisolated struct VaultSearchIndex: Sendable {
     private static func evaluate(_ term: VaultSearchQuery.Term, index: Int, in entry: Entry, resolved: Resolved,
                                  concealed: VaultConcealedSearch.Match?) -> (tier: Int, field: VaultSearchField?)? {
         if let hit = entry.bestHit(for: term.text, digits: term.digits) { return (hit.tier, hit.field) }
+        if entry.nameOnly { return nil }
         if let id = entry.folderId, resolved.folders.contains(id) { return (VaultSearchField.folder.tier, .folder) }
         if entry.collectionIds.contains(where: { resolved.collections.contains($0) }) { return (VaultSearchField.collection.tier, .collection) }
         if let id = entry.organizationId, resolved.organizations.contains(id) { return (VaultSearchField.organization.tier, .organization) }
@@ -359,7 +364,7 @@ nonisolated struct VaultSearchIndex: Sendable {
             case .user(let needle):
                 passed = entry.firstMatch(needle, where: \.isUser) != nil
             case .tag(let needle):
-                passed = ItemTags.item(item, hasTag: needle.text)
+                passed = !entry.nameOnly && ItemTags.item(item, hasTag: needle.text)
             case .has(.oneTimeCode): passed = entry.hasOneTimeCode
             case .has(.passkey): passed = entry.hasPasskey
             case .has(.attachment): passed = entry.hasAttachment
@@ -446,12 +451,42 @@ nonisolated extension VaultSearchIndex.Entry {
 
 nonisolated extension VaultSearchIndex {
 
+    /// Key records support title lookup and structural filters only, including when
+    /// hidden-field search is enabled or Item Type integration has been switched off.
+    static func keyRecordType(_ item: VaultItem, configuration: FieldIntegrationSettings) -> String? {
+        switch item.content {
+        case .sshKey: return ItemType.sshKey.rawValue
+        case .secureNote(let note):
+            guard !note.customFields.isEmpty else { return nil }
+            if item.isCertificate { return ItemTemplate.certificate.rawValue }
+            // Follow configured marker priority. Conflicting legacy markers must
+            // never make a key searchable, even when a different type wins.
+            let markers = configuration.ownedNames(.itemType)
+            var preferred: (rank: Int, key: String)?
+            var fallback: String?
+            for field in note.customFields {
+                let name = LegacyNames.current(field.name)
+                if name.hasPrefix("vaultpass:certificate.") { fallback = ItemTemplate.certificate.rawValue }
+                if name.hasPrefix("vaultpass:api-credential.") { fallback = ItemTemplate.apiCredential.rawValue }
+                guard field.type == .text, let value = field.value,
+                      let rank = markers.firstIndex(of: field.name), rank < (preferred?.rank ?? Int.max) else { continue }
+                let key = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if key == ItemTemplate.certificate.rawValue || key == ItemTemplate.apiCredential.rawValue {
+                    if rank == 0 { return key }
+                    preferred = (rank, key)
+                }
+            }
+            return preferred?.key ?? fallback
+        default: return nil
+        }
+    }
+
     /// Changes whenever anything indexed changes. Content edits always reach us with a new
     /// server `revisionDate` (Bitwarden bumps it on every cipher write), so long notes are
     /// represented by their length rather than hashed in full on every rebuild; local-only
     /// changes (favorite, folder, trash, attachments, collections, permissions) are hashed.
     /// Concealed values are never hashed.
-    static func fingerprint(_ item: VaultItem, canView: Bool) -> Int {
+    static func fingerprint(_ item: VaultItem, canView: Bool, configuration: FieldIntegrationSettings) -> Int {
         var hasher = Hasher()
         hasher.combine(item.id)
         hasher.combine(item.name)
@@ -464,6 +499,11 @@ nonisolated extension VaultSearchIndex {
         hasher.combine(item.collectionIds)
         hasher.combine(item.reprompt)
         hasher.combine(canView)
+        if let type = keyRecordType(item, configuration: configuration) {
+            hasher.combine(type)
+            hasher.combine(item.attachments.contains { !$0.isItemIcon })
+            return hasher.finalize()
+        }
         hasher.combine(item.attachments.map(\.fileName))
         for field in item.metadataFields {
             hasher.combine(field.name)
@@ -498,16 +538,23 @@ nonisolated extension VaultSearchIndex {
             hasher.combine(identity.notes?.utf8.count)
         case .secureNote(let note):
             hasher.combine(note.notes?.utf8.count)
-        case .sshKey(let key):
-            hasher.combine(key.publicKey)
-            hasher.combine(key.keyFingerprint)
-            hasher.combine(key.notes?.utf8.count)
+        case .sshKey: break
         }
         return hasher.finalize()
     }
 
     static func entry(for item: VaultItem, canView: Bool, fingerprint: Int,
                       configuration: FieldIntegrationSettings, creationText: String? = nil) -> Entry {
+        if let type = keyRecordType(item, configuration: configuration) {
+            let name = Name(item.name)
+            let digits = SearchFolding.digitRuns(name.bytes)
+            return Entry(fingerprint: fingerprint, name: name, text: name.bytes, initials: name.initials,
+                         starts: [0], fields: [.name], digits: digits, digitStarts: [0], digitFields: [.name],
+                         typeKey: type, folderId: item.folderId, organizationId: item.organizationId,
+                         collectionIds: item.collectionIds, signInTargetId: nil, isFavorite: item.isFavorite,
+                         isShared: item.organizationId != nil, hasOneTimeCode: false, hasPasskey: false,
+                         hasAttachment: item.attachments.contains { !$0.isItemIcon })
+        }
         var sources: [(field: VaultSearchField, value: String)] = [(.name, item.name)]
         var phones: [(field: VaultSearchField, value: String)] = []
         func add(_ field: VaultSearchField, _ value: String?) {
@@ -561,11 +608,7 @@ nonisolated extension VaultSearchIndex {
             // A re-prompt note's body is its secret (the list shows no preview either).
             // The body is a secure note's payload, as the password is a login's.
             notes = canView ? note.notes : nil
-        case .sshKey(let key):
-            typeKey = ItemType.sshKey.rawValue
-            add(.sshFingerprint, key.keyFingerprint)
-            add(.sshComment, sshComment(of: key.publicKey))
-            notes = key.notes
+        case .sshKey: typeKey = ItemType.sshKey.rawValue
         }
         let fields = item.metadataFields
         let template = fields.isEmpty ? nil : item.template(configuration: configuration)
@@ -729,12 +772,6 @@ nonisolated extension VaultSearchIndex {
         return host
     }
 
-    /// OpenSSH public key format "type base64 comment" (RFC 4253 §6.6 blob; comment is free text).
-    static func sshComment(of publicKey: String?) -> String? {
-        guard let parts = publicKey?.split(whereSeparator: \.isWhitespace), parts.count > 2 else { return nil }
-        return parts.dropFirst(2).joined(separator: " ")
-    }
-
     /// "03/27 03/2027 2027-03" so the expiry matches however it is written.
     static func expiry(month: String?, year: String?) -> String? {
         let month = month?.trimmingCharacters(in: .whitespaces) ?? ""
@@ -780,13 +817,13 @@ nonisolated enum VaultConcealedSearch {
     /// Concealed matches per item ID. Throws `CancellationError` when the calling task is
     /// cancelled (checked every 32 items).
     static func matches(_ query: VaultSearchQuery, in items: [VaultItem],
-                        collections: [OrgCollection]) throws -> [String: Match] {
+                        collections: [OrgCollection], configuration: FieldIntegrationSettings = .init()) throws -> [String: Match] {
         guard !query.terms.isEmpty else { return [:] }
         var result: [String: Match] = [:]
         for (position, item) in items.enumerated() {
             if position & 31 == 0 { try Task.checkCancellation() }
             guard item.reprompt == 0, item.canViewPassword(in: collections) else { continue }
-            let values = concealedValues(of: item)
+            let values = concealedValues(of: item, configuration: configuration)
             guard !values.isEmpty else { continue }
             let folded = values.map { value -> (text: [UInt8], initials: [UInt8]?, digits: [UInt8]) in
                 let bytes = SearchFolding.foldedBytes(value)
@@ -819,7 +856,8 @@ nonisolated enum VaultConcealedSearch {
     }
 
     /// Everything the detail view keeps masked until a reveal.
-    static func concealedValues(of item: VaultItem) -> [String] {
+    static func concealedValues(of item: VaultItem, configuration: FieldIntegrationSettings = .init()) -> [String] {
+        guard VaultSearchIndex.keyRecordType(item, configuration: configuration) == nil else { return [] }
         var values = item.metadataFields.filter(isConcealed).compactMap(\.value)
         switch item.content {
         case .login(let login):
@@ -831,8 +869,7 @@ nonisolated enum VaultConcealedSearch {
             values += [identity.ssn, identity.passportNumber, identity.licenseNumber].compactMap { $0 }
         case .secureNote:
             break
-        case .sshKey(let key):
-            values += [key.privateKey].compactMap { $0 }
+        case .sshKey: break
         }
         return values.filter { !$0.isEmpty }
     }

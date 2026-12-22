@@ -83,7 +83,7 @@ extension VaultBrowserViewModel {
     func setFavorite(_ favorite: Bool, ids: [String]) async {
         guard allowMutation() else { return }
         for id in ids {
-            guard let current = item(withID: id), current.isFavorite != favorite else { continue }
+            guard let current = item(withID: id), !current.isCertificate, current.isFavorite != favorite else { continue }
             var draft = DraftVaultItem(current)
             draft.isFavorite = favorite
             do { _ = try await vault.update(draft) } catch {

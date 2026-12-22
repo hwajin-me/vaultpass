@@ -63,7 +63,7 @@ nonisolated struct ItemListRow: Identifiable, Equatable {
          configuration: FieldIntegrationSettings = FieldIntegrations.current) {
         self.item = item
         self.orgName = orgName
-        self.permissions = item.organizationId == nil ? .full : ItemPermissions(item: item, collections: index)
+        self.permissions = item.organizationId == nil && !item.isCertificate ? .full : ItemPermissions(item: item, collections: index)
         let metadata = ItemMetadata(fields: item.metadataFields, configuration: configuration)
         let template = item.template(configuration: configuration)
         self.hasTemplate = template != nil
@@ -607,6 +607,7 @@ nonisolated enum DuplicateNotice {
 /// What the user may do with one item, from its organization collections. Computed once per
 /// list refresh (stored on each row) or once per detail render, never per row body.
 nonisolated struct ItemPermissions: Equatable {
+    private var certificate = false
     var edit = true
     var viewSecrets = true
     var delete = true
@@ -629,6 +630,7 @@ nonisolated struct ItemPermissions: Equatable {
 
     /// Four rules over the same collections: callers with many items pass one shared index.
     init(item: VaultItem, collections: CollectionIndex) {
+        certificate = item.isCertificate
         edit = item.canEdit(in: collections)
         viewSecrets = item.canViewPassword(in: collections)
         delete = item.canDelete(in: collections)
@@ -641,7 +643,13 @@ nonisolated struct ItemPermissions: Equatable {
     /// Why `action` cannot run for this item, or nil when it can. Menus show the reason;
     /// keyboard shortcuts report it instead of failing after the request.
     func blockedReason(for action: VaultMenuAction) -> String? {
-        switch action {
+        if certificate {
+            switch action {
+            case .favorite, .duplicate: return Self.readOnlyReason
+            default: break
+            }
+        }
+        return switch action {
         case .password, .code, .duplicate:
             viewSecrets ? nil : Self.hiddenSecretsReason
         case .edit:

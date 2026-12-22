@@ -676,7 +676,7 @@ struct ItemDetailView: View {
         case .related: relatedItemsSection(for: item)
         case .attachments:
             if let attachmentError { InlineNotice(message: attachmentError, isError: true) }
-            if !isItemPreview || !item.attachments.isEmpty { attachmentsSection(for: item) }
+            if !item.isCertificate, !isItemPreview || !item.attachments.isEmpty { attachmentsSection(for: item) }
         case .history:
             ItemHistorySection(item: item, hasChangeHistory: itemHistory != nil,
                                onShowPasswordHistory: { openPasswordHistory(for: item) },

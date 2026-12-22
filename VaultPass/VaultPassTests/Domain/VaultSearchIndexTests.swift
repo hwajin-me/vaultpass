@@ -130,7 +130,49 @@ final class VaultSearchIndexTests: XCTestCase {
         XCTAssertNil(try match("work", "l", in: items, index: built)?.summary, "a name match needs no explanation")
     }
 
-    func testCardIdentityAndSSHFieldsAreSearchable() throws {
+    func testKeysMatchNamesOnlyEvenWithConcealedSearch() throws {
+        let api = ItemTemplate.apiCredential.serialize(["key": "secretToken", "hostname": "hiddenEndpoint"])
+        let cert = ItemTemplate.certificate.serialize(["subject": "hiddenSubject", "digest": "hiddenDigest"])
+            + CertificateFile.chunks(Data("sample".utf8))
+        let items = [sshKey("s"),
+                     item("a", "Service", .secureNote(SecureNoteContent(notes: "apiBody", customFields: api))),
+                     item("c", "Signing", .secureNote(SecureNoteContent(notes: "certBody", customFields: cert)),
+                          attachments: ["attachedKey.pem"])]
+        let built = index(items)
+        for value in items {
+            XCTAssertEqual(try ids(value.name, in: items, index: built), [value.id])
+            XCTAssertTrue(VaultConcealedSearch.concealedValues(of: value).isEmpty)
+            XCTAssertEqual(built.indexedText(for: value.id)?.trimmingCharacters(in: .whitespaces), value.name.lowercased())
+        }
+        for term in ["qwerty123", "build-host", "zzprivatezz", "secretToken", "hiddenEndpoint", "apiBody",
+                     "hiddenSubject", "hiddenDigest", "certBody", "attachedKey", "c2FtcGxl"] {
+            XCTAssertTrue(try ids(term, in: items, index: built).isEmpty, term)
+            XCTAssertTrue(try concealedSearch(term, items).items.isEmpty, term)
+        }
+    }
+
+    func testKeySearchPolicySurvivesDisabledIntegrationAndIncrementalUpdates() throws {
+        var settings = FieldIntegrationSettings()
+        settings.itemType.fieldName = "Custom Kind"
+        settings.itemType.isEnabled = false
+        let ordinary = item("record", "Workspace", .secureNote(SecureNoteContent(notes: "ordinaryBody", customFields: [])))
+        let key = item("record", "Workspace", .secureNote(SecureNoteContent(
+            notes: "ordinaryBody", customFields: [text("Custom Kind", String(repeating: " ", count: 90) + "api-credential"),
+                                                   text("Value", "excludedText"), hidden("Token", "excludedSecret")])))
+        var built = VaultSearchIndex()
+        built.rebuild(items: [ordinary], folders: [], collections: [], organizations: [],
+                      configuration: settings, integrationsRevision: 1)
+        XCTAssertEqual(try ids("ordinaryBody", in: [ordinary], index: built), ["record"])
+        XCTAssertTrue(built.update(key, configuration: settings, integrationsRevision: 1))
+        XCTAssertTrue(try ids("ordinaryBody", in: [key], index: built).isEmpty)
+        XCTAssertTrue(VaultConcealedSearch.concealedValues(of: key, configuration: settings).isEmpty)
+        XCTAssertTrue(try ids("excludedText", in: [key], index: built).isEmpty)
+        XCTAssertEqual(try ids("type:api-credential Workspace", in: [key], index: built), ["record"])
+        XCTAssertTrue(built.update(ordinary, configuration: settings, integrationsRevision: 1))
+        XCTAssertEqual(try ids("ordinaryBody", in: [ordinary], index: built), ["record"])
+    }
+
+    func testCardAndIdentityFieldsAreSearchable() throws {
         let items = [card("c"), identity("i"), sshKey("s")]
         let built = index(items)
         let expected: [(String, String, VaultSearchField)] = [
@@ -139,7 +181,6 @@ final class VaultSearchIndexTests: XCTestCase {
             ("\"ana m silva\"", "i", .identity("Full Name")), ("lafayette", "i", .identity("Address")),
             ("paris", "i", .identity("City")), ("75009", "i", .identity("Postal Code")),
             ("globex", "i", .identity("Company")), ("ana@acme", "i", .email), ("asilva", "i", .username),
-            ("qwerty123", "s", .sshFingerprint), ("build-host", "s", .sshComment),
         ]
         for (query, id, field) in expected {
             XCTAssertEqual(try ids(query, in: items, index: built), [id], query)
@@ -224,7 +265,7 @@ final class VaultSearchIndexTests: XCTestCase {
     func testConcealedOptionMatchesButNeverNamesTheField() throws {
         let items = secretVault()
         for (secret, id) in [("hunter2", "l"), ("4321zz", "l"), ("oldpass", "l"), ("jbswy3dp", "l"),
-                             ("4111 1111", "c"), ("987", "c"), ("123456789", "i"), ("p7654321", "i"), ("zzprivatezz", "s")] {
+                             ("4111 1111", "c"), ("987", "c"), ("123456789", "i"), ("p7654321", "i")] {
             let results = try concealedSearch(secret, items)
             XCTAssertEqual(results.items.map(\.id), [id], secret)
             XCTAssertEqual(results.matches[id], VaultSearchMatch(field: nil, inHiddenField: true), secret)

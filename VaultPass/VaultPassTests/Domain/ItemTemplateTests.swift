@@ -3,6 +3,55 @@ import CoreImage
 @testable import VaultPass
 
 final class ItemTemplateTests: XCTestCase {
+    @MainActor
+    func testCertificateStorage() throws {
+        let bytes = Data((0..<9000).map { UInt8(truncatingIfNeeded: $0) })
+        let parts = CertificateFile.chunks(bytes)
+        XCTAssertTrue(parts.allSatisfy { $0.type == .hidden && ($0.value?.count ?? 0) <= 480 })
+        XCTAssertEqual(CertificateFile.decode(parts.reversed()), bytes)
+        XCTAssertNil(CertificateFile.decode(Array(parts.dropFirst())))
+        var draft = DraftVaultItem.blank(template: .certificate)
+        draft.metadataFields += parts.map(DraftCustomField.init)
+        let item = VaultItem(draft)
+        XCTAssertTrue(item.isCertificate)
+        XCTAssertTrue(CustomFieldsSection.visibleFields(parts).isEmpty)
+        let permissions = ItemPermissions(item: item, collections: [OrgCollection]())
+        for action in [VaultMenuAction.edit, .share, .duplicate, .favorite, .archive, .changeIcon] {
+            XCTAssertNotNil(permissions.blockedReason(for: action))
+        }
+        XCTAssertNil(permissions.blockedReason(for: .trash))
+        XCTAssertEqual(item.template, .certificate)
+        XCTAssertFalse(CertificateFile.intact(item.metadataFields))
+        XCTAssertNil(CertificateFile.decode(parts + [parts[0]]))
+        XCTAssertNil(CertificateFile.inspect(Data(repeating: 0, count: CertificateFile.limit + 1), extension: "cer"))
+        XCTAssertFalse(item.canEdit(in: [OrgCollection]()))
+        XCTAssertTrue(item.canDelete(in: [OrgCollection]()))
+        XCTAssertNil(CertificateFile.inspect(bytes, extension: "p12"))
+        XCTAssertNil(CertificateFile.inspect(Data(), extension: "pem"))
+    }
+
+    func testCertificateRequestAndBundle() throws {
+        let pem = """
+        -----BEGIN CERTIFICATE REQUEST-----
+        MIHLMHMCAQAwETEPMA0GA1UEAwwGU2FtcGxlMFkwEwYHKoZIzj0CAQYIKoZIzj0D
+        AQcDQgAE7syt1nKoJfBrg2QnMPhlenhl0pQ0hn8HoXXm/KaBIiOwT9NXzrKK95g+
+        S3xedcmmv0F4IRwZvBbHpEXfOjARNKAAMAoGCCqGSM49BAMCA0gAMEUCIQCXXWCV
+        NxbjNXKWrGIHSZzkT5k3rBbWG8YstPzNZ7E8YAIgWsNvarhN0/+38QPlB1wE7pDA
+        8zhbPfbtj+gz7rLOpGE=
+        -----END CERTIFICATE REQUEST-----
+        """
+        let data = Data(pem.utf8)
+        let info = try XCTUnwrap(CertificateFile.inspect(data, extension: "csr"))
+        XCTAssertEqual(info["format"], "PEM · PKCS #10 (CSR)")
+        let fields = ItemTemplate.certificate.serialize(info) + CertificateFile.chunks(data)
+        XCTAssertTrue(CertificateFile.intact(fields))
+        XCTAssertFalse(CertificateFile.intact(Array(fields.dropLast())))
+        XCTAssertEqual(CertificateFile.inspect(Data((pem + "\n" + pem).utf8), extension: "pem")?["format"],
+                       "PEM (2) · PKCS #10 (CSR)")
+        XCTAssertNil(CertificateFile.inspect(Data((pem + "garbage").utf8), extension: "pem"))
+        XCTAssertNil(CertificateFile.inspect(Data([48, 9, 2, 1, 0, 48, 1, 1, 4, 1, 1]), extension: "p8"))
+    }
+
     func testLegacyTemplateFieldsRemainReadable() {
         for template in ItemTemplate.allCases {
             guard let field = template.fields.first else { continue }

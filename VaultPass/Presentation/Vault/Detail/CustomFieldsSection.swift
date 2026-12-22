@@ -33,7 +33,8 @@ struct CustomFieldsSection: View {
         let reserved = ItemMetadata.reservedIndices(in: fields, configuration: configuration)
         return fields.indices.filter {
             // Tags show as labels in the header, not as a field.
-            !reserved.contains($0) && !hiding.contains($0) && !ItemTags.isTagField(fields[$0])
+            !fields[$0].name.hasPrefix(CertificateFile.partPrefix)
+                && !reserved.contains($0) && !hiding.contains($0) && !ItemTags.isTagField(fields[$0])
                 && !(template?.hides(fields[$0].name, configuration: configuration) ?? false)
         }
     }

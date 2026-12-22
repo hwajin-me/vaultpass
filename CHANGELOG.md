@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.0.9
+
+- Store PEM, DER, CER, CRT, CSR, P8, P12 and PFX files up to 32 KiB as encrypted Secure Notes. Inspect file details and X.509 metadata. To replace a file in VaultPass, delete the record and register a new one.
+- Search certificates, SSH keys and API credentials by name. Their contents stay out of search even when hidden-field search is enabled.
+
 - Edit: "Sign in with" sits beside the username and password, and opens a searchable list of every login. Related items
   use the same list, where several can be checked at once.
 - Edit: the icon editor, password generator and country lists are redesigned. On iPhone they fill their sheet and have a

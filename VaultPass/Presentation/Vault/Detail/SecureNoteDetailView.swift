@@ -18,7 +18,9 @@ struct SecureNoteDetailView: View {
         ForEach(parts ?? DetailLayout.parts(for: .secureNote, in: ItemArrangement.shared.orders), id: \.self) { part in
             switch part {
             case .template:
-                if let template = item.template {
+                if item.isCertificate && !CertificateFile.intact(secureNote.customFields) {
+                    Label("Certificate data is incomplete or damaged.", systemImage: "exclamationmark.triangle")
+                } else if let template = item.template {
                     TemplateDetailSection(template: template, fields: secureNote.customFields, itemID: item.id, onCopy: onCopy)
                 }
             case .wifi:

@@ -99,11 +99,15 @@ struct ItemEditView: View {
             }
 
             // Per-type edit form.
-            typeEditForm
+            if viewModel.creatingCertificate {
+                CertificateImport(draft: $viewModel.draft)
+            } else {
+                typeEditForm
                 ItemMetadataEditSection(fields: $viewModel.draft.metadataFields,
                                         items: viewModel.metadataItems, itemID: viewModel.draft.id,
                                         pendingIconData: $viewModel.pendingIconData, isCreating: !viewModel.isEditing,
                                         showsSignIn: !isLogin)
+            }
 
 
             // Delete button — shown only when editing an existing item (not during creation).
@@ -274,6 +278,7 @@ struct ItemEditView: View {
                                      transaction: viewModel.iconTransaction,
                                      item: viewModel.metadataItems.first { $0.id == viewModel.draft.id },
                                      fallbackSymbol: editorSymbol)
+                    .disabled(viewModel.creatingCertificate)
                 VStack(alignment: .leading, spacing: Spacing.compact) {
                     TextField(text: $viewModel.draft.name, prompt: Text("Name")) { Text("Name") }
                         .labelsHidden()

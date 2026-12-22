@@ -102,8 +102,8 @@ nonisolated extension VaultItem {
     /// Bitwarden semantics: access is the most permissive of the collections that grant it.
     /// The server's own flag wins; without it an item is read-only only when every one of its
     /// collections is known and read-only. Unknown membership defers to the server.
-    func canEdit(in collections: CollectionIndex) -> Bool { canEdit { collections[$0] } }
-    func canEdit(in collections: [OrgCollection]) -> Bool { canEdit(Self.lookup(collections)) }
+    func canEdit(in collections: CollectionIndex) -> Bool { !isCertificate && canEdit { collections[$0] } }
+    func canEdit(in collections: [OrgCollection]) -> Bool { !isCertificate && canEdit(Self.lookup(collections)) }
 
     /// Whether passwords, hidden fields, TOTP seeds and passkey details may be shown or copied.
     /// The value stays in memory either way: saving and AutoFill still need it.
@@ -363,5 +363,47 @@ nonisolated extension ItemContent {
             case .sshKey(var c): c.updateContext = newValue; self = .sshKey(c)
             }
         }
+    }
+}
+
+nonisolated extension VaultItem {
+    var isCertificate: Bool {
+        guard case .secureNote(let note) = content else { return false }
+        return CertificateFile.hasPayload(note.customFields) || note.customFields.contains {
+            $0.name == "vaultpass:certificate.digest"
+        }
+    }
+}
+
+/// Preserve original bytes in individually encrypted hidden Secure Note fields.
+/// Numbering is independent of field order and user-configurable template names.
+nonisolated enum CertificateFile {
+    static let limit = 32 * 1024
+    static let partPrefix = "vaultpass:certificate.v1.part."
+    static func hasPayload(_ fields: [CustomField]) -> Bool {
+        fields.contains { $0.name.hasPrefix(partPrefix) }
+    }
+
+    static func chunks(_ data: Data) -> [CustomField] {
+        stride(from: 0, to: data.count, by: 360).map { start in
+            let bytes = data.dropFirst(start).prefix(360)
+            return CustomField(name: partPrefix + String(start / 360), value: bytes.base64EncodedString(),
+                               type: .hidden, linkedId: nil)
+        }
+    }
+
+    static func decode(_ fields: [CustomField]) -> Data? {
+        let parts = fields.filter { $0.name.hasPrefix(partPrefix) }
+        guard !parts.isEmpty, parts.count <= (limit + 359) / 360 else { return nil }
+        var data = Data()
+        for index in parts.indices {
+            let name = partPrefix + String(index)
+            guard let part = parts.first(where: { $0.name == name }), part.type == .hidden,
+                  let value = part.value, value.utf8.count <= 480,
+                  let bytes = Data(base64Encoded: value), !bytes.isEmpty,
+                  bytes.count == 360 || index == parts.count - 1 else { return nil }
+            data.append(bytes)
+        }
+        return data.count <= limit ? data : nil
     }
 }

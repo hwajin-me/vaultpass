@@ -545,6 +545,7 @@
 		CC27493F3BAA52AD4C72B0BA /* TextSendUseCaseImpl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A9ADEDDF42A240A8A39A183 /* TextSendUseCaseImpl.swift */; };
 		CE0BFDE3F992E0927F9CF306 /* DraftVaultItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2D3E4F506172839A4B5C6D7 /* DraftVaultItem.swift */; };
 		CE4521A69D3C49298AAC03DF /* SecureNoteDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F78357C6C424765828B6185 /* SecureNoteDetailView.swift */; };
+		4777F8BD3E754D019AD782F5 /* CertificateImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F99536870CA4C8AB0623CAB /* CertificateImport.swift */; };
 		CFF6EE634BCB369408BA47D1 /* IdentityDocuments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 855C32163C5508E286E23287 /* IdentityDocuments.swift */; };
 		D034C4EF37844E88A91555A1 /* VaultItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF90E0F31DF248FB9D12F74D /* VaultItem.swift */; };
 		D114EFE4041C35BD62BDA170 /* CheckBreachedPasswordsUseCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF0DDCB15EB122474E55F9DB /* CheckBreachedPasswordsUseCase.swift */; };
@@ -932,6 +933,7 @@
 		69FBFC710380065664BFAC1E /* AttachmentIconService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C24E8E3FF1BF9AB0FA0E33F /* AttachmentIconService.swift */; };
 		6ADCDF8BC994649F6DC2974C /* OfflineCacheIntegrityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6E250CE07BD79414EE759E1 /* OfflineCacheIntegrityTests.swift */; };
 		6BA45D30CC76F15B0B0BF3B9 /* SecureNoteDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F78357C6C424765828B6185 /* SecureNoteDetailView.swift */; };
+		A8DA738759164DE6ACFCCB73 /* CertificateImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F99536870CA4C8AB0623CAB /* CertificateImport.swift */; };
 		6C35E22C98CBFE9040E7A236 /* VerifyMasterPasswordUseCaseImpl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76BA5B4DEA3297AEE33D7885 /* VerifyMasterPasswordUseCaseImpl.swift */; };
 		6C39B9C5736F0351CAB375EB /* SharingSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88BFF5017A9227A1884AF4D1 /* SharingSheets.swift */; };
 		6D7D91111924E9A241E9F1F3 /* VaultKeyCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 197E8647A133AF4B3A3716F5 /* VaultKeyCacheTests.swift */; };
@@ -1469,6 +1471,7 @@
 		67DF4D126EDCAEE36865ADF6 /* WiFiNetworkSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WiFiNetworkSection.swift; sourceTree = "<group>"; };
 		0E216321420946514FE98694 /* TemplateDetailSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemplateDetailSection.swift; sourceTree = "<group>"; };
 		0F78357C6C424765828B6185 /* SecureNoteDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureNoteDetailView.swift; sourceTree = "<group>"; };
+		5F99536870CA4C8AB0623CAB /* CertificateImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CertificateImport.swift; sourceTree = "<group>"; };
 		0FC64A993F0A48719EC3A078 /* UnlockUseCase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnlockUseCase.swift; sourceTree = "<group>"; };
 		0FC9476C2C7B44E29B0B511A /* SafariFill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariFill.swift; sourceTree = "<group>"; };
 		A3B881B5EB1614CC19A0C353 /* SafariOpenAndFill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariOpenAndFill.swift; sourceTree = "<group>"; };
@@ -2597,6 +2600,7 @@
 				850DDD79F86D4651A98ADD0A /* CardDetailView.swift */,
 				40543834D81F44848D37A737 /* IdentityDetailView.swift */,
 				0F78357C6C424765828B6185 /* SecureNoteDetailView.swift */,
+				5F99536870CA4C8AB0623CAB /* CertificateImport.swift */,
 				E312819D0F20492CADB986E4 /* SSHKeyDetailView.swift */,
 				F95EFA050DE64617AC5076CD /* CustomFieldsSection.swift */,
 				AA1016000000000000000016 /* AttachmentsSectionView.swift */,
@@ -4033,6 +4037,7 @@
 				7F0FEAC3BB77445D9BCE9F99 /* CardDetailView.swift in Sources */,
 				A2533B80CB7943ADA49084A4 /* IdentityDetailView.swift in Sources */,
 				CE4521A69D3C49298AAC03DF /* SecureNoteDetailView.swift in Sources */,
+				4777F8BD3E754D019AD782F5 /* CertificateImport.swift in Sources */,
 				21BA94E7B93240BAB0D49B1A /* SSHKeyDetailView.swift in Sources */,
 				2E8E71AB9E244C56B93F96AD /* CustomFieldsSection.swift in Sources */,
 				2D9BD6B00E6145FA83F324D7 /* ItemDetailView.swift in Sources */,
@@ -4563,6 +4568,7 @@
 				10935DAD8D1AB654ADAF456F /* SearchVaultUseCase.swift in Sources */,
 				C7D1D2FA7BEB90973A049BBE /* SecretGate.swift in Sources */,
 				6BA45D30CC76F15B0B0BF3B9 /* SecureNoteDetailView.swift in Sources */,
+				A8DA738759164DE6ACFCCB73 /* CertificateImport.swift in Sources */,
 				2437BB9B6E4B0B86817D9658 /* SecureNoteEditForm.swift in Sources */,
 				DEFC19AB35C212C2F5A55780 /* SecureWipe.swift in Sources */,
 				20F769127D70C2CCE072D61B /* SecurityCheckAnalyzer.swift in Sources */,

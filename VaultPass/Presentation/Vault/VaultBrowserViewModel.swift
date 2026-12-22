@@ -468,7 +468,7 @@ final class VaultBrowserViewModel: ObservableObject {
 
     /// Collection permissions for one item (detail pane, menus, shortcuts).
     func permissions(for item: VaultItem) -> ItemPermissions {
-        var result = item.organizationId == nil ? ItemPermissions.full : ItemPermissions(item: item, collections: collectionIndex)
+        var result = item.organizationId == nil && !item.isCertificate ? ItemPermissions.full : ItemPermissions(item: item, collections: collectionIndex)
         if decryptionFailures.contains(where: { $0.cipherID == item.id && SyncIssueDiagnostics.blocksEditing($0) }) { result.edit = false }
         return result
     }

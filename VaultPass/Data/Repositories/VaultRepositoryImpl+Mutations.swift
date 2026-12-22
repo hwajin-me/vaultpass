@@ -56,6 +56,7 @@ extension VaultRepositoryImpl {
         if staleMutationIds.contains(id) { await refreshMutation(id: id) }
         guard generation == sessionGeneration else { throw VaultError.vaultLocked }
         guard !staleMutationIds.contains(id) else { throw VaultError.revisionConflict }
+        guard !items.contains(where: { $0.id == id && $0.isCertificate }) else { throw VaultError.readOnlyItem }
         let target = rebaseTarget(for: submitted)
         let draft = target.map { rebased(submitted, onto: $0) } ?? submitted
 
@@ -168,6 +169,7 @@ extension VaultRepositoryImpl {
         guard generation == sessionGeneration else { throw VaultError.vaultLocked }
         if staleMutationIds.contains(id) { await refreshMutation(id: id) }
         guard !staleMutationIds.contains(id) else { throw VaultError.revisionConflict }
+        guard !items.contains(where: { $0.id == id && $0.isCertificate }) else { throw VaultError.readOnlyItem }
         // Capture both epochs before reading any keys. Lock can run at every await.
         let keyGeneration = await vaultKeyCache.generation
         guard sessionGeneration == generation else { throw VaultError.vaultLocked }
@@ -431,6 +433,7 @@ extension VaultRepositoryImpl {
         guard generation == sessionGeneration else { throw VaultError.vaultLocked }
         try await accessState?.requireWritable()
         guard let snapshot = items.first(where: { $0.id == itemId }) else { return }
+        guard !snapshot.isCertificate else { throw VaultError.readOnlyItem }
         try await apiClient.updateCipherPartial(id: itemId, folderId: folderId, favorite: snapshot.isFavorite)
         guard generation == sessionGeneration else { throw VaultError.vaultLocked }
         if let index = items.firstIndex(where: { $0.id == itemId }) {
@@ -449,9 +452,10 @@ extension VaultRepositoryImpl {
         let generation = sessionGeneration
         try await accessState?.requireWritable()
         guard generation == sessionGeneration else { throw VaultError.vaultLocked }
+        let moved = Set(itemIds)
+        guard !items.contains(where: { moved.contains($0.id) && $0.isCertificate }) else { throw VaultError.readOnlyItem }
         try await apiClient.moveCiphersToFolder(ids: itemIds, folderId: folderId)
         guard generation == sessionGeneration else { throw VaultError.vaultLocked }
-        let moved = Set(itemIds)
         for index in items.indices where moved.contains(items[index].id) {
             items[index] = items[index].with(folderId: .some(folderId))
         }

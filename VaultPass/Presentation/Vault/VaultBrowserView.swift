@@ -967,7 +967,7 @@ struct VaultBrowserView: View {
     private var movableItemIDs: [String] {
         let selected = viewModel.selectedItemIDs.count > 1
             ? viewModel.selectedItems : (viewModel.itemSelection.map { [$0] } ?? [])
-        return selected.filter { $0.organizationId == nil && !$0.isDeleted }.map(\.id)
+        return selected.filter { !$0.isCertificate && $0.organizationId == nil && !$0.isDeleted }.map(\.id)
     }
 
     private var mergeButton: some View {
