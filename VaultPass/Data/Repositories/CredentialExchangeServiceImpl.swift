@@ -166,6 +166,9 @@ nonisolated enum CredentialImportReview {
         guard generation == (await vault.sessionGeneration) else { throw VaultError.vaultLocked }
         var identities = Set<CredentialImportIdentity.Key>()
         var signatures = Set<CredentialImportIdentity.Signature>()
+        // Two documents can differ only in their files, so those are compared by name too.
+        func files(_ name: String, _ files: [String]) -> [String] { [name] + files.sorted() }
+        var documents = Set(existing.filter { !$0.attachments.isEmpty }.map { files($0.name, $0.attachments.map(\.fileName)) })
         var storedPasskeys = Set<CredentialImportIdentity.Key>()
         var logins: [CredentialImportIdentity.Key: VaultItem] = [:]
         for item in existing {
@@ -194,7 +197,10 @@ nonisolated enum CredentialImportReview {
             let item = VaultItem(draft)
             let keys = CredentialImportIdentity.keys(item.content)
             let signature = CredentialImportIdentity.signature(name: item.name, content: item.content)
-            let duplicate = !keys.isDisjoint(with: identities) || signatures.contains(signature)
+            let document = files(item.name, origin.attachments.map(\.fileName))
+            let sameContent = signatures.contains(signature) && (origin.attachments.isEmpty || documents.contains(document))
+            let duplicate = !keys.isDisjoint(with: identities) || sameContent
+            if !origin.attachments.isEmpty { documents.insert(document) }
             signatures.insert(signature)
             identities.formUnion(keys)
             var entry = CredentialImportEntry(draft: draft, isDuplicate: duplicate, origin: origin)

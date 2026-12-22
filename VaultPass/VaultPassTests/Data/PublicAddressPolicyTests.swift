@@ -78,6 +78,20 @@ final class PublicAddressPolicyTests: XCTestCase {
 
     // MARK: - Loader entry checks (no network is reached)
 
+    func testASavedIconOfAServerNoLongerTrustedIsRefused() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("icons-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = FaviconDiskCache(keychain: EphemeralKeychain(), directory: directory)
+        let url = URL(string: "https://192.168.1.10/icon.png")!, icon = Data("icon".utf8)
+        disk.write(icon, host: url.absoluteString, server: MetadataIconLoader.diskNamespace)
+        let loader = MetadataIconLoader(disk: disk)
+        loader.setTrustedServer(ServerEnvironment(base: URL(string: "https://192.168.1.10")!))
+        let trusted = try await loader.fetch(url)
+        XCTAssertEqual(trusted, icon)
+        loader.setTrustedServer(nil)
+        do { _ = try await loader.fetch(url); XCTFail("must be refused") } catch { XCTAssertEqual(error as? MetadataIconError, .insecureAddress) }
+    }
+
     func testLoaderRefusesPrivateTargetsBeforeAnyRequest() async {
         let loader = MetadataIconLoader()
         for address in ["https://127.0.0.1/icon.png", "https://localhost/icon.png", "https://[::1]/i.png",

@@ -19,6 +19,10 @@ nonisolated struct CredentialImportOptions: Equatable, Sendable {
     var recreateSourceFolders = false
     /// Use an item's first tag as its folder; otherwise tags become a "Tags" text field.
     var tagsAsFolder = false
+    /// Names of the fields that hold links between items (Settings › Custom Fields).
+    var fieldConfiguration = FieldIntegrationSettings()
+    /// VaultPass IDs of source items imported before this run, by source item ID.
+    var knownItems: [String: String] = [:]
 }
 
 /// The outcome of one apply run, including a run that stopped part-way: everything listed
@@ -33,7 +37,24 @@ nonisolated struct CredentialImportResult: Equatable, Sendable {
     var foldersCreated = 0
     /// Passkeys of updated items that could not be added.
     var passkeysNotAdded = 0
+    var attachmentsAdded = 0
+    /// One entry per file that could not be added: the item's name and the reason.
+    var attachmentFailures: [AttachmentFailure] = []
+    /// Items linked to the login they sign in with or to related items.
+    var linked = 0
+    /// Links whose other item is not in the vault (not selected, or in the source's trash).
+    var linksNotMade = 0
+    /// Archived source items left unarchived, because the server has no Archive or refused.
+    var notArchived = 0
+    /// VaultPass IDs by source item ID, for links made by a later run of the same import.
+    var itemIDs: [String: String] = [:]
     var marks: [CredentialTransferRecord.Mark] = []
+
+    nonisolated struct AttachmentFailure: Equatable, Sendable {
+        let itemName: String
+        let fileName: String
+        let reason: String
+    }
     var appliedEntryIDs: Set<String> { Set(created + updated + passkeysAdded) }
     var appliedCount: Int { created.count + updated.count + passkeysAdded.count }
 
@@ -42,7 +63,12 @@ nonisolated struct CredentialImportResult: Equatable, Sendable {
         if !updated.isEmpty { parts.append("updated \(updated.count) received before") }
         if !passkeysAdded.isEmpty { parts.append("added passkeys to \(passkeysAdded.count) existing") }
         if foldersCreated > 0 { parts.append("created \(foldersCreated) folders") }
+        if attachmentsAdded > 0 { parts.append("added \(attachmentsAdded) attached files") }
+        if linked > 0 { parts.append("linked \(linked) items") }
         var text = parts.joined(separator: ", ") + "."
+        if !attachmentFailures.isEmpty { text += " \(attachmentFailures.count) attached files could not be added; they are listed below." }
+        if linksNotMade > 0 { text += " \(linksNotMade) links point to items that were not imported." }
+        if notArchived > 0 { text += " \(notArchived) archived items are in the main list, because they could not be archived on this server." }
         if passkeysNotAdded > 0 { text += " \(passkeysNotAdded) passkeys of updated items could not be added." }
         if !changedDuringReview.isEmpty {
             text += " \(changedDuringReview.count) items were edited in VaultPass during the review and were not overwritten; review them again."
@@ -57,11 +83,17 @@ nonisolated struct CredentialImportResult: Equatable, Sendable {
 /// One failing item never stops the rest. A lock, a switch to read-only, or cancellation stops
 /// the run at once; whatever was written before stays written and is listed in `result`, so
 /// the caller can report it and record it in the history.
+///
+/// Attached files are uploaded right after their item. Links between items are written last,
+/// because an item created early may point to one created later.
 @MainActor
 final class CredentialImportApplier {
     private let vault: any VaultRepository
     private let create: any CreateVaultItemUseCase
     private let merger: (any CredentialImportPasskeyMerging)?
+    private let uploader: (any UploadAttachmentUseCase)?
+    /// Set when the server refuses attachments for this account: the rest are not tried.
+    private var attachmentRefusal: String?
     private(set) var result = CredentialImportResult()
     /// Folders made during this run, so the caller's folder list stays current.
     private(set) var createdFolders: [Folder] = []
@@ -69,10 +101,12 @@ final class CredentialImportApplier {
     private var folderIDs: [String: String] = [:]
 
     init(vault: any VaultRepository, create: any CreateVaultItemUseCase,
-         merger: (any CredentialImportPasskeyMerging)?, folders: [Folder]) {
+         merger: (any CredentialImportPasskeyMerging)?, uploader: (any UploadAttachmentUseCase)? = nil,
+         folders: [Folder]) {
         self.vault = vault
         self.create = create
         self.merger = merger
+        self.uploader = uploader
         for folder in folders where folderIDs[folder.name.lowercased()] == nil {
             folderIDs[folder.name.lowercased()] = folder.id
         }
@@ -88,6 +122,8 @@ final class CredentialImportApplier {
                                                          policies: try await vault.effectivePolicies()) {
             throw VaultError.policyForbids(refusal)
         }
+        result.itemIDs = options.knownItems
+        var links: [(itemID: String, origin: CredentialImportOrigin)] = []
         for (entry, action) in work {
             try await checkSession(generation)
             do {
@@ -130,7 +166,21 @@ final class CredentialImportApplier {
                     item = try await merger.mergeImportedPasskeys(from: entry.draft, into: itemID)
                     result.passkeysAdded.append(entry.id)
                 }
+                // Recorded before the steps below: the item is written whatever happens to them.
                 result.marks.append(.init(itemID: item.id, revision: item.revisionDate, sourceKey: entry.origin.sourceKey))
+                if let source = entry.origin.sourceItemID { result.itemIDs[source] = item.id }
+                if case .addPasskeys = action {
+                    // The user agreed to add passkeys to their own login, nothing else.
+                    result.attachmentFailures += entry.origin.attachments.map {
+                        .init(itemName: item.name, fileName: $0.fileName, reason: "Only the passkey was added to the existing login.")
+                    }
+                } else {
+                    if entry.origin.signInSourceID != nil || !entry.origin.relatedSourceIDs.isEmpty {
+                        links.append((item.id, entry.origin))
+                    }
+                    try await upload(entry.origin.attachments, to: item, generation: generation)
+                    if action == .create, entry.origin.isArchived { try await archive(item.id, generation: generation) }
+                }
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -140,6 +190,105 @@ final class CredentialImportApplier {
             }
             progress(result.appliedCount)
         }
+        for (itemID, origin) in links {
+            try await checkSession(generation)
+            try await link(itemID, origin: origin, configuration: options.fieldConfiguration, generation: generation)
+        }
+    }
+
+    // MARK: - After the item
+
+    /// Uploads the files the item does not have yet (an update may repeat an earlier import).
+    /// A failed upload is reported and never undoes the item. The history mark is renewed after
+    /// every attempt, not at the end: a lock between two files must not leave an old revision,
+    /// and a failed upload changes the revision too (it is registered, then removed).
+    private func upload(_ files: [CredentialImportAttachment], to item: VaultItem, generation: UInt64) async throws {
+        for file in CredentialImportAttachment.missing(files, from: item.attachments) {
+            func failed(_ reason: String) {
+                result.attachmentFailures.append(.init(itemName: item.name, fileName: file.fileName, reason: reason))
+            }
+            if let attachmentRefusal { failed(attachmentRefusal); continue }
+            guard let uploader else { failed("Attachments are not available here."); continue }
+            try await checkSession(generation)
+            do {
+                // Off the main actor: inflating a large file takes a moment.
+                var data = try await Task.detached(priority: .userInitiated) { try file.load() }.value
+                defer { data.wipe() }
+                _ = try await uploader.execute(cipherId: item.id, fileName: file.fileName, data: data)
+                result.attachmentsAdded += 1
+                try await refreshMark(item.id, generation: generation)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try await checkSession(generation)
+                let reason = (error as? LocalizedError)?.errorDescription ?? "The file could not be read or uploaded."
+                if case AttachmentError.premiumRequired = error { attachmentRefusal = reason }
+                failed(reason)
+                try await refreshMark(item.id, generation: generation)
+            }
+        }
+    }
+
+    private func archive(_ itemID: String, generation: UInt64) async throws {
+        do {
+            guard await vault.isArchiveSupported() else { result.notArchived += 1; return }
+            try await vault.setArchived(true, id: itemID)
+            try await refreshMark(itemID, generation: generation)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try await checkSession(generation)
+            result.notArchived += 1
+        }
+    }
+
+    /// Writes the item's links with the VaultPass IDs of the items they point to.
+    private func link(_ itemID: String, origin: CredentialImportOrigin, configuration: FieldIntegrationSettings,
+                      generation: UInt64) async throws {
+        let signIn = origin.signInSourceID.flatMap { result.itemIDs[$0] }.flatMap { $0 == itemID ? nil : $0 }
+        let related = origin.relatedSourceIDs.compactMap { result.itemIDs[$0] }.filter { $0 != itemID }
+        let wanted = (origin.signInSourceID == nil ? 0 : 1) + origin.relatedSourceIDs.count
+        let found = (signIn == nil ? 0 : 1) + related.count
+        result.linksNotMade += wanted - found
+        guard found > 0 else { return }
+        do {
+            var draft = DraftVaultItem(try await vault.itemDetail(id: itemID))
+            var fields = draft.metadataFields
+            if let signIn {
+                ItemMetadata.set(configuration.signIn.fieldName, value: "item:" + signIn, in: &fields, configuration: configuration)
+            }
+            if !related.isEmpty {
+                let current = draft.itemMetadata(configuration: configuration).relatedIDs
+                let all = current + related.filter { !current.contains($0) }
+                ItemMetadata.set(configuration.related.fieldName, value: all.joined(separator: ","), in: &fields,
+                                 configuration: configuration)
+            }
+            if fields != draft.metadataFields {
+                draft.metadataFields = fields
+                let updated = try await vault.update(draft)
+                setMark(itemID, revision: updated.revisionDate)
+            }
+            result.linked += 1
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try await checkSession(generation)
+            result.linksNotMade += found
+        }
+    }
+
+    /// Uploads and archiving change the item's revision. The history must hold the newest one,
+    /// or the next import would take our own change for an edit by the user.
+    private func refreshMark(_ itemID: String, generation: UInt64) async throws {
+        do { setMark(itemID, revision: try await vault.itemDetail(id: itemID).revisionDate) }
+        catch is CancellationError { throw CancellationError() }
+        // The item itself is written and recorded; at worst the next import asks about it.
+        catch { try await checkSession(generation) }
+    }
+
+    private func setMark(_ itemID: String, revision: Date) {
+        guard let index = result.marks.lastIndex(where: { $0.itemID == itemID }) else { return }
+        result.marks[index] = .init(itemID: itemID, revision: revision, sourceKey: result.marks[index].sourceKey)
     }
 
     private func checkSession(_ generation: UInt64) async throws {

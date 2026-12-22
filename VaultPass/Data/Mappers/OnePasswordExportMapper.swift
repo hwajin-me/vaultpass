@@ -11,6 +11,11 @@ import Foundation
 /// without a usable key is counted and reported, never stored (a passkey that cannot sign is
 /// worse than none). Should a file ever carry a key, it must pass `PasskeyImportValidator`.
 ///
+/// Links between items ("sign in with" and item references) name 1Password item IDs. They are
+/// kept in the item's `CredentialImportOrigin` and made by `CredentialImportApplier` once the
+/// linked items have VaultPass IDs. 1Password does not document the `ssoLogin` and `file` value
+/// shapes, so those are read tolerantly and anything unreadable is reported.
+///
 /// Never writes files and never logs item contents.
 nonisolated enum OnePasswordExportMapper {
     nonisolated enum Failure: Error, Equatable {
@@ -28,18 +33,45 @@ nonisolated enum OnePasswordExportMapper {
         case cryptoWallet = "115"
     }
 
-    static let movePasskeyReason = "1Password leaves passkeys out of export files. Move this passkey with 1Password on iPhone or iPad → Apple Passwords → VaultPass"
+    static let movePasskeyReason = "1Password leaves passkeys out of export files. Move this passkey on iPhone or iPad: 1Password → Settings → Advanced → Start Export, then choose VaultPass"
 
-    static func batch(exportData: Data, attachmentEntries: Int = 0) throws -> CredentialImportBatch {
+    /// A file in the archive's `files/` folder, named `<documentId>__<file name>` (two or three
+    /// underscores, depending on the 1Password version).
+    nonisolated struct ArchiveFile: Sendable {
+        let name: String
+        let size: Int
+        var isTooLarge = false
+        let load: @Sendable () throws -> Data
+    }
+
+    static func batch(exportData: Data, files: [ArchiveFile] = []) throws -> CredentialImportBatch {
         guard let root = (try? JSONSerialization.jsonObject(with: exportData)) as? [String: Any],
               let accounts = root["accounts"] as? [[String: Any]] else { throw Failure.malformed }
         var batch = CredentialImportBatch(drafts: [], pending: [])
         batch.source = .onePasswordFile
         var count = 0
         var trashed = 0
-        var attachmentsSeen = 0
-        for account in accounts {
+        var attachmentsMissing = 0
+        var claimed = Set<String>()
+        // By document ID: scanning every file for every attachment is slow on a large export.
+        var filesByID: [String: ArchiveFile] = [:]
+        for file in files {
+            guard let separator = file.name.range(of: "__") else { continue }
+            filesByID[String(file.name[..<separator.lowerBound])] = file
+        }
+        for (accountIndex, account) in accounts.enumerated() {
+            // Names a "sign in with" item that is not imported (its ID would say nothing).
+            var titles: [String: String] = [:]
+            var occurrences: [String: Int] = [:]
+            for raw in (account["vaults"] as? [[String: Any]] ?? []).flatMap({ $0["items"] as? [[String: Any]] ?? [] }) {
+                guard let uuid = string(raw["uuid"]) else { continue }
+                occurrences[uuid, default: 0] += 1
+                guard let title = string((raw["overview"] as? [String: Any])?["title"]) else { continue }
+                titles[uuid] = title
+            }
             let accountID = string((account["attrs"] as? [String: Any])?["uuid"]) ?? ""
+            // Links stay within one account, also when a damaged file does not name it.
+            let linkScope = accountID.isEmpty ? "#\(accountIndex)" : accountID
             for vault in account["vaults"] as? [[String: Any]] ?? [] {
                 let attributes = vault["attrs"] as? [String: Any]
                 let vaultID = string(attributes?["uuid"]) ?? ""
@@ -51,16 +83,17 @@ nonisolated enum OnePasswordExportMapper {
                     }
                     let state = string(raw["state"]) ?? "active"
                     guard state == "active" || state == "archived" else { trashed += 1; continue }
-                    var item = ItemReader(raw)
+                    var item = ItemReader(raw, files: filesByID, titles: titles)
                     let draft = item.draft()
                     batch.notConverted.merge(item.notConverted, uniquingKeysWith: +)
                     batch.passkeysNeedingTransfer += item.passkeysWithoutKey
-                    attachmentsSeen += item.attachments
+                    attachmentsMissing += item.missingAttachments
+                    claimed.formUnion(item.attachments.map(\.id))
                     if item.passkeysWithoutKey > 0 { batch.pending.append(.init(title: item.title, reason: movePasskeyReason)) }
                     for failure in item.passkeyFailures { batch.pending.append(.init(title: item.title, reason: failure.reason)) }
-                    if item.attachments > 0 {
+                    if item.missingAttachments > 0 {
                         batch.pending.append(.init(title: item.title,
-                            reason: "\(item.attachments) attached file(s) not imported. Save them from 1Password and add them to the item in VaultPass"))
+                            reason: "\(item.missingAttachments) attached file(s) not imported: missing from the export or too large. Save them from 1Password and add them to the item in VaultPass"))
                     }
                     guard let draft else {
                         batch.pending.append(.init(title: item.title, reason: "This item contains nothing VaultPass can store"))
@@ -71,7 +104,12 @@ nonisolated enum OnePasswordExportMapper {
                         sourceKey: CredentialExchangeMapper.sourceKey(
                             ["1password-1pux", accountID, vaultID, uuid].map { Data($0.utf8) }),
                         folderPath: vaultName.flatMap { $0.isEmpty ? nil : String($0.replacingOccurrences(of: "/", with: "-").prefix(256)) },
-                        tags: item.tags, isArchived: state == "archived", passkeyCount: item.passkeys.count)
+                        tags: item.tags, isArchived: state == "archived", passkeyCount: item.passkeys.count,
+                        // An ID used twice names no single item: a link to it is reported, not guessed.
+                        sourceItemID: occurrences[uuid] == 1 ? linkID(account: linkScope, item: uuid) : nil,
+                        signInSourceID: item.signInItem.map { linkID(account: linkScope, item: $0) },
+                        relatedSourceIDs: item.relatedItems.map { linkID(account: linkScope, item: $0) },
+                        attachments: item.attachments)
                     batch.drafts.append(draft)
                 }
             }
@@ -79,10 +117,13 @@ nonisolated enum OnePasswordExportMapper {
         if trashed > 0 {
             batch.pending.append(.init(title: "\(trashed) item(s)", reason: "In 1Password's trash; not imported"))
         }
-        // Files present in the archive but not referenced by any item are reported too.
-        batch.attachmentsNotImported = max(attachmentsSeen, attachmentEntries)
+        // Files present in the archive but not referenced by any imported item are reported too.
+        batch.attachmentsNotImported = attachmentsMissing + files.filter { !claimed.contains($0.name) && !$0.isTooLarge }.count
         return batch
     }
+
+    /// Item IDs are unique within an account.
+    private static func linkID(account: String, item: String) -> String { account + "/" + item }
 
     // MARK: - One item
 
@@ -118,13 +159,23 @@ nonisolated enum OnePasswordExportMapper {
         var passkeys: [CryptoKitPasskeyCredential] = []
         var passkeysWithoutKey = 0
         var passkeyFailures: [PasskeyImportValidator.Failure] = []
-        var attachments = 0
+        var attachments: [CredentialImportAttachment] = []
+        var missingAttachments = 0
+        /// 1Password ID of the item this one signs in with.
+        var signInItem: String?
+        /// 1Password IDs of items this one refers to.
+        var relatedItems: [String] = []
+        private var signInProvider: String?
+        private let files: [String: ArchiveFile]
+        private let titles: [String: String]
         private var fields: [Field] = []
         private var consumed = Set<Int>()
         private var sectionNames: [String] = []
 
-        init(_ raw: [String: Any]) {
+        init(_ raw: [String: Any], files: [String: ArchiveFile], titles: [String: String]) {
             self.raw = raw
+            self.files = files
+            self.titles = titles
             let overview = raw["overview"] as? [String: Any] ?? [:]
             let name = string(overview["title"])?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             title = name.isEmpty ? "Untitled" : name
@@ -152,7 +203,8 @@ nonisolated enum OnePasswordExportMapper {
                     passkeys = []
                 }
             }
-            guard let content, !isEmpty(content) else { return nil }
+            // A Document item can consist of its file alone.
+            guard let content, !isEmpty(content) || !attachments.isEmpty else { return nil }
             let created = (raw["createdAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) } ?? Date()
             let updated = (raw["updatedAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) } ?? created
             let favorite = ((raw["favIndex"] as? NSNumber)?.intValue ?? 0) > 0
@@ -197,7 +249,7 @@ nonisolated enum OnePasswordExportMapper {
                     switch kind {
                     case "concealed":
                         if let text = string(payload), !text.isEmpty { add(id, label, text, .hidden, fieldKind: .password) }
-                    case "string", "phone", "menu", "gender", "creditCardType", "creditCardNumber", "reference":
+                    case "string", "phone", "menu", "gender", "creditCardType", "creditCardNumber":
                         if let text = string(payload), !text.isEmpty {
                             add(id, label, text, kind == "creditCardNumber" ? .hidden : .text,
                                 fieldKind: OnePasswordExportMapper.fieldKind(kind))
@@ -225,7 +277,13 @@ nonisolated enum OnePasswordExportMapper {
                     case "sshKey":
                         if let key = payload as? [String: Any] { add(id, label, "", .hidden, kind: .ssh(key)) }
                     case "file":
-                        attachments += 1
+                        readAttachment(payload as? [String: Any])
+                    case "reference":
+                        if let id = OnePasswordExportMapper.itemID(in: payload) {
+                            if !relatedItems.contains(id) { relatedItems.append(id) }
+                        } else if let text = string(payload), !text.isEmpty { add(id, label, text, .text) }
+                    case "ssoLogin":
+                        readSignIn(payload, id: id, label: label)
                     case "passkey":
                         if let record = payload as? [String: Any] { readPasskey(record) }
                     default:
@@ -234,7 +292,35 @@ nonisolated enum OnePasswordExportMapper {
                     }
                 }
             }
-            if details["documentAttributes"] is [String: Any] { attachments += 1 }
+            if let document = details["documentAttributes"] as? [String: Any] { readAttachment(document) }
+        }
+
+        private mutating func readAttachment(_ record: [String: Any]?) {
+            guard let record, let id = string(record["documentId"]) ?? string(record["documentID"]), !id.isEmpty,
+                  let file = files[id], !file.isTooLarge else { missingAttachments += 1; return }
+            guard !attachments.contains(where: { $0.id == file.name }) else { return }
+            let stored = file.name.dropFirst(id.count).drop { $0 == "_" }
+            let name = string(record["fileName"]).flatMap { $0.isEmpty ? nil : $0 } ?? (stored.isEmpty ? "Attachment" : String(stored))
+            attachments.append(CredentialImportAttachment(id: file.name, fileName: name, size: file.size, load: file.load))
+        }
+
+        /// "Sign in with": the provider's name and, when the user linked one, the item that
+        /// holds the provider's account.
+        private mutating func readSignIn(_ payload: Any, id: String, label: String) {
+            let record = payload as? [String: Any]
+            let provider = record.flatMap { string($0["provider"]) ?? string($0["providerName"]) ?? string($0["name"]) }
+                ?? (record == nil ? string(payload) : nil)
+            let item = record.flatMap { OnePasswordExportMapper.itemID(in: $0["item"] ?? $0) }
+            guard signInProvider == nil, signInItem == nil else {
+                // VaultPass holds one per item; a further one stays readable, and its item related.
+                if let provider, !provider.isEmpty { add(id, label, provider, .text) }
+                if let item, !relatedItems.contains(item) { relatedItems.append(item) }
+                return
+            }
+            signInItem = item
+            signInProvider = provider.flatMap { $0.isEmpty ? nil : OnePasswordExportMapper.providerName($0) }
+            if signInProvider == nil, let item { signInProvider = titles[item].flatMap { $0.isEmpty ? nil : $0 } }
+            if signInItem == nil, signInProvider == nil { notConverted["1Password fields of an unknown kind", default: 0] += 1 }
         }
 
         private mutating func add(_ id: String, _ title: String, _ value: String, _ type: CustomFieldType,
@@ -315,6 +401,12 @@ nonisolated enum OnePasswordExportMapper {
             }
             consumed.formUnion(fields.indices)
             result += passwordHistory()
+            result += websiteLabels()
+            // VaultPass's own field; linking replaces the name with the item once both exist.
+            if let provider = signInProvider {
+                result.append(CustomField(name: FieldIntegrationSettings.Feature.signIn.defaultName, value: provider,
+                                          type: .text, linkedId: nil))
+            }
             if members.contains(where: { $0 != nil }) || kinds.contains(where: { $0 != nil }) {
                 var metadata = CustomFieldSections.references(
                     names: sectionNames, member: members, fields: priorFields + result, storage: nil,
@@ -344,6 +436,18 @@ nonisolated enum OnePasswordExportMapper {
             if !history.isEmpty { notConverted["previous passwords", default: 0] += history.count }
             return history.map { CustomField(name: "Previous password (\(ItemTemplate.isoDate($0.1)))", value: $0.0,
                                              type: .hidden, linkedId: nil) }
+        }
+
+        /// Bitwarden websites have no label. A label the user wrote is kept as a text field with
+        /// its address; 1Password's own default labels say nothing and are dropped.
+        private func websiteLabels() -> [CustomField] {
+            let labelled = (overview["urls"] as? [[String: Any]] ?? []).compactMap { entry -> (label: String, url: String)? in
+                guard let label = string(entry["label"])?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty,
+                      let url = string(entry["url"]), !url.isEmpty,
+                      !["website", "url", "웹사이트", "웹 사이트"].contains(label.lowercased()) else { return nil }
+                return (label, url)
+            }
+            return labelled.map { CustomField(name: $0.label, value: $0.url, type: .text, linkedId: nil) }
         }
 
         private mutating func urls() -> [LoginURI] {
@@ -540,6 +644,23 @@ nonisolated enum OnePasswordExportMapper {
     }
 
     // MARK: - Helpers
+
+    /// A 1Password item ID: 26 lowercase letters and digits, alone or in an object that names it.
+    static func itemID(in payload: Any?) -> String? {
+        if let text = payload as? String {
+            return text.count == 26 && text.allSatisfy { $0.isASCII && ($0.isLowercase || $0.isNumber) } ? text : nil
+        }
+        guard let record = payload as? [String: Any] else { return nil }
+        return ["itemUuid", "itemUUID", "itemId", "itemID", "item", "uuid", "id"].lazy.compactMap { itemID(in: record[$0]) }.first
+    }
+
+    /// 1Password stores providers in lowercase ("google"); VaultPass uses their display names.
+    static func providerName(_ provider: String) -> String {
+        let names = ["google": "Google", "apple": "Apple", "microsoft": "Microsoft", "github": "GitHub", "facebook": "Facebook",
+                     "kakao": "Kakao", "naver": "NAVER", "line": "LINE", "twitter": "Twitter", "okta": "Okta",
+                     "slack": "Slack", "discord": "Discord", "amazon": "Amazon", "linkedin": "LinkedIn", "gitlab": "GitLab"]
+        return names[provider.lowercased()] ?? provider
+    }
 
     /// 1Password stores SSH keys as PKCS#8 PEM, with the OpenSSH form and public key in
     /// `metadata`. VaultPass stores the OpenSSH form (as Bitwarden does). Conversion goes through

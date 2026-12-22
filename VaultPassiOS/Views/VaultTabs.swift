@@ -6,6 +6,7 @@ struct VaultTabs: View {
     @ObservedObject private var settings: SettingsSyncViewModel
     @State private var coordinator: VaultCoordinator
     @Environment(\.scenePhase) private var phase
+    @Environment(\.isReviewDemo) private var isReviewDemo
     @AppStorage("secretRevealTimeoutSeconds", store: AppDefaults.store) private var verificationTimeout = SecretDisplay.revealTimeoutSeconds
     @AppStorage(ItemListSort.defaultsKey, store: AppDefaults.store) private var sortField = ItemListSort.name
     @AppStorage(ItemListSort.descendingKey, store: AppDefaults.store) private var sortDescending = false
@@ -23,7 +24,7 @@ struct VaultTabs: View {
             .environment(\.vaultReadOnly, vault.isReadOnly)
             .environment(\.vaultCanShare, !vault.organizations.isEmpty)
             .environment(\.vaultCanArchive, vault.isArchiveAvailable)
-            .environment(\.openVaultPassSettings, OpenVaultPassSettings { coordinator.tab = .settings })
+            .environment(\.openVaultPassSettings, OpenVaultPassSettings { if !isReviewDemo { coordinator.tab = .settings } })
             .task {
                 vault.observeSyncSources(settings: settings)
                 await vault.refreshAccessMode()
@@ -93,11 +94,13 @@ struct VaultTabs: View {
             Tab("Security", systemImage: "checkmark.shield", value: VaultCoordinator.Tab.securityCheck) {
                 VaultStack(tab: .securityCheck, vault: vault) { SecurityCheckScreen(vault: vault) }
             }
-            Tab("Settings", systemImage: "gearshape", value: VaultCoordinator.Tab.settings) {
-                NavigationStack { SettingsScreen(container: coordinator.container, settings: settings, vault: vault) }
+            if !isReviewDemo {
+                Tab("Settings", systemImage: "gearshape", value: VaultCoordinator.Tab.settings) {
+                    NavigationStack { SettingsScreen(container: coordinator.container, settings: settings, vault: vault) }
+                }
+                // The red badge of a notification; details are in Settings > Sync and iCloud.
+                .badge(vault.syncAlerts.isEmpty ? nil : Text("!").accessibilityLabel("Sync needs attention"))
             }
-            // The red badge of a notification; details are in Settings > Sync and iCloud.
-            .badge(vault.syncAlerts.isEmpty ? nil : Text("!").accessibilityLabel("Sync needs attention"))
             Tab("Search", systemImage: "magnifyingglass", value: VaultCoordinator.Tab.search, role: .search) {
                 VaultStack(tab: .search, vault: vault) { SearchScreen(vault: vault) }
             }

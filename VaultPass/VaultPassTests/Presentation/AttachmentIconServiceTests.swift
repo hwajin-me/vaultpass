@@ -13,9 +13,10 @@ final class AttachmentIconServiceTests: XCTestCase {
         let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
         let thumbnail = await AttachmentIconService.displayThumbnail(data)
         let result = try XCTUnwrap(thumbnail)
-        XCTAssertEqual(result.width, 64)
-        XCTAssertEqual(result.height, 32)
-        XCTAssertLessThanOrEqual(result.bytesPerRow * result.height, 64 * 64 * 4)
+        let side = AttachmentIconService.Limits.displayPixels
+        XCTAssertEqual(result.width, side)
+        XCTAssertEqual(result.height, side / 2)
+        XCTAssertLessThanOrEqual(result.bytesPerRow * result.height, side * side * 4)
     }
 
     func testOversizedSourceAndHugeDimensionsAreRefusedBeforeDecoding() async throws {

@@ -20,7 +20,9 @@ final class AppContainer: ObservableObject {
     let usernameGeneration: UsernameGeneration
     let refreshAutoFillRanks: () async -> Void
     let faviconLoader: FaviconLoader
-    let metadataIconLoader = MetadataIconLoader()
+    let metadataIconLoader: MetadataIconLoader
+    /// Receives logins and passkeys that another app hands over through iOS.
+    let credentialExchange: CredentialExchangeViewModel
     let vaultKeyCache: VaultKeyCache
     let orgKeyCache: OrgKeyCache
     let securityPrompts = SecurityPrompts()
@@ -65,14 +67,13 @@ final class AppContainer: ObservableObject {
     /// Mirrors the macOS `AppContainer.makeStores(isolated:)`.
     /// Fix: the iOS container always wired the real keychain, so a UI-test launch tripped
     /// `FixtureIsolation.assertRealKeychainAllowed()` while reading the launch account.
-    static func makeStores(isolated: Bool) -> Stores {
-        #if DEBUG
+    static func makeStores(isolated: Bool, forDemo: Bool = false) -> Stores {
         if isolated {
             let root = FixtureSandbox.makeRoot()
             let keychain = EphemeralKeychain()
             return Stores(
                 keychain: keychain, biometricKeychain: FixtureBiometricKeychain(),
-                defaults: FixtureIsolation.defaults, settings: InMemorySettingsStore(),
+                defaults: FixtureIsolation.isolatedDefaults(forDemo: forDemo), settings: InMemorySettingsStore(),
                 offlineCache: EncryptedVaultCache(
                     location: FixtureStoreLocation(directory: root.appendingPathComponent("OfflineVault", isDirectory: true)),
                     keychain: keychain),
@@ -82,7 +83,6 @@ final class AppContainer: ObservableObject {
                 scratch: TransferScratch(root: root.appendingPathComponent("Scratch", isDirectory: true)),
                 directory: root)
         }
-        #endif
         return Stores(
             keychain: KeychainServiceImpl(), biometricKeychain: BiometricKeychainServiceImpl(),
             defaults: AppDefaults.store,
@@ -94,12 +94,12 @@ final class AppContainer: ObservableObject {
     init(isolated: Bool = FixtureIsolation.isActive) {
         #if DEBUG
         // First, so no session is created before requests are refused.
-        if isolated { FixtureNetwork.install() }
+        if FixtureIsolation.isActive { FixtureNetwork.install() }
         #endif
         // Before anything reads the keychain: see `FreshInstallCleanup`. A fixture run never
         // touches the real keychain, so it has nothing to clean up.
         if !Self.isRunningTests && !isolated { FreshInstallCleanup.run() }
-        let stores = Self.makeStores(isolated: isolated)
+        let stores = Self.makeStores(isolated: isolated, forDemo: isolated && !FixtureIsolation.isActive)
         isIsolated = isolated
 
         let api = VaultPassAPIClientImpl(session: stores.network ?? .shared, scratch: stores.scratch)
@@ -107,7 +107,7 @@ final class AppContainer: ObservableObject {
         let settings = SettingsSyncRepositoryImpl(store: stores.settings, defaults: stores.defaults)
         settingsSyncViewModel = SettingsSyncViewModel(repository: settings,
             history: CloudHistoryRepository(store: stores.settings, defaults: stores.defaults, crypto: crypto,
-                                            shared: SharedPreferences.store))
+                                            shared: isolated ? nil : SharedPreferences.store))
         let keychain = stores.keychain
         let keyCache = VaultKeyCache()
         let orgKeys = OrgKeyCache()
@@ -168,8 +168,12 @@ final class AppContainer: ObservableObject {
         self.crypto = crypto
         self.keychain = keychain
         // A fixture run keeps icons in memory only: nothing of it may outlive the process.
-        faviconLoader = FaviconLoader(disk: isolated ? nil : FaviconDiskCache.defaultDirectory()
-            .map { FaviconDiskCache(keychain: keychain, directory: $0) })
+        let iconDisk = stores.network != nil ? nil : FaviconDiskCache.defaultDirectory().map {
+            FaviconDiskCache(keychain: keychain, directory: $0, legacyDirectory: FaviconDiskCache.defaultLegacyDirectory())
+        }
+        if let iconDisk, !AppDefaults.isTesting { Task.detached(priority: .background) { iconDisk.performMaintenance() } }
+        metadataIconLoader = MetadataIconLoader(disk: iconDisk, refusesNetwork: isolated)
+        faviconLoader = stores.network.map { FaviconLoader(session: $0) } ?? FaviconLoader(disk: iconDisk)
         vaultStore = vault
         itemHistory = history
         refreshAutoFillRanks = { await identities.preferencesChanged { try await vault.allItems() } }
@@ -185,14 +189,37 @@ final class AppContainer: ObservableObject {
         uploadAttachment = UploadAttachmentUseCaseImpl(repository: attachments, vaultKeyService: attachmentKeys)
         downloadAttachment = DownloadAttachmentUseCaseImpl(repository: attachments, vaultKeyService: attachmentKeys)
         deleteAttachment = DeleteAttachmentUseCaseImpl(repository: attachments)
-        AttachmentIconService.shared.upload = uploadAttachment
-        AttachmentIconService.shared.download = downloadAttachment
-        AttachmentIconService.shared.delete = deleteAttachment
-        AttachmentIconService.shared.urlLoader = metadataIconLoader
+        let exchangeService: any CredentialExchangeService = isolated
+            ? FixtureCredentialExchange() : CredentialExchangeServiceImpl(vault: vault)
+        credentialExchange = CredentialExchangeViewModel(
+            vault: vault,
+            importer: ImportCredentialsUseCaseImpl(service: exchangeService, vault: vault),
+            exporter: ExportCredentialsUseCaseImpl(service: exchangeService, vault: vault),
+            create: createVaultItemUseCase,
+            history: CredentialTransferHistoryStoreImpl(directory: stores.directory),
+            destination: { [weak auth] in
+                guard let account = auth?.storedAccount() else { return nil }
+                let base = account.serverEnvironment.base
+                return CredentialExchangeDestination(server: base.host ?? base.absoluteString, account: account.email,
+                                                     scope: AppleSyncScope.of(account))
+            },
+            merger: vault,
+            uploader: uploadAttachment)
+        // The demo runs beside the user's real container. These are process-wide, so a demo that
+        // set them would leave the real vault with the demo's services after it is closed.
+        let isDemo = isolated && !FixtureIsolation.isActive
+        if !isDemo {
+            AttachmentIconService.shared.upload = uploadAttachment
+            AttachmentIconService.shared.download = downloadAttachment
+            AttachmentIconService.shared.delete = deleteAttachment
+            AttachmentIconService.shared.urlLoader = metadataIconLoader
+        }
 
         // Each copy follows the policy in force when it was made (see `SecretClipboard`).
-        settingsSyncViewModel.$settings.map(SecretClipboardPolicy.init(settings:)).removeDuplicates()
-            .sink { SecretClipboard.shared.policy = $0 }.store(in: &subscriptions)
+        if !isDemo {
+            settingsSyncViewModel.$settings.map(SecretClipboardPolicy.init(settings:)).removeDuplicates()
+                .sink { SecretClipboard.shared.policy = $0 }.store(in: &subscriptions)
+        }
         settingsSyncViewModel.canApplyServer = { [weak auth] in auth?.storedAccount() == nil }
         settingsSyncViewModel.writeActiveServer = { [weak auth] settings in
             guard let auth else { return }
@@ -238,6 +265,9 @@ final class AppContainer: ObservableObject {
     // MARK: - Factories
 
     func makeItemEditViewModel(for item: VaultItem, browser: VaultBrowserViewModel) -> ItemEditViewModel {
+        if let store = browser.demoStore {
+            return ItemEditViewModel(item: item, useCase: DemoWriter(store: store))
+        }
         let model = ItemEditViewModel(item: item, useCase: editVaultItemUseCase, folders: browser.folders,
                                       organizations: browser.organizations, collections: browser.collections)
         model.removePasskeyUseCase = RemovePasskeyUseCaseImpl(repository: vaultStore)
@@ -249,6 +279,9 @@ final class AppContainer: ObservableObject {
 
     func makeItemCreateViewModel(type: ItemType, template: ItemTemplate?, contextID: String?,
                                  browser: VaultBrowserViewModel) -> ItemEditViewModel {
+        if let store = browser.demoStore {
+            return ItemEditViewModel(type: type, template: template, useCase: DemoWriter(store: store))
+        }
         var folder: String?, organization: String?, collections: [String] = []
         switch NewItemPlacement.resolve(contextId: contextID, collections: browser.collections) {
         case .folder(let id): folder = id
@@ -305,6 +338,7 @@ extension AppContainer: RootViewModelDependencies {
     func clearSessionImages() async {
         await faviconLoader.clearCache()
         URLCache.shared.removeAllCachedResponses()
+        credentialExchange.locked()
     }
 
     /// Sign-out: the encrypted icon cache goes too (a lock keeps it).

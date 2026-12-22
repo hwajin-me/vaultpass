@@ -70,3 +70,34 @@ final class SignInWithFieldsTests: XCTestCase {
         XCTAssertEqual(SignInWithFields.entries(in: fields), [SignInWithFields(provider: "Apple", account: nil, fieldIndices: [1])])
     }
 }
+
+/// Which logins a "Sign in with" row opens.
+final class SignInWithLoginsTests: XCTestCase {
+    private func login(_ id: String, _ name: String, _ username: String?, _ uri: String, password: String? = "p") -> VaultItem {
+        VaultItem(id: id, name: name, isFavorite: false, isDeleted: false, creationDate: .distantPast, revisionDate: .distantPast,
+                  content: .login(LoginContent(username: username, password: password, uris: [LoginURI(uri: uri, matchType: nil)],
+                                               totp: nil, notes: nil, customFields: [])))
+    }
+
+    private func ids(_ provider: String, account: String? = nil, likely: String? = nil, _ items: [VaultItem]) -> [String] {
+        SignInWithFields.logins(provider: provider, account: account, likelyAccount: likely, excluding: "self", in: items).map(\.id)
+    }
+
+    func testFindsTheProviderLoginByAccount() {
+        let items = [login("1", "Google A", "a@example.com", "https://accounts.google.com"),
+                     login("2", "Google B", "b@example.com", "google.com"),
+                     login("3", "Other", "b@example.com", "https://notgoogle.com"),
+                     login("self", "Google C", "b@example.com", "https://google.com")]
+        XCTAssertEqual(ids("Google", account: "B@example.com", items), ["2"])
+        XCTAssertEqual(ids("Sign in with Google", likely: "a@example.com", items), ["1"])
+        XCTAssertEqual(ids("Google", likely: "nobody", items), ["1", "2"], "Several logins are offered, none is guessed")
+        XCTAssertEqual(ids("Google", account: "other@example.com", items), [], "Another account is never opened instead")
+    }
+
+    func testUnknownProviderMatchesByNameAndLinkedLoginsAreSkipped() {
+        let items = [login("1", "Company SSO", nil, "https://sso.example"),
+                     login("2", "Uses Google", nil, "https://google.com", password: nil)]
+        XCTAssertEqual(ids("company sso", items), ["1"])
+        XCTAssertEqual(ids("Google", items), [])
+    }
+}

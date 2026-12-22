@@ -47,7 +47,7 @@ struct ItemMetadataIcon: View {
                 SymbolTile(symbol: name, size: size)
             case .url, .attachment:
                 if let image = shown == key ? image : cachedImage() {
-                    Image(platformImage: image).resizable().scaledToFill().iconTile(size: size)
+                    Image(platformImage: image).resizable().interpolation(.high).scaledToFill().iconTile(size: size)
                 } else if let faviconLoader, fallbackType == .login || fallbackDomain != nil {
                     // While loading, or when the image cannot be shown: what the item would show
                     // without a custom icon.
@@ -80,13 +80,20 @@ struct ItemMetadataIcon: View {
             }
             if case .url(let url) = icon {
                 if AttachmentIconService.shared.urlLoader != nil || load == nil {
-                    do {
-                        let loaded = try await AttachmentIconService.shared.loadImage(url: url)
-                        if !Task.isCancelled { image = loaded; onFailure?(nil) }
-                    } catch is CancellationError {
-                    } catch {
-                        guard !Task.isCancelled else { return }
-                        onFailure?((error as? LocalizedError)?.errorDescription ?? MetadataIconError.unavailable.localizedDescription)
+                    for delay in [0, 2, 10, 60] {
+                        do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                        do {
+                            let loaded = try await AttachmentIconService.shared.loadImage(url: url)
+                            if !Task.isCancelled { image = loaded; onFailure?(nil) }
+                            return
+                        } catch is CancellationError {
+                            return
+                        } catch {
+                            guard !Task.isCancelled else { return }
+                            onFailure?((error as? LocalizedError)?.errorDescription ?? MetadataIconError.unavailable.localizedDescription)
+                            // Only an unreachable image can appear later; a refused one stays refused.
+                            guard case MetadataIconError.unavailable = error else { return }
+                        }
                     }
                 } else if let load {
                     // Decoded off the main actor and only at display size, like every other icon.

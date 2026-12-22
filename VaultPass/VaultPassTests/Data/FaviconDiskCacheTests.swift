@@ -21,7 +21,7 @@ final class FaviconDiskCacheTests: XCTestCase {
 
     func testAnIconSurvivesANewInstance() {
         makeCache().write(png, host: "github.com", server: server)
-        XCTAssertEqual(makeCache().read(host: "github.com", server: server), png, "a relaunch reads the saved icon")
+        XCTAssertEqual(makeCache().read(host: "github.com", server: server)?.data, png, "a relaunch reads the saved icon")
     }
 
     func testFilesNameNoSiteAndHoldNoPlainIcon() throws {
@@ -58,11 +58,32 @@ final class FaviconDiskCacheTests: XCTestCase {
         XCTAssertThrowsError(try keychain.read(key: FaviconDiskCache.keychainKey), "and no new key")
     }
 
-    func testAnExpiredIconIsDropped() {
+    /// Fix: an icon older than its lifetime was deleted before a new one had arrived, so it
+    /// disappeared whenever the download failed.
+    func testAnOldIconStaysAndIsMarkedStale() {
         let cache = makeCache()
         cache.write(png, host: "github.com", server: server)
-        XCTAssertNil(cache.read(host: "github.com", server: server, now: Date().addingTimeInterval(FaviconDiskCache.lifetime + 60)))
-        XCTAssertNil(cache.read(host: "github.com", server: server), "and its file is gone")
+        let later = Date().addingTimeInterval(FaviconDiskCache.lifetime + 60)
+        XCTAssertEqual(cache.read(host: "github.com", server: server, now: later), .init(data: png, isStale: true))
+        XCTAssertEqual(cache.read(host: "github.com", server: server), .init(data: png, isStale: false))
+    }
+
+    func testTheOldestIconsGoFirstBeyondTheLimit() throws {
+        let cache = makeCache()
+        cache.write(png, host: "old.example", server: server)
+        let old = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3600)], ofItemAtPath: old.path)
+        cache.write(png, host: "new.example", server: server)
+        cache.performMaintenance(limit: png.count + 40)
+        XCTAssertNil(cache.read(host: "old.example", server: server))
+        XCTAssertNotNil(cache.read(host: "new.example", server: server))
+    }
+
+    func testReducedCopiesOfEarlierReleasesAreRemoved() throws {
+        let legacy = directory.appendingPathComponent("legacy", isDirectory: true)
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+        FaviconDiskCache(keychain: keychain, directory: directory.appendingPathComponent("new"), legacyDirectory: legacy).performMaintenance()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
     }
 
     func testNothingIsReadBeforeAKeyExists() {

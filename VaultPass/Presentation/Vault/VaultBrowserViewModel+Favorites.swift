@@ -12,6 +12,7 @@ extension VaultBrowserViewModel {
     // MARK: - Toggle Favorite
 
     func toggleFavorite(item: VaultItem) {
+        if let demoStore { demoStore.toggleFavorite(item.id); return }
         guard allowMutation() else { return }
         Task {
             var draft = DraftVaultItem(item)

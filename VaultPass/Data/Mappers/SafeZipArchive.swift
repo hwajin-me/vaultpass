@@ -24,6 +24,8 @@ nonisolated struct SafeZipArchive {
         var maximumEntries = 20_000
         var maximumEntryBytes = 64 * 1_024 * 1_024
         var maximumTotalBytes = 256 * 1_024 * 1_024
+        /// One attached file (`files/`), inflated only when it is uploaded, one at a time.
+        var maximumAttachmentBytes = 256 * 1_024 * 1_024
         /// Inflated-to-compressed ratio. Text compresses about 10:1; a bomb, thousands to one.
         var maximumRatio = 200
     }
@@ -48,6 +50,7 @@ nonisolated struct SafeZipArchive {
         let uncompressedSize: Int
         let localHeaderOffset: Int
         var isDirectory: Bool { name.hasSuffix("/") }
+        var isAttachment: Bool { name.hasPrefix("files/") && !isDirectory }
     }
 
     let entries: [Entry]
@@ -70,7 +73,10 @@ nonisolated struct SafeZipArchive {
     }
 
     func contents(of entry: Entry) throws -> Data {
-        guard entry.uncompressedSize <= limits.maximumEntryBytes else { throw Failure.tooLarge }
+        // Inflation stops at the declared size, so this bound also holds for an attachment, whose
+        // compression ratio is not limited (a blank scan compresses far better than text).
+        let limit = entry.isAttachment ? limits.maximumAttachmentBytes : limits.maximumEntryBytes
+        guard entry.uncompressedSize <= limit else { throw Failure.tooLarge }
         let header = entry.localHeaderOffset
         guard header >= 0, header <= data.count - 30, uint32(at: header) == 0x0403_4b50 else { throw Failure.corrupt }
         // The local header repeats the method and flags; a mismatch means two views of one file.
@@ -151,8 +157,8 @@ nonisolated struct SafeZipArchive {
             let nameBytes = data.subdata(in: data.startIndex + cursor + 46 ..< data.startIndex + cursor + 46 + nameLength)
             guard let name = safeName(nameBytes) else { throw Failure.unsafeName }
             guard names.insert(name).inserted else { throw Failure.duplicateName }
-            // Attachments under files/ are only counted, never inflated, so size and ratio
-            // limits apply to the entries that are read.
+            // Attachments under files/ are inflated one by one, later, and one that is too large
+            // is reported instead of refusing the whole file; these limits are for the rest.
             if !name.hasPrefix("files/") {
                 guard uncompressed <= limits.maximumEntryBytes else { throw Failure.tooLarge }
                 if uncompressed > 0 {
@@ -167,7 +173,7 @@ nonisolated struct SafeZipArchive {
                                  uncompressedSize: uncompressed, localHeaderOffset: local))
             cursor = next
         }
-        // Attachments are counted, never inflated; the rest must fit the total limit.
+        // Attachments are never held inflated together; the rest must fit the total limit.
         let inflatable = entries.filter { !$0.name.hasPrefix("files/") }.reduce(0) { $0 + $1.uncompressedSize }
         guard inflatable <= limits.maximumTotalBytes else { throw Failure.tooLarge }
         return entries

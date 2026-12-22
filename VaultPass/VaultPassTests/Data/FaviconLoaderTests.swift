@@ -91,7 +91,7 @@ final class FaviconLoaderTests: XCTestCase {
 
     // MARK: - Decoding
 
-    /// A large icon is decoded off the actor at display size only (64 px), and the loader
+    /// A large icon is decoded off the actor at most at `thumbnailPixels`, and the loader
     /// hands out a ready NSImage of half that in points (2x).
     func testLargeIconIsDecodedAtDisplaySize() async throws {
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 512, pixelsHigh: 256,
@@ -179,5 +179,72 @@ extension FaviconLoaderTests {
 extension FaviconLoaderTests {
     func testIconSessionStoresNoHTTPResponsesOnDisk() {
         XCTAssertNil(FaviconLoader.defaultSession.configuration.urlCache)
+    }
+}
+
+extension FaviconLoaderTests {
+    private func png(side: Int) throws -> Data {
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+    }
+
+    /// Fix: icons were reduced to 64 pixels and looked blurred in the detail header.
+    func testIconKeepsItsOwnResolutionInMemory() throws {
+        XCTAssertEqual(try XCTUnwrap(FaviconLoader.thumbnail(png(side: 180))).width, 180)
+    }
+
+    func testSafariPopoverIconsStaySmall() async throws {
+        let loader = makeLoader(body: try png(side: 180))
+        await loader.setServer(ServerEnvironment(base: URL(string: "https://vault.example.org")!))
+        _ = await loader.favicon(for: "github.com")
+        let cached = await loader.cachedFaviconPNG(for: "github.com")
+        XCTAssertEqual(try XCTUnwrap(FaviconLoader.thumbnail(XCTUnwrap(cached))).width, FaviconLoader.popoverPixels)
+    }
+
+    /// Fix: a server error or lost connection was remembered as "no icon" for ten minutes.
+    func testAFailedRequestIsAskedAgainAndAMissingIconIsNot() async {
+        let status = OSAllocatedUnfairLock(initialState: 503)
+        let body = pngBytes()
+        StubURLProtocol.requestHandler = { _, _ in (status.withLock { $0 }, body) }
+        let loader = FaviconLoader(session: StubURLProtocol.makeSession(), failureDelay: 0)
+        await loader.setServer(ServerEnvironment(base: URL(string: "https://vault.example.org")!))
+        let failed = await loader.favicon(for: "github.com")
+        let retries = await loader.canRetry("github.com")
+        XCTAssertNil(failed)
+        XCTAssertTrue(retries)
+        status.withLock { $0 = 200 }
+        let loaded = await loader.favicon(for: "github.com")
+        XCTAssertNotNil(loaded)
+        status.withLock { $0 = 404 }
+        _ = await loader.favicon(for: "gitlab.com")
+        let retriesMissing = await loader.canRetry("gitlab.com")
+        XCTAssertFalse(retriesMissing)
+    }
+
+    func testAFailingServiceIsNotAskedByEveryRow() async {
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        StubURLProtocol.requestHandler = { _, _ in count.withLock { $0 += 1 }; return (429, Data()) }
+        let loader = FaviconLoader(session: StubURLProtocol.makeSession(), failureDelay: 60)
+        await loader.setServer(ServerEnvironment(base: URL(string: "https://vault.example.org")!))
+        for _ in 0..<5 { _ = await loader.favicon(for: "github.com") }
+        XCTAssertEqual(count.withLock { $0 }, 1)
+    }
+
+    func testTheOriginalImageIsSavedNotAReducedCopy() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("icons-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let original = try png(side: 512)
+        StubURLProtocol.requestHandler = { _, _ in (200, original) }
+        let disk = FaviconDiskCache(keychain: EphemeralKeychain(), directory: directory)
+        let server = ServerEnvironment(base: URL(string: "https://vault.example.org")!)
+        let loader = FaviconLoader(session: StubURLProtocol.makeSession(), disk: disk)
+        await loader.setServer(server)
+        _ = await loader.favicon(for: "github.com")
+        let base = try XCTUnwrap(FaviconLoader.iconsBase(for: server)).absoluteString
+        // Written by a detached task after the icon is handed out.
+        for _ in 0..<100 where disk.read(host: "github.com", server: base) == nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(disk.read(host: "github.com", server: base)?.data, original)
     }
 }

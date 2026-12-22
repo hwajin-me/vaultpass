@@ -1,73 +1,83 @@
+import Combine
 import SwiftUI
 
 extension EnvironmentValues {
     @Entry var isReviewDemo = false
 }
 
-private enum DemoRoute: Hashable {
-    case security
-    case item(String)
+extension EnvironmentValues {
+    @Entry var enterDemo: () -> Void = {}
 }
 
-/// A fresh session per presentation. Never authenticates or replaces the signed-out root.
+/// One isolated repository per selection. Switching accounts discards navigation and pending edits.
+@MainActor
+private final class DemoSession: ObservableObject {
+    let container = AppContainer(isolated: true)
+    let accounts = AccountSwitcherModel(namingDefaults: InMemoryDefaults())
+    let model: VaultBrowserViewModel
+
+    init(store: ReviewDemoStore) {
+        model = container.makeVaultBrowserViewModel()
+        model.demoStore = store
+        model.syncAction = nil
+        accounts.update(accounts: ReviewDemoStore.Account.allCases.map {
+            AccountSummary(id: $0.rawValue, email: $0.email, name: $0.rawValue, serverHost: $0.server)
+        }, activeID: store.account.rawValue, isAddingAccount: false)
+        accounts.onSwitch = { [weak store] id in
+            if let account = ReviewDemoStore.Account(rawValue: id) { store?.login(account) }
+        }
+    }
+}
+
+private struct DemoBrowser: View {
+    @ObservedObject var store: ReviewDemoStore
+    @StateObject private var session: DemoSession
+
+    init(store: ReviewDemoStore) {
+        self.store = store
+        _session = StateObject(wrappedValue: DemoSession(store: store))
+    }
+
+    var body: some View {
+        let container = session.container
+        let model = session.model
+        Group {
+            #if os(macOS)
+            VaultBrowserView(viewModel: model, faviconLoader: container.faviconLoader,
+                makeEditViewModel: { ItemEditViewModel(item: $0, useCase: DemoWriter(store: store)) },
+                makeCreateViewModel: { type, template, _ in
+                    ItemEditViewModel(type: type, template: template, useCase: DemoWriter(store: store))
+                },
+                makeCodesViewModel: { container.makeTOTPCodesViewModel() })
+            #else
+            VaultTabs(container: container, model: model, settings: container.settingsSyncViewModel)
+            #endif
+        }
+        .environment(session.accounts)
+        .environment(\.itemFaviconLoader, container.faviconLoader)
+        .environment(\.oneTimeCodeGenerator, container.generateTOTPCodeUseCase)
+        .task(id: store.revision) {
+            await container.vaultRepo.populate(items: store.items, folders: [], organizations: [],
+                                               collections: [], syncedAt: Date())
+            guard !Task.isCancelled else { return }
+            model.isReadOnly = !store.writable
+            model.refreshItems()
+            model.refreshCounts()
+        }
+    }
+}
+
 struct ReviewDemoView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var store = ReviewDemoStore()
-    @State private var query = ""
-    @State private var searching = false
-    @State private var path: [DemoRoute] = []
-    @State private var editor: ItemEditViewModel?
     @State private var confirmingReset = false
-    @State private var favoritesOnly = false
-
-    @State private var newestID: String?
-
-    private struct SearchRequest: Equatable {
-        let revision: Int
-        let text: String
-        let favorites: Bool
-        var active: Bool { favorites || !text.isEmpty }
-    }
-
-    @State private var completed: SearchRequest?
-    @State private var hits: [VaultItem] = []
-
-    private var request: SearchRequest {
-        SearchRequest(revision: store.revision, text: query.trimmingCharacters(in: .whitespacesAndNewlines),
-                      favorites: favoritesOnly)
-    }
-
-    private var results: [VaultItem] {
-        if request.active {
-            // Keep row geometry stable during typing, never across a filter or vault change.
-            guard let completed, completed.revision == request.revision,
-                  completed.favorites == request.favorites, completed.text.isEmpty == request.text.isEmpty
-            else { return [] }
-            return hits
-        }
-        var rows = store.items
-        if let newestID, let i = rows.firstIndex(where: { $0.id == newestID }) {
-            let row = rows.remove(at: i)
-            rows.insert(row, at: 0)
-        }
-        return rows
-    }
-
-    private func clearFilters() {
-        hits = []
-        completed = nil
-        query = ""
-        searching = false
-        favoritesOnly = false
-        newestID = nil
-    }
+    var onExit: (() -> Void)? = nil
 
     private var vaultPicker: some View {
         Menu {
             Section("Vaultwarden · Simulated logins") {
                 ForEach(ReviewDemoStore.Account.allCases, id: \.self) { target in
                     Button {
-                        clearFilters()
                         store.login(target)
                     } label: {
                         Label(target.rawValue, systemImage: target == store.account ? "checkmark" :
@@ -76,13 +86,12 @@ struct ReviewDemoView: View {
                     .accessibilityIdentifier("demo.account." + target.rawValue)
                 }
                 if store.signedIn.count > 1 {
-                    Button("Sign Out of This Demo Account") { clearFilters(); store.signOut() }
+                    Button("Sign Out of This Demo Account") { store.signOut() }
                 }
             }
             Section("Vaults & Collections") {
                 ForEach(store.scopes, id: \.self) { scope in
                     Button {
-                        clearFilters()
                         store.select(scope)
                     } label: {
                         Label(store.hundredThousandQA ? "\(scope.rawValue) · 100,000 extra" :
@@ -94,7 +103,6 @@ struct ReviewDemoView: View {
             }
             if !store.hundredThousandQA {
                 Button("Enable 100,000 Samples per Vault") {
-                    clearFilters()
                     store.enableHundredThousandQA()
                 }
                 .accessibilityIdentifier("demo.enable100k")
@@ -122,269 +130,36 @@ struct ReviewDemoView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            let rows = results
-            let pending = request.active && completed != request
-            List {
-                if !searching || request.text.isEmpty {
-                    vaultPicker
-                }
-                Section {
-                    if !searching || request.text.isEmpty {
-                        Label {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Sample data only").font(.headline)
-                                Text("Try editing a login or viewing a verification code. Changes disappear when you exit. Do not enter real passwords.")
-                                    .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                            }
-                        } icon: { Image(systemName: "lock.shield").foregroundStyle(.tint) }
-                        Button { path.append(.security) } label: {
-                            Label("Security Check", systemImage: "checkmark.shield").detailActionTarget()
-                        }
-                    }
-                    Toggle(isOn: $favoritesOnly) { Label("Favorites Only", systemImage: "star") }
-                }
-                Section {
-                    if store.loadingSamples {
-                        ProgressView("Preparing 100,000 samples…")
-                    } else if store.scope == .bulk && store.items.isEmpty {
-                        ProgressView("Preparing 10,000 samples…")
-                    } else if !pending && rows.isEmpty {
-                        ContentUnavailableView("No Items", systemImage: "magnifyingglass")
-                    }
-                    ForEach(rows, id: \.id) { item in
-                        NavigationLink(value: DemoRoute.item(item.id)) {
-                            HStack {
-                                Label {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(item.name).font(.headline)
-                                        Text(item.demoKind.displayName).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                } icon: {
-                                    Image(systemName: item.demoKind.sfSymbol).foregroundStyle(.tint)
-                                }
-                                Spacer()
-                                if item.isFavorite {
-                                    Image(systemName: "star.fill").foregroundStyle(.orange).accessibilityLabel("Favorite")
-                                }
-                            }
-                        }
-                        .accessibilityIdentifier("demo.item." + item.name)
-                    }
-                    .disabled(pending)
-                    .accessibilityHidden(pending)
-                } header: {
-                    if pending && store.indexing.totalUnitCount >= 8192 && !store.indexing.isFinished {
-                        ProgressView(store.indexing)
-                            .progressViewStyle(.linear)
-                            .accessibilityLabel("Preparing search")
-                    } else if pending {
-                        HStack {
-                            ProgressView().controlSize(.small)
-                            Text("Searching…")
-                        }
-                    } else {
-                        Text("Items · \(rows.count)")
-                    }
-                }
-            }
-            .task(id: store.selectionRevision) {
-                await store.loadLargeVault()
-                if store.hundredThousandQA && !Task.isCancelled {
-                    _ = await store.prepareSearch()
-                }
-            }
-            .task(id: request) {
-                let key = request
-                guard key.active else { hits = []; completed = nil; return }
-                if !key.text.isEmpty {
-                    do { try await Task.sleep(for: .milliseconds(85)) } catch { return }
-                }
-                let matches = await store.search(key.text, favorites: key.favorites)
-                guard !Task.isCancelled, request == key else { return }
-                hits = matches
-                completed = key
-            }
-            .searchable(text: $query, isPresented: $searching, prompt: "Search demo vault")
-            .searchPresentationToolbarBehavior(.avoidHidingContent)
-            .onChange(of: path) { _, routes in
-                if !routes.isEmpty { searching = false }
-            }
-            .navigationTitle("Demo Vault")
-            .navigationDestination(for: DemoRoute.self) { route in
-                switch route {
-                case .security: ReviewDemoSecurity(store: store)
-                case .item(let id):
-                    if let item = store.items.first(where: { $0.id == id }) {
-                        ReviewDemoDetail(item: item, writable: store.writable, favorite: { store.toggleFavorite(id) }, edit: {
-                            editor = ItemEditViewModel(item: item, useCase: DemoWriter(store: store))
-                        }, remove: {
-                            path.removeAll()
-                            store.remove(id)
-                        })
-                        .id(id)
-                    }
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Exit Demo") { dismiss() }.accessibilityIdentifier("demo.exit")
-                }
-                ToolbarItem(placement: .automatic) {
-                    VaultSearchFilterMenu(query: $query)
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        ForEach([ItemType.login, .card, .identity, .secureNote]) { type in
-                            Button(type.displayName, systemImage: type.sfSymbol) {
-                                let model = ItemEditViewModel(type: type, useCase: DemoWriter(store: store))
-                                model.onSaveSuccess = { item in
-                                    newestID = item.id
-                                    query = ""
-                                    favoritesOnly = false
-                                }
-                                editor = model
-                            }
-                        }
-                    } label: { Label("New Item", systemImage: "plus") }
-                    .accessibilityIdentifier("demo.create")
-                    .disabled(!store.writable)
-                }
-            }
+        VStack(spacing: 0) {
+            HStack {
+                vaultPicker
+                Spacer()
+                Button("Exit Demo") {
+                    if let onExit { onExit() } else { dismiss() }
+                }.accessibilityIdentifier("demo.exit")
+            }.padding(.horizontal).padding(.vertical, 8)
+            Divider()
+            DemoBrowser(store: store).id(store.selectionRevision)
         }
-        .onDisappear { store.cancelPreparation() }
-        .sheet(isPresented: Binding(get: { editor != nil }, set: { if !$0 { editor = nil } })) {
-            if let editor {
-                NavigationStack {
-                    ItemEditView(viewModel: editor, isPresented: Binding(get: { self.editor != nil },
-                                                                         set: { if !$0 { self.editor = nil } }))
-                }
-            }
+        .task(id: store.selectionRevision) { await store.loadLargeVault() }
+        .onAppear { AttachmentIconService.shared.isSuspended = true }
+        .onDisappear {
+            store.cancelPreparation()
+            AttachmentIconService.shared.isSuspended = false
         }
         .environment(\.isReviewDemo, true)
         .environment(\.usernameGeneration, nil)
         .environment(\.loginLinkOpener, nil)
         .environment(\.openURL, OpenURLAction { _ in .discarded })
         .confirmationDialog("Restore the sample items and discard demo changes?", isPresented: $confirmingReset) {
-            Button("Reset Demo", role: .destructive) {
-                clearFilters()
-                store.reset()
-            }
+            Button("Reset Demo", role: .destructive) { store.reset() }
         }
-        #if os(macOS)
-        .frame(minWidth: 540, idealWidth: 620, minHeight: 520, idealHeight: 680)
-        #endif
     }
 }
 
-private struct DemoWriter: CreateVaultItemUseCase, EditVaultItemUseCase {
+struct DemoWriter: CreateVaultItemUseCase, EditVaultItemUseCase {
     let store: ReviewDemoStore
     func execute(draft: DraftVaultItem) async throws -> VaultItem { try store.save(draft) }
-}
-
-private extension VaultItem {
-    var demoKind: ItemType {
-        switch content {
-        case .login: .login
-        case .identity: .identity
-        case .card: .card
-        case .secureNote: .secureNote
-        case .sshKey: .sshKey
-        }
-    }
-}
-
-private struct ReviewDemoSecurity: View {
-    @ObservedObject var store: ReviewDemoStore
-    @State private var report: SecurityReport?
-    @State private var names: [String: String] = [:]
-    @State private var failed = false
-    var body: some View {
-        List {
-            if let report {
-                ForEach(SecurityIssueKind.allCases, id: \.self) { kind in
-                    let issues = report.issues.filter { $0.kind == kind }
-                    if !issues.isEmpty {
-                        Section(kind.title) {
-                            ForEach(issues) { issue in
-                                if let name = names[issue.itemID] {
-                                    NavigationLink(name, value: DemoRoute.item(issue.itemID))
-                                }
-                            }
-                        }
-                    }
-                }
-                if report.issues.isEmpty { Text("No findings in the demo vault.") }
-            } else if failed { Text("Could not analyze the demo items.") }
-            else { ProgressView("Checking items…") }
-        }
-        .task(id: store.revision) {
-            let rows = store.items
-            failed = false
-            report = nil
-            let result = await Task.detached(priority: .userInitiated) {
-                try? SecurityCheckAnalyzer.analyze(rows, collections: [], now: .now, configuration: .init())
-            }.value
-            guard !Task.isCancelled else { return }
-            names = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.name) })
-            report = result
-            failed = result == nil
-        }
-        .navigationTitle("Security Check")
-    }
-}
-
-private struct ReviewDemoDetail: View {
-    let item: VaultItem
-    let writable: Bool
-    let favorite: () -> Void
-    let edit: () -> Void
-    let remove: () -> Void
-    @State private var confirming = false
-    @State private var copied = false
-
-    var body: some View {
-        Form {
-            Section {
-                Label("Demo Vault", systemImage: "lock.shield").foregroundStyle(.secondary)
-                if writable { Button(item.isFavorite ? "Remove from Favorites" : "Add to Favorites", action: favorite) } else { Text("Read only") }
-            }
-            switch item.content {
-            case .login(let login):
-                LoginDetailView(item: item, login: login, onCopy: copy, makeCodesViewModel: {
-                    TOTPCodesViewModel(generate: GenerateTOTPCodeUseCaseImpl(crypto: VaultPassCryptoServiceImpl()))
-                })
-            case .card(let card): CardDetailView(item: item, card: card, onCopy: copy)
-            case .identity(let identity): IdentityDetailView(item: item, identity: identity, onCopy: copy)
-            case .secureNote(let note): SecureNoteDetailView(item: item, secureNote: note, onCopy: copy)
-            case .sshKey: EmptyView()
-            }
-            if writable { Button("Delete Demo Item", role: .destructive) { confirming = true } }
-        }
-        .formStyle(.grouped)
-        .navigationTitle(item.name)
-        .toolbar { if writable { Button("Edit", action: edit).accessibilityIdentifier("demo.edit") } }
-        .confirmationDialog("Delete this demo item?", isPresented: $confirming) {
-            Button("Delete", role: .destructive, action: remove)
-        }
-        .overlay(alignment: .bottom) {
-            if copied {
-                Text("Copied").padding().background(.regularMaterial, in: Capsule())
-                    .task { try? await Task.sleep(for: .seconds(1)); copied = false }
-            }
-        }
-    }
-
-    private func copy(_ value: String) {
-        #if os(iOS)
-        UIPasteboard.general.setItems([["public.utf8-plain-text": value]],
-                                      options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(30)])
-        #else
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(value, forType: .string)
-        #endif
-        copied = true
-    }
 }
 
 /// Native menu shared by mobile search and the sample vault.

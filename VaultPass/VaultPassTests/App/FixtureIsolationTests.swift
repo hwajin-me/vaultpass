@@ -45,6 +45,38 @@ final class FixtureIsolationTests: XCTestCase {
         XCTAssertTrue(stores.identities is FixtureCredentialIdentities, "fixture items must not enter the AutoFill index")
     }
 
+    /// Fix: opening the demo replaced the icon services and clipboard policy of the real vault.
+    func testTheDemoLeavesTheSharedServicesOfTheRealVaultAlone() {
+        final class Loader: MetadataIconLoading {
+            func load(_ url: URL) async -> Data? { nil }
+            func fetch(_ url: URL) async throws -> Data { throw MetadataIconError.unavailable }
+        }
+        let service = AttachmentIconService.shared
+        let previous = (service.urlLoader, service.upload, SecretClipboard.shared.policy)
+        defer { service.urlLoader = previous.0 }
+        let loader = Loader()
+        service.urlLoader = loader
+        let demo = AppContainer(isolated: true)
+        XCTAssertTrue(service.urlLoader as AnyObject === loader)
+        XCTAssertTrue(service.upload as AnyObject? === previous.1 as AnyObject?)
+        XCTAssertEqual(SecretClipboard.shared.policy, previous.2)
+        withExtendedLifetime(demo) {}
+    }
+
+    func testAnIsolatedIconLoaderNeverDownloads() async {
+        do {
+            _ = try await MetadataIconLoader(refusesNetwork: true).fetch(URL(string: "https://example.com/icon.png")!)
+            XCTFail("must be refused")
+        } catch { XCTAssertEqual(error as? MetadataIconError, .unavailable) }
+    }
+
+    func testEachDemoHasPreferencesOfItsOwn() {
+        let first = FixtureIsolation.isolatedDefaults(forDemo: true), second = FixtureIsolation.isolatedDefaults(forDemo: true)
+        XCTAssertTrue(first is InMemoryDefaults)
+        XCTAssertFalse(first === second, "nothing carries over from an earlier demo")
+        XCTAssertFalse(first === FixtureIsolation.defaults)
+    }
+
     func testFixtureFilesStayInOneTemporaryFolder() throws {
         let stores = makeFixtureStores()
         let directory = try XCTUnwrap(stores.directory)

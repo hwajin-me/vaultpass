@@ -105,6 +105,154 @@ final class CredentialTransferHistoryTests: XCTestCase {
         XCTAssertEqual(applier.result.marks.count, 3)
     }
 
+    private final class Uploader: UploadAttachmentUseCase {
+        var error: Error?
+        private(set) var uploads: [(cipherID: String, name: String, data: Data)] = []
+        func execute(cipherId: String, fileName: String, data: Data) async throws -> Attachment {
+            uploads.append((cipherId, fileName, data))
+            if let error { throw error }
+            return Attachment(id: UUID().uuidString, fileName: fileName, encryptedKey: "", size: data.count,
+                              sizeName: "", url: nil, isUploadIncomplete: false)
+        }
+    }
+
+    private func file(_ name: String) -> CredentialImportAttachment {
+        CredentialImportAttachment(id: name, fileName: name, size: 1) { Data(name.utf8) }
+    }
+
+    func testApplierUploadsAttachedFilesToTheCreatedItem() async throws {
+        let vault = MockVaultRepository(), uploader = Uploader()
+        let applier = CredentialImportApplier(vault: vault, create: CreateVaultItemUseCaseImpl(repository: vault),
+                                              merger: nil, uploader: uploader, folders: [])
+        var note = entry("a")
+        note.origin.attachments = [file("one"), file("two")]
+        try await applier.apply([(entry: note, action: .create)], options: .init(), generation: vault.sessionGeneration) { _ in }
+        XCTAssertEqual(uploader.uploads.map(\.name), ["one", "two"])
+        XCTAssertEqual(uploader.uploads.first?.data, Data("one".utf8))
+        XCTAssertEqual(applier.result.marks.map(\.itemID), [uploader.uploads[0].cipherID])
+        XCTAssertEqual(applier.result.attachmentsAdded, 2)
+    }
+
+    func testAccountWithoutAttachmentsKeepsItemsAndStopsTrying() async throws {
+        let vault = MockVaultRepository(), uploader = Uploader()
+        uploader.error = AttachmentError.premiumRequired
+        let applier = CredentialImportApplier(vault: vault, create: CreateVaultItemUseCaseImpl(repository: vault),
+                                              merger: nil, uploader: uploader, folders: [])
+        var note = entry("a")
+        note.origin.attachments = [file("one"), file("two")]
+        try await applier.apply([(entry: note, action: .create)], options: .init(), generation: vault.sessionGeneration) { _ in }
+        XCTAssertEqual(uploader.uploads.count, 1)
+        XCTAssertEqual(applier.result.created.count, 1)
+        XCTAssertTrue(applier.result.failed.isEmpty)
+        XCTAssertEqual(applier.result.attachmentFailures.map(\.fileName), ["one", "two"])
+    }
+
+    func testAddingAPasskeyLeavesTheExistingLoginOtherwiseAlone() async throws {
+        final class Merger: CredentialImportPasskeyMerging {
+            func mergeImportedPasskeys(from draft: DraftVaultItem, into itemID: String) async throws -> VaultItem { VaultItem(draft) }
+        }
+        let vault = MockVaultRepository(), uploader = Uploader()
+        let applier = CredentialImportApplier(vault: vault, create: CreateVaultItemUseCaseImpl(repository: vault),
+                                              merger: Merger(), uploader: uploader, folders: [])
+        var login = entry("a")
+        login.origin.attachments = [file("one")]
+        login.origin.relatedSourceIDs = ["X"]
+        try await applier.apply([(entry: login, action: .addPasskeys(itemID: "mine"))],
+                                options: .init(knownItems: ["X": "x"]), generation: vault.sessionGeneration) { _ in }
+        XCTAssertTrue(uploader.uploads.isEmpty)
+        XCTAssertEqual(vault.updateCallCount, 0)
+        XCTAssertEqual(applier.result.attachmentFailures.count, 1, "The file left out is reported")
+    }
+
+    /// Fix: a link added in the source to an item that was new there too was never made.
+    func testLinksToImportedNewAndUnknownItems() {
+        func changed(signIn: String? = nil, related: [String] = [], stored: String? = nil, storedRelated: Set<String> = []) -> Bool {
+            var origin = CredentialImportOrigin()
+            origin.signInSourceID = signIn
+            origin.relatedSourceIDs = related
+            return CredentialImportIdentity.linksChanged(origin, itemID: "me", signIn: stored, related: storedRelated,
+                                                         imported: ["A": "1", "B": "2", "Self": "me"], new: ["N"])
+        }
+        XCTAssertFalse(changed())
+        XCTAssertFalse(changed(signIn: "A", related: ["B", "Self"], stored: "1", storedRelated: ["2"]))
+        XCTAssertFalse(changed(related: ["not in the file"]))
+        XCTAssertTrue(changed(related: ["N"]))
+        XCTAssertTrue(changed(signIn: "N"))
+        XCTAssertTrue(changed(related: ["B"]))
+        XCTAssertTrue(changed(signIn: "B", stored: "1"))
+        XCTAssertTrue(changed(stored: "1"))
+    }
+
+    /// Fix: an item deleted here and created again was not known as a link target.
+    func testNewAndDeletedItemsAreCreatedByDefault() {
+        func created(_ state: CredentialTransferLink.State?, archived: Bool = false, duplicate: Bool = false) -> Bool {
+            var item = CredentialImportEntry(draft: entry("x").draft, isDuplicate: duplicate)
+            item.origin.isArchived = archived
+            item.prior = state.map { CredentialTransferLink(itemID: "1", receivedAt: .distantPast, state: $0) }
+            return item.isCreatedByDefault
+        }
+        XCTAssertTrue(created(nil))
+        XCTAssertTrue(created(.missing))
+        XCTAssertTrue(created(.missing, archived: true))
+        XCTAssertFalse(created(nil, archived: true))
+        XCTAssertFalse(created(.missing, duplicate: true))
+        XCTAssertFalse(created(.unchanged))
+        XCTAssertFalse(created(.changedInVaultPass))
+    }
+
+    func testANamedProviderCountsAsContentAndALinkDoesNot() {
+        func site(_ value: String) -> VaultItem {
+            var draft = entry("site").draft
+            draft.metadataFields = [DraftCustomField(CustomField(name: "vaultpass:sign-in-with", value: value, type: .text, linkedId: nil))]
+            return VaultItem(draft)
+        }
+        func fields(_ value: String, keep: Bool) -> Int {
+            guard case .secureNote(let note) = CredentialImportIdentity.withoutLinks(site(value), configuration: .init(), keepingSignIn: keep) else { return -1 }
+            return note.customFields.count
+        }
+        XCTAssertEqual(fields("Google", keep: true), 1)
+        XCTAssertEqual(fields("item:1", keep: false), 0)
+    }
+
+    func testMissingFilesAreFoundByNameSizeAndCount() {
+        func stored(_ name: String, _ size: Int) -> Attachment {
+            Attachment(id: UUID().uuidString, fileName: name, encryptedKey: "", size: size, sizeName: "", url: nil, isUploadIncomplete: false)
+        }
+        func received(_ id: String, _ name: String, _ size: Int) -> CredentialImportAttachment {
+            CredentialImportAttachment(id: id, fileName: name, size: size) { Data() }
+        }
+        let files = [received("1", "scan.pdf", 100), received("2", "scan.pdf", 200)]
+        let encrypted = CredentialImportAttachment.encryptedSize(100)
+        XCTAssertEqual(CredentialImportAttachment.missing(files, from: [stored("scan.pdf", encrypted)]).map(\.id), ["2"])
+        XCTAssertEqual(CredentialImportAttachment.missing([files[0], files[0]], from: [stored("scan.pdf", encrypted)]).count, 1)
+        XCTAssertEqual(CredentialImportAttachment.missing([files[0]], from: [stored("scan.pdf", 100)]).count, 1, "A plain size is another file")
+        XCTAssertEqual(CredentialImportAttachment.missing(files, from: []).count, 2)
+    }
+
+    func testApplierLinksItemsCreatedLaterInTheSameRun() async throws {
+        let vault = MockVaultRepository()
+        let applier = CredentialImportApplier(vault: vault, create: CreateVaultItemUseCaseImpl(repository: vault),
+                                              merger: nil, folders: [])
+        var site = entry("site"), google = entry("google")
+        site.origin.sourceItemID = "S"
+        site.origin.signInSourceID = "G"
+        site.origin.relatedSourceIDs = ["G", "not imported"]
+        google.origin.sourceItemID = "G"
+        // The mock stores nothing it creates; created items keep their draft's ID.
+        vault.populate(items: [VaultItem(site.draft), VaultItem(google.draft)], folders: [], organizations: [], collections: [], syncedAt: Date())
+        vault.stubbedUpdateResult = VaultItem(site.draft)
+        try await applier.apply([(entry: site, action: .create), (entry: google, action: .create)],
+                                options: .init(), generation: vault.sessionGeneration) { _ in }
+        let ids = applier.result.itemIDs
+        let target = try XCTUnwrap(ids["G"])
+        let metadata = try XCTUnwrap(vault.lastUpdatedDraft).itemMetadata(configuration: .init())
+        XCTAssertEqual(vault.updateCallCount, 1)
+        XCTAssertEqual(metadata.signInItemID, target)
+        XCTAssertEqual(metadata.relatedIDs, [target])
+        XCTAssertEqual(applier.result.linked, 1)
+        XCTAssertEqual(applier.result.linksNotMade, 1)
+    }
+
     func testApplierUsesFirstTagAsFolderWhenAsked() async throws {
         let vault = MockVaultRepository()
         let applier = CredentialImportApplier(vault: vault, create: CreateVaultItemUseCaseImpl(repository: vault),

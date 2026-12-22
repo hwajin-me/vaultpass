@@ -8,6 +8,14 @@ import os.log
 struct VaultPassApp: App {
 
     @NSApplicationDelegateAdaptor(AppVisibilityController.self) private var appDelegate
+    @State private var showingDemo = false
+
+    private func closeDemo() {
+        // Before the real views appear: `onDisappear` of the demo can come after their first load.
+        AttachmentIconService.shared.isSuspended = false
+        showingDemo = false
+    }
+
     @StateObject private var container: AppContainer
     @StateObject private var rootVM:    RootViewModel
     // Built at launch but empty: it generates only when the menu's button asks for a password.
@@ -40,7 +48,19 @@ struct VaultPassApp: App {
         // `Window`, not `WindowGroup`: a group restores every window it ever had and adds one for
         // each reopen or external event, so VaultPass came up with two windows.
         Window("VaultPass", id: "main") {
-            rootView
+            Group {
+                if showingDemo {
+                    ReviewDemoView(onExit: closeDemo)
+                } else {
+                    // Sheets of the real account belong to its own screens, never over the demo.
+                    rootView.environment(\.enterDemo, { showingDemo = true })
+                        .modifier(CredentialExchangePresentation(viewModel: container.credentialExchange))
+                        .modifier(SafariSavePresentation(saves: container.safariSaves))
+                        .modifier(SecurityPromptPresentation(prompts: container.securityPrompts))
+                }
+            }
+                .modifier(DemoInterruption(showingDemo: showingDemo, saves: container.safariSaves,
+                                           prompts: container.securityPrompts, close: closeDemo))
                 .environment(rootVM.accountSwitcher)
                 .vaultpassWindowChrome()
                 .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea() }
@@ -49,10 +69,8 @@ struct VaultPassApp: App {
                     NSApp.activate(ignoringOtherApps: true)
                 }
                 .tracksWindowCoverage()
-                .modifier(CredentialExchangePresentation(viewModel: container.credentialExchange))
-                .modifier(SafariSavePresentation(saves: container.safariSaves))
-                .modifier(SecurityPromptPresentation(prompts: container.securityPrompts))
                 .onContinueUserActivity(ASCredentialExchangeActivity) { activity in
+                    closeDemo()   // The transfer is for the real account.
                     let raw = activity.userInfo?[ASCredentialImportToken]
                     if let token = raw as? UUID {
                         lifetime.receive(token: token)
@@ -118,7 +136,7 @@ struct VaultPassApp: App {
                 Button("Sign Out…") {
                     rootVM.confirmSignOut()
                 }
-                .disabled(!rootVM.isSignedIn)
+                .disabled(!rootVM.isSignedIn || showingDemo)
 
                 Button("Lock Vault") {
                     rootVM.lockVault()
@@ -129,14 +147,14 @@ struct VaultPassApp: App {
 
             // Works in every state: signed out, locked or with the vault open.
             CommandGroup(before: .help) {
-                Button("Try Demo") { openWindow(id: "demo") }
+                Button("Try Demo") { showingDemo = true; openWindow(id: "main") }
             }
 
             VaultCommands()
             InterfaceSizeCommands(settings: container.settingsSyncViewModel)
             CommandGroup(after: .newItem) {
                 Button("Import & Export…") { container.credentialExchange.open(.hub) }
-                    .disabled(!rootVM.isVaultUnlocked || rootVM.vaultBrowserVM.isReadOnly)
+                    .disabled(!rootVM.isVaultUnlocked || rootVM.vaultBrowserVM.isReadOnly || showingDemo)
             }
 
         }
@@ -153,20 +171,6 @@ struct VaultPassApp: App {
         .windowStyle(.hiddenTitleBar)
 
         .windowResizability(.contentSize)
-
-        // Help ▸ Try Demo. Sample data in memory, apart from the vault: nothing of the account is
-        // passed in, so it may stay open while the vault locks or unlocks.
-        Window("VaultPass Demo", id: "demo") {
-            ReviewDemoView()
-                .environment(optionKeyMonitor)
-                .environment(\.oneTimeCodeGenerator, container.generateTOTPCodeUseCase)
-                .environment(\.randomnessProvider, CryptographicRandomnessProvider())
-                .preferredColorScheme(container.settingsSyncViewModel.colorScheme)
-                .interfaceAppearance()
-        }
-        .defaultLaunchBehavior(.suppressed)
-        .restorationBehavior(.disabled)
-        .commandsRemoved()
 
         // Settings window — opened via ⌘, (macOS convention) or the gear toolbar button.
         // The Settings scene does not inherit the main window's environment, so we pass
@@ -325,6 +329,23 @@ struct VaultPassApp: App {
 }
 
 /// Shows the confirmation sheet for a login sent by the Safari extension.
+/// Closes the demo when the real account has a question. A login waiting to be saved from Safari
+/// expires, and a security decision keeps its caller waiting, so neither may stay hidden.
+private struct DemoInterruption: ViewModifier {
+    let showingDemo: Bool
+    let saves: SafariSaveCoordinator
+    @ObservedObject var prompts: SecurityPrompts
+    let close: () -> Void
+
+    private var isNeeded: Bool {
+        showingDemo && (saves.presented != nil || prompts.pending != nil || prompts.warning != nil)
+    }
+
+    func body(content: Content) -> some View {
+        content.onChange(of: isNeeded, initial: true) { _, needed in if needed { close() } }
+    }
+}
+
 private struct SafariSavePresentation: ViewModifier {
     @Bindable var saves: SafariSaveCoordinator
 

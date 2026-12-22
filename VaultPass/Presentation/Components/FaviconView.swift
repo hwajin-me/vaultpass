@@ -43,7 +43,7 @@ struct FaviconView: View {
             if let img = shown == domain ? image : domain.flatMap({ loader.cachedFavicon(for: $0) }) {
                 Image(platformImage: img)
                     .resizable()
-                    .interpolation(.medium)
+                    .interpolation(.high)
                     .scaledToFill()
                     .iconTile(size: size)
             } else if let monogram {
@@ -65,10 +65,17 @@ struct FaviconView: View {
             if let cached = loader.cachedFavicon(for: domain) { image = cached; shown = domain; return }
             // Another domain's icon must not stay while this one loads; the tile shows meanwhile.
             if shown != domain { image = nil }
-            let loaded = await loader.favicon(for: domain, deferMiss: true)
-            guard !Task.isCancelled else { return }
-            image = loaded
-            shown = domain
+            // Fix: a request that failed once (offline after wake, the server not known yet right
+            // after unlocking, a full queue) left the fallback tile until the row was rebuilt.
+            for delay in [0, 1, 6, 15, 60] {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                let loaded = await loader.favicon(for: domain, deferMiss: true)
+                guard !Task.isCancelled else { return }
+                image = loaded
+                shown = domain
+                if loaded != nil { return }
+                guard await loader.canRetry(domain) else { return }
+            }
         }
     }
 }

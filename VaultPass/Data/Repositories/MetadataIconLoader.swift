@@ -29,6 +29,22 @@ nonisolated final class MetadataIconLoader: NSObject, MetadataIconLoading, Senda
     /// The URL is user- or share-supplied, so the response size is untrusted.
     static let maximumBytes = MetadataIconError.maximumBytes
 
+    /// Custom icons from earlier launches, encrypted (see `FaviconDiskCache`), so they show
+    /// without a download and stay when their site is unreachable. Nil keeps nothing on disk.
+    private let disk: FaviconDiskCache?
+    /// Separates these entries from site icons, whose "server" is an https address.
+    static let diskNamespace = "custom-icon"
+
+    /// For the demo and fixtures. Each download has a session of its own, so the refusing session
+    /// an isolated container uses elsewhere does not cover this loader.
+    private let refusesNetwork: Bool
+
+    init(disk: FaviconDiskCache? = nil, refusesNetwork: Bool = false) {
+        self.disk = disk
+        self.refusesNetwork = refusesNetwork
+        super.init()
+    }
+
     private let trustedHosts = OSAllocatedUnfairLock<Set<String>>(initialState: [])
 
     /// The signed-in account's server hosts, which may be private (self-hosted at home).
@@ -44,6 +60,32 @@ nonisolated final class MetadataIconLoader: NSObject, MetadataIconLoading, Senda
     }
 
     @concurrent func fetch(_ url: URL) async throws -> Data {
+        guard let disk else { return try await download(url) }
+        // The current account's rules apply to a saved icon too: one from an earlier trusted
+        // private server must not show once that server is no longer trusted.
+        guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
+              PublicAddressPolicy.allowsHost(url.host, trusted: trustedHosts.withLock { $0 }) else {
+            throw MetadataIconError.insecureAddress
+        }
+        let saved = disk.read(host: url.absoluteString, server: Self.diskNamespace)
+        if let saved, !saved.isStale { return saved.data }
+        // Taken before the download: a sign-out meanwhile makes the disk copy refuse the write.
+        let epoch = disk.currentEpoch
+        do {
+            let data = try await download(url)
+            // Only images: an error page saved here would hide the icon for the whole lifetime.
+            if FaviconLoader.thumbnail(data) != nil {
+                disk.write(data, host: url.absoluteString, server: Self.diskNamespace, epoch: epoch)
+            }
+            return data
+        } catch MetadataIconError.unavailable {
+            guard let saved else { throw MetadataIconError.unavailable }
+            return saved.data
+        }
+    }
+
+    @concurrent private func download(_ url: URL) async throws -> Data {
+        guard !refusesNetwork else { throw MetadataIconError.unavailable }
         let trusted = trustedHosts.withLock { $0 }
         let logger = Logger(subsystem: "com.vaultpass", category: "MetadataIcon")
         guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,

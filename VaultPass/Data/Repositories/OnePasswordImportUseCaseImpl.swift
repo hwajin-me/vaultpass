@@ -75,9 +75,14 @@ struct OnePasswordImportUseCaseImpl: ImportOnePasswordFileUseCase {
         catch SafeZipArchive.Failure.tooLarge { throw OnePasswordImportError.tooLarge }
         catch { throw OnePasswordImportError.unsafeArchive }
         defer { json.wipe() }
-        let files = archive.entries.filter { $0.name.hasPrefix("files/") && !$0.isDirectory }.count
+        let files = archive.entries.filter(\.isAttachment).map { entry in
+            OnePasswordExportMapper.ArchiveFile(
+                name: String(entry.name.dropFirst("files/".count)), size: entry.uncompressedSize,
+                isTooLarge: entry.uncompressedSize > limits.maximumAttachmentBytes,
+                load: { try archive.contents(of: entry) })
+        }
         do {
-            var batch = try OnePasswordExportMapper.batch(exportData: json, attachmentEntries: files)
+            var batch = try OnePasswordExportMapper.batch(exportData: json, files: files)
             CredentialImportReview.removeRepeatedPasskeys(&batch)
             return batch
         } catch OnePasswordExportMapper.Failure.tooManyItems(let limit) {

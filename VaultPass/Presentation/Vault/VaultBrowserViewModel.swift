@@ -24,6 +24,7 @@ final class VaultBrowserViewModel: ObservableObject {
     // internal setter) rather than private, because Swift's private stops at the file. Views
     // still treat them as read-only state and change it through the view model's methods.
 
+    weak var demoStore: ReviewDemoStore?
     var onSessionRevoked: (() -> Void)?
     var syncAction: (() async throws -> SyncResult)?
     @Published private(set) var isSyncing = false

@@ -36,6 +36,47 @@ nonisolated struct CredentialImportOrigin: Equatable, Sendable {
     var isArchived = false
     /// Passkeys that came with the item and passed validation.
     var passkeyCount = 0
+    /// The item's ID in the source, which links from other items use.
+    var sourceItemID: String?
+    /// The source item this one signs in with, linked once both are in the vault.
+    var signInSourceID: String?
+    /// Source items this one refers to; they become Related Items.
+    var relatedSourceIDs: [String] = []
+    /// Attached files, uploaded after the item itself was created.
+    var attachments: [CredentialImportAttachment] = []
+}
+
+/// A file attached in the source. Its bytes stay inside the import file, held in memory, until
+/// they are uploaded; nothing is written to disk.
+nonisolated struct CredentialImportAttachment: Equatable, Sendable {
+    /// Unique within one import file.
+    let id: String
+    let fileName: String
+    let size: Int
+    let load: @Sendable () throws -> Data
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.fileName == rhs.fileName && lhs.size == rhs.size
+    }
+
+    /// The files an item does not have yet, by name and size. Each stored file stands for one
+    /// received file, so two different files of one name are both needed. A file edited in the
+    /// source without changing its size is not noticed: comparing contents would mean
+    /// downloading every attachment.
+    static func missing(_ files: [Self], from stored: [Attachment]) -> [Self] {
+        var stored = stored
+        return files.filter { file in
+            guard let index = stored.firstIndex(where: {
+                $0.fileName == file.fileName && $0.size == encryptedSize(file.size)
+            }) else { return true }
+            stored.remove(at: index)
+            return false
+        }
+    }
+
+    /// `Attachment.size` is the encrypted size: type byte, 16-byte IV, 32-byte MAC and AES-CBC blocks
+    /// with PKCS#7 padding (Bitwarden's attachment format).
+    static func encryptedSize(_ size: Int) -> Int { 1 + 16 + 32 + (size / 16 + 1) * 16 }
 }
 
 nonisolated struct CredentialImportBatch {
@@ -67,6 +108,14 @@ nonisolated struct CredentialImportEntry: Identifiable {
     var mergeTarget: CredentialImportTarget?
     /// The same source item was received before; see `CredentialTransferPlanner.links`.
     var prior: CredentialTransferLink?
+
+    /// Selected for creation without the user's choice: new items, and items of an earlier import
+    /// that were deleted here. Link checks use it too, so an item they link is known to be coming.
+    var isCreatedByDefault: Bool {
+        guard !isDuplicate else { return false }
+        guard let prior else { return !origin.isArchived }
+        return prior.state == .missing
+    }
     var id: String { draft.id }
 }
 
@@ -87,6 +136,7 @@ nonisolated struct CredentialImportPreview {
 
     /// Distinct source folder paths, sorted.
     var sourceFolders: [String] { Array(Set(entries.compactMap(\.origin.folderPath))).sorted() }
+    var attachmentCount: Int { entries.reduce(0) { $0 + $1.origin.attachments.count } }
     var hasTags: Bool { entries.contains { !$0.origin.tags.isEmpty } }
 }
 
@@ -205,6 +255,36 @@ nonisolated enum CredentialImportIdentity {
         let content: ItemContent
     }
 
+    /// Whether the source links an item differently from the stored one.
+    /// - Parameters:
+    ///   - imported: VaultPass IDs by source ID, from earlier imports.
+    ///   - new: source IDs that this import creates, which the stored item cannot link yet.
+    static func linksChanged(_ origin: CredentialImportOrigin, itemID: String, signIn: String?, related: Set<String>,
+                             imported: [String: String], new: Set<String>) -> Bool {
+        if let source = origin.signInSourceID {
+            if new.contains(source) { return true }
+            if let target = imported[source], target != itemID, target != signIn { return true }
+        } else if signIn != nil {
+            return true   // The source no longer links it.
+        }
+        return origin.relatedSourceIDs.contains { source in
+            if new.contains(source) { return true }
+            guard let target = imported[source] else { return false }
+            return target != itemID && !related.contains(target)
+        }
+    }
+
+    /// The content without the fields that link items. The import writes those with VaultPass
+    /// IDs, which the source cannot contain, so they say nothing about a change in the source.
+    /// - Parameter keepingSignIn: true when "Sign in with" is a provider's name, not a link: the
+    ///   source has the same text, and a different one is a change.
+    static func withoutLinks(_ item: VaultItem, configuration: FieldIntegrationSettings, keepingSignIn: Bool) -> ItemContent {
+        var draft = DraftVaultItem(item)
+        let names = Set((keepingSignIn ? [] : configuration.ownedNames(.signIn)) + configuration.ownedNames(.related))
+        draft.metadataFields.removeAll { $0.type == .text && names.contains($0.name) }
+        return VaultItem(draft).content
+    }
+
     static func signature(name: String, content: ItemContent) -> Signature {
         var normalized = content
         normalized.updateContext = nil
@@ -267,5 +347,17 @@ nonisolated enum OnePasswordImportError: Error, LocalizedError, Equatable {
         case .malformedData: "The 1Password data in this file could not be read. Nothing was imported."
         case .tooLarge: "The file is larger than VaultPass reads for an import. Export fewer vaults from 1Password and try again."
         }
+    }
+}
+
+/// Single-use, memory-only capability; replacing it also replaces its deadline.
+nonisolated struct PendingImportToken {
+    private var value: (UUID, Date)?
+    var hasToken: Bool { value != nil }
+    mutating func store(_ token: UUID, now: Date) { value = (token, now.addingTimeInterval(300)) }
+    mutating func take(now: Date) -> UUID? {
+        defer { value = nil }
+        guard let (token, deadline) = value, now < deadline else { return nil }
+        return token
     }
 }

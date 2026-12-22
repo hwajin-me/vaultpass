@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Mac: 1Password import (.1pux) now brings attached files and documents, "Sign in with" links, related items
+  and website labels, and archives archived items where the server supports it. 1Password leaves passkeys out
+  of export files; move those with the new import on iPhone and iPad.
+- iPhone and iPad: receive passwords and passkeys directly from 1Password, Apple Passwords and other apps that
+  export to another app (Settings, Import from Another App). A passkey for a login you already have is added to it
+  after you confirm.
+- Icons keep their full quality and no longer disappear: the original image is kept encrypted outside the
+  system's cache folder, an old icon stays until a new one has arrived, and failed downloads are tried again.
+- "Sign in with" opens the login it names instead of copying the account.
+
 - Mac: picking an item answers at once. The list highlights the row and the detail pane shows a loading
   spinner while the item's details are built, and quick successive picks while scrolling build only the
   last one.

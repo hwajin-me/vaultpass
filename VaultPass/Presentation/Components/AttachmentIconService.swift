@@ -17,7 +17,7 @@ final class AttachmentIconService {
     private var lockObserver: AnyCancellable?
     private var generation = 0
     init() {
-        cache.totalCostLimit = 16 * 1024 * 1024
+        cache.totalCostLimit = 96 * 1024 * 1024
         lockObserver = NotificationCenter.default.publisher(for: .vaultDidLock).sink { [weak self] _ in
             Task { @MainActor in
                 self?.generation += 1
@@ -57,8 +57,9 @@ final class AttachmentIconService {
         static let outputSide = 256
         /// ICO files list one image per size; more than this is not a real icon.
         static let iconFrames = 64
-        /// Decoded side of the in-memory thumbnails (32 pt at 2x).
-        static let displayPixels = 64
+        /// Decoded side of the in-memory images, at most: the stored icon's own size, so it is
+        /// never enlarged from a reduced copy.
+        static let displayPixels = outputSide
     }
 
     /// Source formats accepted for upload, limited to those ImageIO on this Mac decodes.
@@ -120,7 +121,7 @@ final class AttachmentIconService {
         ] as CFDictionary)
     }
 
-    /// 32-point icons at 2x scale; decode only display pixels, including legacy uploads.
+    /// Decodes at most `Limits.displayPixels`, including legacy uploads.
     @concurrent static func displayThumbnail(_ data: Data) async -> CGImage? {
         makeThumbnail(data)
     }
@@ -186,15 +187,21 @@ final class AttachmentIconService {
         try AttachmentIconService.process(readSource(url))
     }
 
+    /// While the demo is on screen: its sample items must not reach the user's server or load
+    /// icons from the network through the services of the real account.
+    var isSuspended = false {
+        didSet { if isSuspended != oldValue { generation += 1 } }
+    }
+
     func replace(itemID: String, oldID: String?, data: Data) async throws -> String {
-        guard !itemID.isEmpty, let upload, let delete else { throw IconError.unavailable }
+        guard !isSuspended, !itemID.isEmpty, let upload, let delete else { throw IconError.unavailable }
         let attachment = try await upload.execute(cipherId: itemID, fileName: "vaultpass-icon.png", data: data)
         if let oldID { try await delete.execute(cipherId: itemID, attachmentId: oldID) }
         return "attachment:" + attachment.id
     }
 
     func remove(itemID: String, id: String) async throws {
-        guard let delete else { throw IconError.unavailable }
+        guard !isSuspended, let delete else { throw IconError.unavailable }
         try await delete.execute(cipherId: itemID, attachmentId: id)
         cache.removeAllObjects()
     }
@@ -221,7 +228,7 @@ final class AttachmentIconService {
     func loadImage(url: URL) async throws -> PlatformImage {
         let key = url.absoluteString as NSString
         if let image = cache.object(forKey: key) { return image }
-        guard let urlLoader else { throw MetadataIconError.unavailable }
+        guard !isSuspended, let urlLoader else { throw MetadataIconError.unavailable }
         let currentGeneration = generation
         let data = try await urlLoader.fetch(url)
         guard !Task.isCancelled, currentGeneration == generation else { throw CancellationError() }
@@ -274,7 +281,7 @@ final class AttachmentIconService {
     func image(item: VaultItem, id: String) async -> PlatformImage? {
         let key = Self.cacheKey(item: item, id: id)
         if let image = cache.object(forKey: key as NSString) { return image }
-        guard !failedKeys.contains(key),
+        guard !isSuspended, !failedKeys.contains(key),
               let attachment = item.attachments.first(where: { $0.id == id }), let download else { return nil }
         let limit = ItemIconAttachment.isNamedIcon(attachment.fileName) ? ItemIconAttachment.maximumBytes : Limits.iconBytes
         guard attachment.size <= limit + ItemIconAttachment.encryptionOverhead else {

@@ -32,29 +32,65 @@ struct SignInAccountRow: View {
 }
 
 /// A provider named in text ("Sign in with Google"), from VaultPass's own metadata or from
-/// imported 1Password fields (`SignInWithFields`). Clicking copies the account when there is one.
+/// imported 1Password fields (`SignInWithFields`). Clicking opens the login it stands for; with
+/// several possible logins it offers them in a menu. Without one the row is plain text.
 struct SignInProviderRow: View {
     let provider: String
     let account: String?
     let faviconLoader: FaviconLoader
+    /// The logins this provider can stand for (`SignInWithFields.logins`).
+    var targets: [VaultItem] = []
+    var open: ((VaultItem) -> Void)? = nil
+    /// Offered in the context menu only: the row hides the imported account field, so this is
+    /// the one place to copy it from.
     var onCopy: ((String) -> Void)? = nil
 
     var body: some View {
         if let account, let onCopy {
-            // A real button, so the keyboard and VoiceOver can copy too (Constitution §8).
-            Button { onCopy(account) } label: { layout }
-                .buttonStyle(.plain)
-                .help("Copy \(account)")
-                .accessibilityElement(children: .combine)
-                .accessibilityHint("Copies the account")
+            row.contextMenu { Button("Copy Account") { onCopy(account) } }
+                .accessibilityAction(named: "Copy Account") { onCopy(account) }
         } else {
-            layout.accessibilityElement(children: .combine)
+            row
         }
     }
 
-    private var layout: some View {
+    @ViewBuilder private var row: some View {
+        if let open, let target = targets.first {
+            if targets.count == 1 {
+                // A real button, so the keyboard and VoiceOver can open it too (Constitution §8).
+                Button { open(target) } label: { layout(opens: true) }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityHint("Opens this login")
+                    .accessibilityIdentifier(AccessibilityID.Settings.signInAccount)
+            } else {
+                Menu {
+                    ForEach(targets) { item in
+                        Button(Self.menuTitle(item)) { open(item) }
+                    }
+                } label: { layout(opens: true) }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .accessibilityHint("Shows the logins to open")
+                    .accessibilityIdentifier(AccessibilityID.Settings.signInAccount)
+            }
+        } else {
+            layout(opens: false).accessibilityElement(children: .combine)
+        }
+    }
+
+    /// The username tells several accounts apart; an item that asks for the master password
+    /// again does not show it here.
+    nonisolated static func menuTitle(_ item: VaultItem) -> String {
+        guard item.reprompt == 0, case .login(let login) = item.content,
+              let account = SignInAccountRow.accountText(account: login.username, itemName: item.name) else { return item.name }
+        return "\(item.name) (\(account))"
+    }
+
+    private func layout(opens: Bool) -> some View {
         let domain = SignInWithFields.providerDomain(provider) ?? SignInProviders.website(for: provider)?.host()
-        return SignInRowLayout(name: provider, account: account, showsChevron: false) {
+        return SignInRowLayout(name: provider, account: account, showsChevron: opens) {
             if let domain {
                 FaviconView(domain: domain, itemType: .login, loader: faviconLoader, size: ControlMetrics.signInLogo)
             } else {

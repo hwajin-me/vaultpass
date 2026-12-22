@@ -336,6 +336,90 @@ final class OnePasswordImportTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), before)
     }
 
+    func testAttachedFilesAndDocumentsComeWithTheirItems() throws {
+        let pdf = Data("%PDF synthetic".utf8), photo = Data("photo".utf8)
+        let data = try ZipFixture.onePux(export([
+            item("006", "Scan", details: ["documentAttributes": ["fileName": "scan.pdf", "documentId": "DOC1", "decryptedSize": pdf.count]]),
+            item("003", "Note", details: ["notesPlain": "x", "sections": [["title": "", "fields": [
+                field("f", "Photo", ["file": ["fileName": "photo.png", "documentId": "DOC2", "decryptedSize": photo.count]]),
+                field("g", "Lost", ["file": ["fileName": "lost.png", "documentId": "DOC3"]])]]]])
+        ]), files: ["DOC1___scan.pdf": pdf, "DOC2__photo.png": photo])
+        let result = try OnePasswordImportUseCaseImpl.read(try write(data), limits: .init())
+        let scan = try XCTUnwrap(content(result, "Scan")).1.attachments
+        XCTAssertEqual(scan.map(\.fileName), ["scan.pdf"])
+        XCTAssertEqual(try scan.first?.load(), pdf)
+        let note = try XCTUnwrap(content(result, "Note")).1.attachments
+        XCTAssertEqual(note.map(\.fileName), ["photo.png"])
+        XCTAssertEqual(try note.first?.load(), photo)
+        XCTAssertEqual(result.attachmentsNotImported, 1, "Only the file missing from the archive is reported")
+        XCTAssertTrue(result.pending.contains { $0.title == "Note" })
+        XCTAssertFalse(result.pending.contains { $0.title == "Scan" })
+    }
+
+    func testAnAttachedFileOverTheLimitIsReportedNotFatal() throws {
+        let data = try ZipFixture.onePux(export([
+            item("003", "Note", details: ["notesPlain": "x", "documentAttributes": ["fileName": "big", "documentId": "DOC1"]])
+        ]), files: ["DOC1___big": Data(repeating: 1, count: 100)])
+        var limits = SafeZipArchive.Limits()
+        limits.maximumAttachmentBytes = 99
+        let result = try OnePasswordImportUseCaseImpl.read(try write(data), limits: limits)
+        XCTAssertEqual(result.drafts.map(\.name), ["Note"])
+        XCTAssertTrue(try XCTUnwrap(content(result, "Note")).1.attachments.isEmpty)
+        XCTAssertGreaterThan(result.attachmentsNotImported, 0)
+    }
+
+    func testSignInWithAndReferencesBecomeLinks() throws {
+        let google = "abcdefghijklmnopqrstuvwx12", other = "zyxwvutsrqponmlkjihgfedc34"
+        let result = try batch([
+            item("001", "Site", details: ["sections": [["title": "", "fields": [
+                field("sso", "sign in with", ["ssoLogin": ["provider": "google", "item": ["vaultUuid": other, "itemUuid": google]]]),
+                field("ref", "Related", ["reference": other])]]]], overview: ["url": "https://site.example"]),
+            item("001", "Google", overview: ["url": "https://google.com"], uuid: google)
+        ])
+        let (site, origin) = try XCTUnwrap(content(result, "Site"))
+        XCTAssertEqual(ItemMetadata(fields: fields(site), configuration: .init()).signInWith, "Google")
+        XCTAssertEqual(origin.signInSourceID, content(result, "Google")?.1.sourceItemID)
+        XCTAssertEqual(origin.relatedSourceIDs.count, 1)
+        XCTAssertFalse(fields(site).contains { $0.value == other }, "An internal ID is not shown as a value")
+        XCTAssertTrue(result.notConverted.isEmpty)
+    }
+
+    func testSignInItemWithoutAProviderKeepsItsName() throws {
+        let sso = "abcdefghijklmnopqrstuvwx12"
+        let result = try batch([
+            item("001", "Site", details: ["sections": [["fields": [field("sso", "sign in with", ["ssoLogin": ["item": ["itemUuid": sso]]])]]]]),
+            item("001", "Company account", details: ["notesPlain": "x"], state: "deleted", uuid: sso)])
+        XCTAssertEqual(ItemMetadata(fields: fields(try XCTUnwrap(content(result, "Site")).0), configuration: .init()).signInWith, "Company account")
+    }
+
+    func testLinksToAnAmbiguousItemIDAreNotGuessed() throws {
+        let id = "abcdefghijklmnopqrstuvwx12"
+        let result = try batch([
+            item("001", "Site", details: ["sections": [["fields": [field("sso", "sign in with", ["ssoLogin": ["provider": "google", "item": id]])]]]]),
+            item("003", "One", details: ["notesPlain": "1"], uuid: id), item("003", "Two", details: ["notesPlain": "2"], uuid: id)])
+        XCTAssertNil(content(result, "One")?.1.sourceItemID)
+        XCTAssertNil(content(result, "Two")?.1.sourceItemID)
+        XCTAssertNotNil(content(result, "Site")?.1.signInSourceID, "The link stays and is reported as not made")
+    }
+
+    func testItemsOfUnnamedAccountsDoNotShareLinkIDs() throws {
+        let id = "abcdefghijklmnopqrstuvwx12"
+        func account(_ title: String) -> [String: Any] {
+            ["vaults": [["attrs": [:], "items": [item("003", title, details: ["notesPlain": title], uuid: id)]]]]
+        }
+        let data = try JSONSerialization.data(withJSONObject: ["accounts": [account("A"), account("B")]])
+        let result = try OnePasswordExportMapper.batch(exportData: data)
+        XCTAssertEqual(Set(result.origins.values.compactMap(\.sourceItemID)).count, 2)
+    }
+
+    func testWebsiteLabelsWrittenByTheUserAreKept() throws {
+        let result = try batch([item("001", "Site", overview: ["url": "https://a.example", "urls": [
+            ["label": "website", "url": "https://a.example"], ["label": "Admin", "url": "https://b.example"]]])])
+        let (site, _) = try XCTUnwrap(content(result, "Site"))
+        XCTAssertEqual(fields(site).map(\.name), ["Admin"])
+        XCTAssertEqual(fields(site).first?.value, "https://b.example")
+    }
+
     func testPreviewDropsPasskeysAlreadyInTheVaultAndRepeatedOnes() async throws {
         let key = P256.Signing.PrivateKey()
         let raw = key.publicKey.rawRepresentation

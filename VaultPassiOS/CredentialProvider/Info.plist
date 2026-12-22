@@ -30,6 +30,12 @@
 				<true/>
 				<key>ProvidesPasskeys</key>
 				<true/>
+				<key>SupportedCredentialExchangeVersions</key>
+				<array>
+					<string>1.0</string>
+				</array>
+				<key>SupportsCredentialExchange</key>
+				<true/>
 				<key>SupportsSavePasswordCredentials</key>
 				<true/>
 				<key>ProvidesPasswords</key>

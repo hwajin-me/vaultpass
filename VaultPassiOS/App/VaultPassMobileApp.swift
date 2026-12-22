@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Combine
 import SwiftUI
 import UserNotifications
@@ -17,6 +18,10 @@ struct VaultPassMobileApp: App {
         #endif
         let container = AppContainer()
         let root = RootViewModel(container: container)
+        container.credentialExchange.onImportCompleted = { [weak browser = root.vaultBrowserVM] in
+            browser?.refreshItems()
+            browser?.refreshCounts()
+        }
         _container = StateObject(wrappedValue: container)
         _root = StateObject(wrappedValue: root)
         _lifetime = StateObject(wrappedValue: MobileLifetime(container: container, root: root))
@@ -37,6 +42,16 @@ struct VaultPassMobileApp: App {
                 .environment(\.itemFaviconLoader, container.faviconLoader)
                 // `otpauth:` setup links (Set Up Codes In, Camera); shown once the vault is open.
                 .onOpenURL { _ = OneTimeCodeLinkInbox.shared.receive($0) }
+                // Another password app (1Password, Passwords) hands its items over through iOS.
+                .onContinueUserActivity(ASCredentialExchangeActivity) { activity in
+                    let raw = activity.userInfo?[ASCredentialImportToken]
+                    lifetime.receive(token: raw as? UUID ?? (raw as? String).flatMap(UUID.init(uuidString:)))
+                }
+                .modifier(CredentialImportPresentation(model: container.credentialExchange))
+                .alert("Import Not Started", isPresented: Binding(get: { lifetime.importNotice != nil },
+                                                                  set: { if !$0 { lifetime.importNotice = nil } })) {
+                    Button("OK") { lifetime.importNotice = nil }
+                } message: { Text(lifetime.importNotice ?? "") }
         }
         .onChange(of: phase) { _, phase in
             lifetime.sceneChanged(to: phase)

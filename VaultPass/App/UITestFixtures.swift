@@ -1,9 +1,9 @@
-#if DEBUG
 import Foundation
 import LocalAuthentication
 import ObjectiveC
 import os
 
+#if DEBUG
 /// Seeds an in-memory vault for XCUITest, so UI journeys can run without a server or a login.
 ///
 /// Enabled only by the `--ui-test-vault` launch argument and compiled out of Release builds
@@ -230,7 +230,9 @@ final class LockedFixtureSync: SyncUseCase {
     }
 }
 
-// MARK: - Fixture isolation
+#endif
+
+// MARK: - Isolated stores for fixtures and the built-in demo
 
 /// What `AppContainer` wires in place of the user's stores while `FixtureIsolation.isActive`.
 /// Nothing here reads or writes the real keychain, `UserDefaults.standard`, the App Group,
@@ -293,6 +295,7 @@ nonisolated enum FixtureNetwork {
 
     static let refusingSession = URLSession(configuration: refusingConfiguration())
 
+    #if DEBUG
     /// Idempotent; call before any session is created.
     static func install() { _ = installation }
 
@@ -321,6 +324,7 @@ nonisolated enum FixtureNetwork {
         }
         method_setImplementation(method, imp_implementationWithBlock(replacement))
     }
+    #endif
 }
 
 /// Touch ID storage for a fixture run: in memory, no prompt, gone at quit.
@@ -352,5 +356,3 @@ final class FixtureCredentialExchange: CredentialExchangeService {
         throw FixtureRunError.unavailable
     }
 }
-
-#endif

@@ -36,6 +36,9 @@ struct LoginDetailView: View {
     var faviconLoader: FaviconLoader? = nil
     /// The item's own "Sign in with" link (`ItemDetailView.signInRow`), shown under the password.
     var signInRow: AnyView? = nil
+    /// The logins a named provider can stand for, and how to open one.
+    var signInTargets: ((_ provider: String, _ account: String?) -> [VaultItem])? = nil
+    var openItem: ((VaultItem) -> Void)? = nil
 
     /// A positive priority with websites to apply to: the Websites card says so, and Custom
     /// Fields leaves its field out. Zero, negative or unreadable values stay ordinary fields;
@@ -97,7 +100,8 @@ struct LoginDetailView: View {
                             ForEach(importedSignIns.indices, id: \.self) { index in
                                 let entry = importedSignIns[index]
                                 SignInProviderRow(provider: entry.provider, account: entry.account ?? login.username,
-                                                  faviconLoader: faviconLoader, onCopy: onCopy)
+                                                  faviconLoader: faviconLoader,
+                                                  targets: signInTargets?(entry.provider, entry.account) ?? [], open: openItem, onCopy: onCopy)
                             }
                         }
                         if offersPasskeySetup { passkeySetupRow }

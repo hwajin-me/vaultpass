@@ -117,65 +117,62 @@ final class VaultJourneyTests: XCTestCase {
     }
 
     func testReviewDemoSearchSecurityAndCreate() {
-        launch()
+        launch("--ui-testing")
         let demo = app.buttons["login.demo"].firstMatch
         expect(demo, "Demo entry")
         demo.tap()
-        let search = app.searchFields.firstMatch
-        expect(search, "Demo search")
-        search.tap()
-        search.typeText("Visa")
-        let card = app.buttons["demo.item.Travel Visa"].firstMatch
-        expect(card, "Card search result")
-        XCTAssertFalse(app.buttons["demo.item.Atlas Workspace"].exists)
-        card.tap()
-        expect(app.buttons["demo.edit"].firstMatch, "Card details")
-        app.navigationBars.buttons.firstMatch.tap()
-        if app.buttons["Cancel"].firstMatch.exists { app.buttons["Cancel"].firstMatch.tap() }
-        let security = app.buttons["Security Check"].firstMatch
-        expect(security, "Security Check")
+        let security = app.tabBars.buttons["Security"]
+        expect(security, "Security tab")
         security.tap()
-        let reused = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Atlas Workspace")).firstMatch
-        expect(reused, "Reused demo login")
+        let reused = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS[c] %@", "reused")).firstMatch
+        expect(reused, "Reused passwords in the demo")
         shoot("demo-security")
-        reused.tap()
-        expect(app.buttons["demo.edit"].firstMatch, "Finding details")
-        app.navigationBars.buttons.firstMatch.tap()
-        expect(reused, "Security findings on return")
-        app.navigationBars.buttons.firstMatch.tap()
-        let create = app.buttons["demo.create"].firstMatch
+        app.tabBars.buttons["Items"].tap()
+        let create = app.buttons["create.button.newItem"].firstMatch
         expect(create, "New demo item")
         create.tap()
-        app.buttons["Secure Note"].firstMatch.tap()
+        let kind = app.buttons["Secure Note"].firstMatch
+        expect(kind, "Secure Note choice")
+        kind.tap()
         let name = app.textFields["Name"].firstMatch
         expect(name, "Note name")
         name.tap()
         name.typeText("Trip plan")
         app.buttons["Save"].firstMatch.tap()
-        let note = app.buttons["demo.item.Trip plan"].firstMatch
-        expect(note, "Created note")
-        XCTAssertTrue(note.isHittable)
-        note.tap()
-        let delete = app.buttons["Delete Demo Item"].firstMatch
-        expect(delete, "Delete demo item")
-        delete.tap()
-        app.buttons["Delete"].firstMatch.tap()
-        expect(create, "Demo list after deletion")
-        XCTAssertFalse(note.exists)
+        XCTAssertTrue(name.waitForNonExistence(timeout: 10), "The editor closes after saving")
+        shoot("demo-created")
+        searchDemo("Trip plan")
+        expect(app.staticTexts["Trip plan"].firstMatch, "Created note")
+        XCTAssertFalse(app.staticTexts["Travel Visa"].exists)
         app.buttons["demo.exit"].tap()
+        expect(demo, "Return to sign in")
     }
 
-    func testReviewDemoBeforeSignIn() {
-        launch()
+    private func searchDemo(_ query: String) {
+        let search = app.tabBars.buttons["Search"]
+        expect(search, "Normal vault search tab")
+        shoot("demo-home")
+        search.tap()
+        let field = app.searchFields.firstMatch
+        expect(field, "Vault search")
+        field.tap()
+        field.typeText(query)
+        shoot("demo-search")
+    }
+
+    func testReviewDemoBeforeSignIn() throws {
+        launch("--ui-testing")
         let demo = app.buttons["login.demo"].firstMatch
         expect(demo, "Try Demo before sign in")
         shoot("demo-entry")
         demo.tap()
-        let atlas = app.buttons["demo.item.Atlas Workspace"].firstMatch
+        searchDemo("LDAP")
+        let atlas = app.staticTexts["Active Directory LDAP"].firstMatch
         expect(atlas, "Sample login")
         shoot("demo-list")
         atlas.tap()
-        let edit = app.buttons["demo.edit"].firstMatch
+        let edit = app.buttons["Edit"].firstMatch
         expect(edit, "Demo details")
         shoot("demo-detail")
         edit.tap()
@@ -183,15 +180,18 @@ final class VaultJourneyTests: XCTestCase {
         expect(name, "Demo name")
         name.tap()
         name.typeText(" Edited")
+        let editedName = try XCTUnwrap(name.value as? String)
+        XCTAssertTrue(editedName.contains("Edited"))
         app.buttons["Save"].firstMatch.tap()
         expect(edit, "Saved detail")
         app.navigationBars.buttons.firstMatch.tap()
-        expect(app.buttons["demo.item.Atlas Workspace Edited"].firstMatch, "In-memory edit")
+        expect(app.staticTexts[editedName].firstMatch, "In-memory edit")
         app.buttons["demo.exit"].tap()
         expect(demo, "Return to sign in")
         demo.tap()
+        searchDemo("LDAP")
         expect(atlas, "Fresh demo after exit")
-        XCTAssertFalse(app.buttons["demo.item.Atlas Workspace Edited"].exists)
+        XCTAssertFalse(app.staticTexts[editedName].exists)
         app.buttons["demo.exit"].tap()
     }
 
@@ -524,6 +524,19 @@ final class VaultJourneyTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Weak Passwords"].exists)
     }
 
+    func testImportExplainsHowToSendPasskeys() {
+        launch("--ui-test-vault")
+        app.tabBars.buttons["Settings"].tap()
+        let entry = app.buttons["settings.import"].firstMatch
+        expect(entry, "Import row")
+        entry.tap()
+        expect(app.navigationBars["Import"], "Import sheet")
+        expect(app.staticTexts["Choose what to export, then choose VaultPass."], "1Password steps")
+        shoot("import")
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Import"].waitForNonExistence(timeout: 5))
+    }
+
     func testNewItemSettingsGeneratorAndSecurity() {
         launch("--ui-test-vault")
         let home = app.tabBars.buttons["Home"]
@@ -702,7 +715,8 @@ final class VaultJourneyTests: XCTestCase {
         let demo = app.buttons["settings.demo"].firstMatch
         for _ in 0..<6 where !demo.isHittable { app.swipeUp() }
         demo.tap()
-        expect(app.buttons["demo.item.Atlas Workspace"].firstMatch, "Sample login")
+        searchDemo("LDAP")
+        expect(app.staticTexts["Active Directory LDAP"].firstMatch, "Sample login")
         app.buttons["demo.exit"].tap()
         // Not the tab bar: it collapses while Settings is scrolled down.
         expect(demo, "Back in Settings")
@@ -715,7 +729,8 @@ final class VaultJourneyTests: XCTestCase {
         let demo = app.buttons["unlock.demo"].firstMatch
         expect(demo, "Try Demo on the lock screen")
         demo.tap()
-        expect(app.buttons["demo.item.Atlas Workspace"].firstMatch, "Sample login")
+        searchDemo("LDAP")
+        expect(app.staticTexts["Active Directory LDAP"].firstMatch, "Sample login")
         app.buttons["demo.exit"].tap()
         expect(app.secureTextFields.firstMatch, "Back on the lock screen")
     }

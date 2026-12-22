@@ -543,7 +543,7 @@ import os
                 // The icon the app's list draws for the item (`ItemListRow.customIcon`).
                 let custom = ItemIconAttachment.icon(metadata: metadata.icon, attachments: item.attachments)
                     .flatMap { AttachmentIconService.shared.cachedImage(item: item, icon: $0) }
-                    .flatMap(FaviconLoader.png)
+                    .flatMap { FaviconLoader.png($0, maximumPixels: FaviconLoader.popoverPixels) }
                 var favicon: Data?
                 if case .login = item.content, let host = item.primaryHost, let favicons {
                     favicon = await favicons.cachedFaviconPNG(for: host)

@@ -9,7 +9,7 @@ typealias PlatformImage = NSImage
 nonisolated extension NSImage {
     /// An image drawn at half its pixel size, so it is sharp on a 2× display.
     convenience init(retinaImage image: CGImage) {
-        self.init(cgImage: image, size: NSSize(width: image.width / 2, height: image.height / 2))
+        self.init(cgImage: image, size: NSSize(width: CGFloat(image.width) / 2, height: CGFloat(image.height) / 2))
     }
     /// An image drawn at its pixel size.
     convenience init(fullSize image: CGImage) { self.init(cgImage: image, size: .zero) }

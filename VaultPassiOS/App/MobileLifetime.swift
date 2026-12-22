@@ -26,6 +26,10 @@ final class MobileLifetime: ObservableObject {
     private let logger = Logger(subsystem: "com.vaultpass", category: "AppLifetime")
     private let shield = PrivacyShield()
 
+    /// Why a transfer another app started was not received.
+    @Published var importNotice: String?
+    private var pendingImport = PendingImportToken()
+
     init(container: AppContainer, root: RootViewModel) {
         self.container = container
         self.root = root
@@ -65,6 +69,11 @@ final class MobileLifetime: ObservableObject {
                 guard let refresh = self?.container.refreshAutoFillRanks else { return }
                 Task { await refresh() }
             }.store(in: &subscriptions)
+        // A transfer usually arrives while VaultPass is locked: it continues once the vault is open
+        // and online. Published values arrive before they are stored, hence the next turn.
+        root.$screen.map { _ in () }.merge(with: root.vaultBrowserVM.$accessMode.map { _ in () })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.resumeImport() }.store(in: &subscriptions)
         root.$screen.map { if case .vault = $0 { true } else { false } }.removeDuplicates()
             .sink { [weak self] in self?.vaultVisible($0) }.store(in: &subscriptions)
         monitor.pathUpdateHandler = { [weak self] path in
@@ -80,6 +89,29 @@ final class MobileLifetime: ObservableObject {
     }
 
     deinit { monitor.cancel() }
+
+    // MARK: - Transfers from another app
+
+    private var canImport: Bool {
+        root.isVaultUnlocked && root.vaultBrowserVM.accessMode == .online && !root.vaultBrowserVM.isReadOnly
+    }
+
+    /// The token stands for the sending app's credentials: held in memory only, used once, and
+    /// dropped after a few minutes (`PendingImportToken`).
+    func receive(token: UUID?) {
+        guard let token else {
+            importNotice = "The transfer could not be read. Start it again in the sending app."
+            return
+        }
+        pendingImport.store(token, now: Date())
+        resumeImport()
+    }
+
+    private func resumeImport() {
+        guard pendingImport.hasToken, canImport else { return }
+        if let token = pendingImport.take(now: Date()) { container.credentialExchange.receive(token: token) }
+        else { importNotice = "The transfer expired. Start it again in the sending app." }
+    }
 
     /// The user's choice, shortened to an organization's "Maximum vault timeout" policy.
     private var lockTimeout: Double {

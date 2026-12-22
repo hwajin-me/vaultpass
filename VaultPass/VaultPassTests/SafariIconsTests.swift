@@ -284,7 +284,7 @@ final class SafariIconsTests: XCTestCase {
 
         service.prime(item: item, id: "att", data: pngBytes())
         let image = try XCTUnwrap(service.cachedImage(item: item, icon: .attachment("att")))
-        XCTAssertNotNil(FaviconLoader.png(image).flatMap(SafariIconAnswer.accepted))
+        XCTAssertNotNil(FaviconLoader.png(image, maximumPixels: FaviconLoader.popoverPixels).flatMap(SafariIconAnswer.accepted))
         XCTAssertEqual(download.calls, 0)
     }
 }

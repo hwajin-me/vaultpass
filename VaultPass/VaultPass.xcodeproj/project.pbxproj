@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A2EAD1574BBC6E0A42AA334F /* CredentialImportScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1215E9B664E09F7E9D7C621 /* CredentialImportScreen.swift */; };
+		A2B4F7ED41FEDC133C53B5D5 /* CredentialExchangeViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1DED145BD3517450050DD97 /* CredentialExchangeViewModel.swift */; };
+		A2DEF7938AB2606A48004683 /* CredentialExchangeViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1DED145BD3517450050DD97 /* CredentialExchangeViewModel.swift */; };
 		4114CC6FE10740D1BC281D54 /* Presentation/Settings/SafariInlineMenuToggle.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFF438316454FBE5B268B997 /* Presentation/Settings/SafariInlineMenuToggle.swift */; };
 		644015F9F84C4301ADD553D6 /* OneTimeCodeLinkInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A7826C09412465C9B3E10E9 /* OneTimeCodeLinkInbox.swift */; };
 		64A0C279C15B41E3833EFB07 /* AuthenticatorImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E23B0128CE4D2671E6CEF48A /* AuthenticatorImportView.swift */; };
@@ -1482,6 +1485,7 @@
 		791BD23C01FA4BAA9B9D4E91 /* ItemArrangement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemArrangement.swift; sourceTree = "<group>"; };
 		1DB9D1CC32142E07A9507F74 /* TextSendUseCase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextSendUseCase.swift; sourceTree = "<group>"; };
 		1F1075F87F2C74A3E1D6F04D /* CredentialExchangeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialExchangeView.swift; sourceTree = "<group>"; };
+		A1DED145BD3517450050DD97 /* CredentialExchangeViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialExchangeViewModel.swift; sourceTree = "<group>"; };
 		EB37FACAE713D55D077BAF0F /* CredentialExchangePresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialExchangePresentation.swift; sourceTree = "<group>"; };
 		3A2C950846DC6D7B7E85223E /* MasterPasswordPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MasterPasswordPrompt.swift; sourceTree = "<group>"; };
 		9826F445E40EE4D09A82513D /* CredentialExchangeView+Export.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CredentialExchangeView+Export.swift"; sourceTree = "<group>"; };
@@ -2030,6 +2034,7 @@
 		CD45276A0EA4E26E8695FE79 /* PolicyEvaluatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PolicyEvaluatorTests.swift; sourceTree = "<group>"; };
 		CEE598246479CC68013B2529 /* ItemTagsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemTagsTests.swift; sourceTree = "<group>"; };
 		CFF68BEBBAF65A6C06C184A6 /* ToolScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolScreens.swift; sourceTree = "<group>"; };
+		A1215E9B664E09F7E9D7C621 /* CredentialImportScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialImportScreen.swift; sourceTree = "<group>"; };
 		D09847498FA5F54A8454009B /* VaultRepositoryImplDeleteRestoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultRepositoryImplDeleteRestoreTests.swift; sourceTree = "<group>"; };
 		D0F38B9B9B1A0901C0228CFA /* KeychainServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainServiceTests.swift; sourceTree = "<group>"; };
 		D1E3EAEAA13F85BC81C71004 /* ZipFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZipFixture.swift; sourceTree = "<group>"; };
@@ -2506,6 +2511,7 @@
 				E311E041A9BEDC56960A31BE /* VaultBrowserViewModel+Clipboard.swift */,
 				E7D9916B5072420494DE6F9F /* VaultBrowserView.swift */,
 				1F1075F87F2C74A3E1D6F04D /* CredentialExchangeView.swift */,
+				A1DED145BD3517450050DD97 /* CredentialExchangeViewModel.swift */,
 				EB37FACAE713D55D077BAF0F /* CredentialExchangePresentation.swift */,
 				3A2C950846DC6D7B7E85223E /* MasterPasswordPrompt.swift */,
 				9826F445E40EE4D09A82513D /* CredentialExchangeView+Export.swift */,
@@ -3108,6 +3114,7 @@
 				AEE94A4663674398FFD9986C /* SearchScreen.swift */,
 				9BE57B6F70F1B11D74515C8B /* SettingsScreen.swift */,
 				CFF68BEBBAF65A6C06C184A6 /* ToolScreens.swift */,
+				A1215E9B664E09F7E9D7C621 /* CredentialImportScreen.swift */,
 				EC7114A7BC62B1102C4D5407 /* VaultCoordinator.swift */,
 				5E4A8413C227960E1E7195DD /* VaultTabs.swift */,
 			);
@@ -3809,6 +3816,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A2DEF7938AB2606A48004683 /* CredentialExchangeViewModel.swift in Sources */,
 				FA19185E4A9BDE6B896D4D98 /* NativeContentControls.swift in Sources */,
 				DAAC750B1E9FFE44481F0AF7 /* NativeInputControls.swift in Sources */,
 				EFFF154C350840322112BB82 /* NativeControlLogic.swift in Sources */,
@@ -4253,6 +4261,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A2EAD1574BBC6E0A42AA334F /* CredentialImportScreen.swift in Sources */,
+				A2B4F7ED41FEDC133C53B5D5 /* CredentialExchangeViewModel.swift in Sources */,
 				769B1A7695EF08470A1FE672 /* AboutViewModel.swift in Sources */,
 				3E28FB6385C7A1F4E2CB989A /* AccessibilityIdentifiers.swift in Sources */,
 				7FE5507FD7B6719FA82A8F7F /* Account.swift in Sources */,
@@ -5060,10 +5070,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 34;
+				CURRENT_PROJECT_VERSION = 36;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0.4;
+				MARKETING_VERSION = 1.0.5;
 				PRODUCT_BUNDLE_IDENTIFIER = us.myong.vaultpass.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -5077,11 +5087,11 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 34;
+				CURRENT_PROJECT_VERSION = 36;
 				DEAD_CODE_STRIPPING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0.4;
+				MARKETING_VERSION = 1.0.5;
 				PRODUCT_BUNDLE_IDENTIFIER = us.myong.vaultpass.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -5099,11 +5109,11 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 34;
+				CURRENT_PROJECT_VERSION = 36;
 				DEAD_CODE_STRIPPING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0.4;
+				MARKETING_VERSION = 1.0.5;
 				PRODUCT_BUNDLE_IDENTIFIER = us.myong.vaultpass.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -5151,7 +5161,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 34;
+				CURRENT_PROJECT_VERSION = 36;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -5172,7 +5182,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 1.0.4;
+				MARKETING_VERSION = 1.0.5;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -5217,7 +5227,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 34;
+				CURRENT_PROJECT_VERSION = 36;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -5232,7 +5242,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 1.0.4;
+				MARKETING_VERSION = 1.0.5;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -5249,7 +5259,7 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
 				CODE_SIGN_ENTITLEMENTS = VaultPass/VaultPass.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 34;
+				CURRENT_PROJECT_VERSION = 36;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -5281,7 +5291,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0.4;
+				MARKETING_VERSION = 1.0.5;
 				PRODUCT_BUNDLE_IDENTIFIER = us.myong.vaultpass;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -5308,7 +5318,7 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
 				CODE_SIGN_ENTITLEMENTS = VaultPass/VaultPass.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 34;
+				CURRENT_PROJECT_VERSION = 36;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -5340,7 +5350,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0.4;
+				MARKETING_VERSION = 1.0.5;
 				PRODUCT_BUNDLE_IDENTIFIER = us.myong.vaultpass;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -5362,10 +5372,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 34;
+				CURRENT_PROJECT_VERSION = 36;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0.4;
+				MARKETING_VERSION = 1.0.5;
 				PRODUCT_BUNDLE_IDENTIFIER = us.myong.vaultpass.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;

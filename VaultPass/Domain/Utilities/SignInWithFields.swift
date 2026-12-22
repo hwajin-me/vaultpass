@@ -73,6 +73,44 @@ nonisolated struct SignInWithFields: Equatable, Sendable {
         return knownDomains.first { words.contains($0.key) }?.value
     }
 
+    /// The logins a provider named in text can stand for, best first by name: logins of the
+    /// provider's site, or named after the provider when its site is not known.
+    ///
+    /// - Parameters:
+    ///   - account: The account stored with the provider. Only logins with this username are
+    ///     returned, because opening another account of the same provider would mislead.
+    ///   - likelyAccount: A hint (the item's own username), used only to narrow several logins.
+    static func logins(provider: String, account: String?, likelyAccount: String? = nil, excluding itemID: String,
+                       in items: some Sequence<VaultItem>) -> [VaultItem] {
+        let domain = providerDomain(provider)
+        let name = provider.trimmingCharacters(in: .whitespacesAndNewlines)
+        func username(_ item: VaultItem) -> String {
+            guard case .login(let login) = item.content else { return "" }
+            return (login.username ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        let candidates = items.filter { item in
+            guard item.id != itemID, !item.isDeleted, case .login(let login) = item.content,
+                  // A login that itself only signs in with the provider holds no credentials for it.
+                  login.password?.isEmpty == false || !login.passkeys.isEmpty else { return false }
+            if item.name.caseInsensitiveCompare(name) == .orderedSame { return true }
+            guard let domain else { return false }
+            return login.uris.contains { uri in
+                // The cheap check first: this runs over the whole vault.
+                guard uri.uri.range(of: domain, options: .caseInsensitive) != nil,
+                      let host = URLComponents(string: uri.uri.contains("://") ? uri.uri : "https://" + uri.uri)?.host?.lowercased()
+                else { return false }
+                return host == domain || host.hasSuffix("." + domain)
+            }
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        func matching(_ account: String?) -> [VaultItem]? {
+            guard let account = account?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !account.isEmpty else { return nil }
+            return candidates.filter { username($0) == account }
+        }
+        if let exact = matching(account) { return exact }
+        if let likely = matching(likelyAccount), !likely.isEmpty { return likely }
+        return candidates
+    }
+
     // MARK: - Private
 
     private enum Role { case provider, account, other }

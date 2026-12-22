@@ -172,7 +172,8 @@ final class AttachmentRepositoryImpl: AttachmentTransferRepository {
             id:                 metaResponse.attachmentId,
             fileName:           fileName,
             encryptedKey:       encrypted.key,
-            size:               plainSize,
+            // The encrypted size, as the server reports it after the next sync.
+            size:               encrypted.encryptedSize,
             sizeName:           sizeName,
             url:                nil,
             isUploadIncomplete: false

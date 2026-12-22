@@ -22,7 +22,11 @@ import os.log
 ///   at most `FaviconFetchGate` parallel requests, with a bounded waiting list that drops the
 ///   oldest waiter first (scrolling through 5,000 rows favours the rows now on screen); the
 ///   list of hosts without an icon is bounded too.
-/// - Keep only decoded thumbnails in memory. Never persist website requests on disk.
+/// - Quality: the downloaded original is kept (encrypted) on disk, and memory holds it decoded
+///   at up to `thumbnailPixels`, more than any size drawn, so icons are never enlarged from a
+///   reduced copy.
+/// - A failed request (offline, timeout, server error) is not "no icon": it is asked again
+///   soon (`canRetry`), and a saved icon stays until a newer one has arrived.
 /// - Failures are silent; callers fall back to an SF Symbol (FR-009).
 actor FaviconLoader {
 
@@ -66,11 +70,20 @@ actor FaviconLoader {
     private var missingSlots: [String] = []
     private var nextMissingSlot = 0
     private static let missingLifetime: TimeInterval = 600
+    /// Hosts whose last request failed, so a busy or unreachable service is asked less and less
+    /// often instead of on every row that appears.
+    private var failures: [String: (count: Int, until: Date)] = [:]
+    private let failureDelay: TimeInterval
+    private static let maximumFailureDelay: TimeInterval = 600
+    /// Hosts whose saved icon was already refreshed (or tried) since the caches were cleared.
+    private var refreshed: Set<String> = []
 
     private enum Outcome: Sendable {
         case image(PlatformImage)
         /// The service has no icon (or the answer was unusable): remember for a while.
         case missing
+        /// The request failed without an answer about the icon: ask again soon.
+        case failed
         /// Not attempted (row scrolled away, cancelled, server changed): ask again next time.
         case skipped
     }
@@ -80,14 +93,16 @@ actor FaviconLoader {
     /// - Parameters:
     ///   - iconsBase: Icon service to use from the start; normally nil until `setServer`.
     ///   - session:   Tests pass a stubbed session.
-    init(iconsBase: URL? = nil, session: URLSession = FaviconLoader.defaultSession, disk: FaviconDiskCache? = nil) {
+    init(iconsBase: URL? = nil, session: URLSession = FaviconLoader.defaultSession, disk: FaviconDiskCache? = nil,
+         failureDelay: TimeInterval = 5) {
+        self.failureDelay = failureDelay
         self.iconsBase = iconsBase
         self.session = session
         self.disk = disk
-        // Room for a large vault's icons (thumbnails of a few KB each), so a prefetched list
-        // scrolls from memory instead of reloading what was evicted.
+        // Room for a large vault's icons, so a prefetched list scrolls from memory. What is
+        // evicted beyond this comes back from the encrypted disk copy, not the network.
         cache.countLimit = 4096
-        cache.totalCostLimit = 48 * 1024 * 1024
+        cache.totalCostLimit = 128 * 1024 * 1024
     }
 
     // MARK: - Server
@@ -167,12 +182,17 @@ actor FaviconLoader {
         }
         // An icon saved by an earlier launch: no download, and no wait for a fast flick.
         if let disk, let base = iconsBase,
-           let thumbnail = await Self.diskThumbnail(disk, host: host, server: base.absoluteString) {
+           let saved = await Self.diskThumbnail(disk, host: host, server: base.absoluteString) {
             guard requestGeneration == generation else { return nil }
-            let image = PlatformImage(retinaImage: thumbnail)
-            cache.setObject(image, forKey: key, cost: thumbnail.bytesPerRow * thumbnail.height)
+            let image = PlatformImage(retinaImage: saved.image)
+            cache.setObject(image, forKey: key, cost: saved.image.bytesPerRow * saved.image.height)
+            // Replaced only once the new copy has arrived; a failure keeps the saved icon.
+            if saved.isStale, refreshed.insert(host).inserted {
+                Task { _ = await self.fetch(host, generation: requestGeneration) }
+            }
             return image
         }
+        if let failure = failures[host], Date() < failure.until { return nil }
         // A recycled row should not start a download during a fast flick. Memory hits
         // and shared downloads above are immediate. Recheck the cache after suspension.
         if deferMiss {
@@ -185,8 +205,22 @@ actor FaviconLoader {
         let outcome = await task.value
         guard requestGeneration == generation else { return nil }
         inFlight[host] = nil
-        if case .missing = outcome { rememberMissing(host) }
+        switch outcome {
+        case .image: failures[host] = nil
+        case .missing: failures[host] = nil; rememberMissing(host)
+        case .failed: rememberFailure(host)
+        case .skipped: break
+        }
         return Self.image(of: outcome)
+    }
+
+    /// Whether asking again for `domain` can help: false once the service answered that there is
+    /// no icon, and for hosts that are never asked for.
+    func canRetry(_ domain: String) -> Bool {
+        let host = PublicAddressPolicy.normalized(domain)
+        guard PublicAddressPolicy.isPublicDomainName(host) else { return false }
+        guard let since = missing[host] else { return true }
+        return Date().timeIntervalSince(since) >= Self.missingLifetime
     }
 
     // Safari popover only: there is no Safari extension on iOS.
@@ -194,19 +228,24 @@ actor FaviconLoader {
     /// The icon already in the memory cache for `domain`, as PNG, or nil. Never starts a
     /// request and never reads `URLCache`: the Safari extension's popover is shown only the
     /// icons the app has drawn itself, so asking from Safari reveals no host to the icon
-    /// service. The thumbnail is at most `thumbnailPixels` square, so the PNG is small.
+    /// service. Reduced to `popoverPixels`, because the bridge's replies are limited in size.
     func cachedFaviconPNG(for domain: String) -> Data? {
         let host = PublicAddressPolicy.normalized(domain)
         guard let image = cache.object(forKey: host as NSString) else { return nil }
-        return Self.png(image)
+        return Self.png(image, maximumPixels: Self.popoverPixels)
     }
+    /// The popover draws icons at up to 32 points on a 2x display.
+    static let popoverPixels = 64
 
-    /// Encodes an already decoded icon as PNG (ImageIO); nil when it has no bitmap.
-    nonisolated static func png(_ image: NSImage) -> Data? {
+    /// Encodes an already decoded icon as PNG (ImageIO), no larger than `maximumPixels` per
+    /// side; nil when it has no bitmap.
+    nonisolated static func png(_ image: NSImage, maximumPixels: Int) -> Data? {
         guard let bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, bitmap, nil)
+        // ImageIO scales down to this size and never enlarges.
+        CGImageDestinationAddImage(destination, bitmap,
+                                   [kCGImageDestinationImageMaxPixelSize: maximumPixels] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { return nil }
         return data as Data
     }
@@ -226,6 +265,8 @@ actor FaviconLoader {
         inFlight.removeAll()
         cache.removeAllObjects()
         missing.removeAll()
+        refreshed.removeAll()
+        failures.removeAll()
         missingSlots.removeAll()
         nextMissingSlot = 0
         Task { [gate] in await gate.cancelAll() }
@@ -251,7 +292,8 @@ actor FaviconLoader {
         do {
             // Download and decode both run off the actor, so several icons finishing together
             // never queue their ImageIO work behind each other or behind cache lookups.
-            guard let thumbnail = try await Self.downloadThumbnail(request, session: session) else { return .missing }
+            let (data, thumbnail) = try await Self.downloadThumbnail(request, session: session)
+            guard let data, let thumbnail else { return .missing }
             guard requestGeneration == generation, !Task.isCancelled else { return .skipped }
             // Only wraps the already decoded bitmap (no decoding here); views draw it on main.
             let image = PlatformImage(retinaImage: thumbnail)
@@ -259,29 +301,30 @@ actor FaviconLoader {
             if let disk {
                 let server = base.absoluteString
                 Task.detached(priority: .utility) {
-                    guard let png = Self.pngData(thumbnail) else { return }
                     // Checked on the actor, written off it: file and Keychain work never holds up
                     // the lookups every row makes.
                     guard await self.isCurrent(requestGeneration) else { return }
-                    disk.write(png, host: host, server: server, epoch: diskEpoch)
+                    disk.write(data, host: host, server: server, epoch: diskEpoch)
                 }
             }
             return .image(image)
         } catch {
             if Task.isCancelled { return .skipped }
             logger.debug("Favicon fetch failed: \(String(describing: type(of: error)), privacy: .public)")
-            return .missing
+            return .failed
         }
     }
 
-    /// Streams the body off the actor and stops at `maximumBytes`; nil when the answer is not
-    /// a 200 response within the limit.
+    /// Streams the body off the actor and stops at `maximumBytes`; nil when the server answered
+    /// that there is no usable icon. Throws when it gave no such answer (busy, rate limited,
+    /// sign-in page of a proxy), so that is not remembered as a missing icon.
     @concurrent private static func download(_ request: URLRequest, session: URLSession) async throws -> Data? {
         let (bytes, response) = try await session.bytes(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              http.expectedContentLength <= Int64(maximumBytes) else {
+        guard let http = response as? HTTPURLResponse else { bytes.task.cancel(); throw URLError(.badServerResponse) }
+        guard http.statusCode == 200, http.expectedContentLength <= Int64(maximumBytes) else {
             bytes.task.cancel()
-            return nil
+            if [200, 204, 400, 404, 410].contains(http.statusCode) { return nil }
+            throw URLError(.badServerResponse)
         }
         var data = Data()
         if http.expectedContentLength > 0 { data.reserveCapacity(Int(http.expectedContentLength)) }
@@ -296,16 +339,18 @@ actor FaviconLoader {
         return data
     }
 
-    /// Fetches and decodes on the cooperative pool, returning a bitmap ready to draw. Nil when
-    /// the answer is not an image within the limits.
-    @concurrent private static func downloadThumbnail(_ request: URLRequest, session: URLSession) async throws -> CGImage? {
-        guard let data = try await download(request, session: session) else { return nil }
+    /// Fetches and decodes on the cooperative pool, returning the original bytes and a bitmap
+    /// ready to draw. Nil when the answer is not an image within the limits.
+    @concurrent private static func downloadThumbnail(_ request: URLRequest, session: URLSession) async throws -> (Data?, CGImage?) {
+        guard let data = try await download(request, session: session) else { return (nil, nil) }
         try Task.checkCancellation()
-        return thumbnail(data)
+        return (data, thumbnail(data))
     }
 
-    /// Display pixels per side: a 32-point icon at 2x, the largest size a favicon is drawn.
-    static let thumbnailPixels = 64
+    /// Decoded pixels per side, at most. Above every size drawn (a 48-point header icon at 2x
+    /// with enlarged interface text), so an icon is only ever scaled down on screen. Smaller
+    /// images keep their own size.
+    static let thumbnailPixels = 256
 
     /// Decodes only the display size (ImageIO subsamples large images while decoding) and
     /// forces the decode now (`ShouldCacheImmediately`), so drawing on main never decodes.
@@ -313,7 +358,7 @@ actor FaviconLoader {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
             return nil
         }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        return CGImageSourceCreateThumbnailAtIndex(source, largestImageIndex(source), [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceThumbnailMaxPixelSize: thumbnailPixels,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -321,26 +366,35 @@ actor FaviconLoader {
         ] as CFDictionary)
     }
 
+    /// An ICO file lists one image per size, often the 16-pixel one first; use the largest.
+    /// Reads headers only. Other formats use their first image (animations: the first frame).
+    nonisolated static func largestImageIndex(_ source: CGImageSource) -> Int {
+        guard CGImageSourceGetType(source) as String? == "com.microsoft.ico" else { return 0 }
+        func side(_ index: Int) -> Int {
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+            return (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+        }
+        return (0..<min(CGImageSourceGetCount(source), 64)).max { side($0) < side($1) } ?? 0
+    }
+
     /// Not after sign-out or a server change meanwhile: that would leave a site on disk.
     private func isCurrent(_ saved: Int) -> Bool { saved == generation }
 
-    @concurrent private static func diskThumbnail(_ disk: FaviconDiskCache, host: String, server: String) async -> CGImage? {
-        guard let png = disk.read(host: host, server: server) else { return nil }
-        return thumbnail(png)
-    }
-
-    /// PNG of an already decoded thumbnail, for the disk cache.
-    nonisolated static func pngData(_ image: CGImage) -> Data? {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return data as Data
+    @concurrent private static func diskThumbnail(_ disk: FaviconDiskCache, host: String, server: String) async -> (image: CGImage, isStale: Bool)? {
+        guard let saved = disk.read(host: host, server: server), let image = thumbnail(saved.data) else { return nil }
+        return (image, saved.isStale)
     }
 
     private static func image(of outcome: Outcome) -> PlatformImage? {
         if case .image(let image) = outcome { return image }
         return nil
+    }
+
+    private func rememberFailure(_ host: String) {
+        if failures.count >= Self.maximumMissingEntries { failures.removeAll() }
+        let count = (failures[host]?.count ?? 0) + 1
+        let delay = min(failureDelay * pow(2, Double(min(count, 10) - 1)), Self.maximumFailureDelay)
+        failures[host] = (count, Date().addingTimeInterval(delay))
     }
 
     /// A stream of missing sites must not scan all 2,000 entries per failed download.

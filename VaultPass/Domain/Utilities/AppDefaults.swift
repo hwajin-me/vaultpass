@@ -60,6 +60,17 @@ nonisolated enum FixtureIsolation {
     static let isActive = false
     #endif
 
+    /// Preferences for an isolated `AppContainer`. A fixture's container must share one store
+    /// with `AppDefaults.store`, or a setting written through one is not seen by the other. The
+    /// built-in demo runs beside the user's real container instead: it gets a store of its own,
+    /// new each time, so nothing carries over from an earlier demo.
+    static func isolatedDefaults(forDemo: Bool) -> UserDefaults {
+        #if DEBUG
+        if !forDemo { return defaults }
+        #endif
+        return InMemoryDefaults()
+    }
+
     /// Called before every real keychain operation (`SystemSecItemClient`). A fixture that
     /// gets here was wired to the real keychain by mistake: stop the Debug build at once
     /// rather than read or overwrite the user's saved sessions.
@@ -68,7 +79,6 @@ nonisolated enum FixtureIsolation {
     }
 }
 
-#if DEBUG
 /// `UserDefaults(suiteName:)` leaves a plist in ~/Library/Preferences for every name, even
 /// after its domain is removed. Tests create hundreds per run, so they use this instead.
 /// Every accessor is overridden: Foundation does not document which ones call each other.
@@ -107,4 +117,3 @@ nonisolated final class InMemoryDefaults: UserDefaults, @unchecked Sendable {
     override func dictionaryRepresentation() -> [String: Any] { lock.withLock { values } }
     override func synchronize() -> Bool { true }
 }
-#endif

@@ -14,7 +14,7 @@ struct LoginView: View {
 
     /// Focus state used to advance through fields on Return.
     @FocusState private var focusedField: Field?
-    @State private var demo = false
+    @Environment(\.enterDemo) private var enterDemo
     @State private var serverOptionsExpanded = false
 
     private enum Field: Hashable {
@@ -125,7 +125,7 @@ struct LoginView: View {
                 Button {
                     focusedField = nil
                     viewModel.password = ""
-                    demo = true
+                    enterDemo()
                 } label: {
                     Label("Try Demo", systemImage: "play.circle").frame(maxWidth: .infinity)
                 }
@@ -148,7 +148,6 @@ struct LoginView: View {
             }
         }
         .lockScreenLayout()
-        .sheet(isPresented: $demo) { ReviewDemoView() }
         .task(id: viewModel.serverURL) { await viewModel.discoverSSO() }
         .onAppear {
             // Expand before focusing: a collapsed field cannot take focus.

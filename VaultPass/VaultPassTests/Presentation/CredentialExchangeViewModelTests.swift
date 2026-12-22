@@ -228,6 +228,20 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         XCTAssertEqual(model.preview?.entries.count, 2, "Written items leave the review; the rest stay for later")
     }
 
+    /// Moving passkeys after the logins: the received copy is a duplicate, yet its passkey is new.
+    func testAPasskeyForAnExistingLoginIsOfferedForThatLoginByDefault() async {
+        var entry = CredentialImportEntry(draft: draft("Site"), isDuplicate: true, origin: CredentialImportOrigin(passkeyCount: 1))
+        entry.mergeTarget = CredentialImportTarget(itemID: "login", name: "Site login")
+        let model = CredentialExchangeViewModel(vault: MockVaultRepository(), importer: PreviewFixture(entries: [entry]),
+            exporter: ExportFailureFixture(), create: BulkCreateFixture(), merger: MergeFixture())
+        model.receive(token: UUID())
+        await settle(model)
+        XCTAssertEqual(model.actions[entry.id], .addPasskeys(itemID: "login"))
+        XCTAssertEqual(model.selection, [entry.id])
+        model.perform()
+        XCTAssertTrue(model.confirmingPasskeyMerge, "Nothing is added before the user agrees")
+    }
+
     func testAddingPasskeysToAnExistingLoginNeedsConfirmation() async {
         let vault = MockVaultRepository()
         var entry = CredentialImportEntry(draft: draft("Site"), isDuplicate: true,

@@ -72,6 +72,12 @@ struct SettingsScreen: View {
                 }
             } header: { Text("Preferences") }
             Section {
+                Button { container.credentialExchange.open(.importing) } label: {
+                    CategoryLabel(title: "Import from Another App", symbol: "square.and.arrow.down", tint: .blue)
+                }
+                .accessibilityIdentifier("settings.import")
+            } footer: { Text("Move passwords, passkeys and more from 1Password or Apple Passwords.") }
+            Section {
                 Toggle("Push Notifications", isOn: Binding(get: { push.enabled }, set: push.setEnabled))
                 switch push.state {
                 case .idle: EmptyView()

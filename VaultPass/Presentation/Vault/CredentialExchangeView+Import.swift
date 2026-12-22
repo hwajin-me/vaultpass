@@ -38,12 +38,18 @@ extension CredentialExchangeView {
                 }
                 if preview.passkeysNeedingTransfer > 0 {
                     Section("Passkeys to move another way") {
-                        Text("\(preview.passkeysNeedingTransfer) passkeys came without their private key, so VaultPass did not create them. Move them from 1Password on iPhone or iPad to Apple Passwords, then send them from Passwords on this Mac to VaultPass. Their logins are imported; the passkeys can then be added to them.")
+                        Text("\(preview.passkeysNeedingTransfer) passkeys came without their private key, so VaultPass did not create them. 1Password sends passkeys only from iPhone and iPad: there, open 1Password → Settings → Advanced → Start Export and choose VaultPass. Import the logins here first; the passkeys can then be added to them.")
+                            .font(Typography.fieldLabel)
+                    }
+                }
+                if preview.attachmentCount > 0 {
+                    Section("Attached files") {
+                        Text("\(preview.attachmentCount) attached files are uploaded with their items. Your account must allow attachments; files that cannot be added are listed after the import.")
                             .font(Typography.fieldLabel)
                     }
                 }
                 if preview.attachmentsNotImported > 0 {
-                    Section("Attachments") {
+                    Section("Attached files left out") {
                         Text("\(preview.attachmentsNotImported) attached files are not imported. Save them from the source app and add them to the items in VaultPass.")
                             .font(Typography.fieldLabel)
                     }
@@ -144,25 +150,5 @@ extension CredentialExchangeView {
                     .disabled(viewModel.busy)
             }
         }
-    }
-}
-
-nonisolated private extension CredentialImportEntry {
-    var reviewName: String { draft.name }
-    var sortStatus: String {
-        prior != nil ? "0" : isDuplicate ? "2" : origin.isArchived ? "3" : "1"
-    }
-}
-
-/// Sorts the review table. Internal because the view model keeps the chosen order.
-nonisolated struct ImportReviewComparator: SortComparator {
-    enum Key { case name, duplicate }
-    let key: Key
-    var order: SortOrder = .forward
-    func compare(_ lhs: CredentialImportEntry, _ rhs: CredentialImportEntry) -> ComparisonResult {
-        let result = (key == .name ? lhs.reviewName : lhs.sortStatus)
-            .localizedStandardCompare(key == .name ? rhs.reviewName : rhs.sortStatus)
-        guard order == .reverse else { return result }
-        return result == .orderedAscending ? .orderedDescending : result == .orderedDescending ? .orderedAscending : .orderedSame
     }
 }

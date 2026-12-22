@@ -523,7 +523,6 @@ nonisolated enum LegacySnapshotMigration {
 
 nonisolated enum OfflineCacheIntegrityError: Error { case invalidKey, invalidGeneration, lockUnavailable }
 
-#if DEBUG
 /// In-memory Keychain for the unit-test host only (see `EncryptedVaultCache.init`).
 /// The default instance answers any account's server configuration with a fixed value,
 /// because those tests keep account data in a separate mock Keychain.
@@ -540,4 +539,3 @@ nonisolated final class EphemeralKeychain: KeychainService, @unchecked Sendable 
     func write(data: Data, key: String) throws { lock.withLock { items[key] = data } }
     func delete(key: String) throws { _ = lock.withLock { items.removeValue(forKey: key) } }
 }
-#endif

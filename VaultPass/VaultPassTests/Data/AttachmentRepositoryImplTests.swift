@@ -101,7 +101,7 @@ final class AttachmentRepositoryImplTests: XCTestCase {
         XCTAssertNil(attachment.url,
             "url must be nil: v2 response URL is the signed upload URL, not a permanent download URL")
         XCTAssertFalse(attachment.isUploadIncomplete)
-        XCTAssertEqual(attachment.size, plainData.count)
+        XCTAssertEqual(attachment.size, CredentialImportAttachment.encryptedSize(plainData.count), "the encrypted size, as the server reports it")
         // encryptedKey is an EncString type-2
         XCTAssertTrue(attachment.encryptedKey.hasPrefix("2."),
             "encryptedKey must be an EncString type-2 starting with '2.'")

@@ -18,6 +18,7 @@ extension VaultBrowserViewModel {
 
     /// Refreshes the Domain write boundary after sync or offline unlock.
     func refreshAccessMode() async {
+        if let demoStore { isReadOnly = !demoStore.writable; return }
         let generation = syncGeneration
         let offline = await vault.isReadOnly()
         guard generation == syncGeneration else { return }

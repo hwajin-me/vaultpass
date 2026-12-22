@@ -602,15 +602,20 @@ struct ItemDetailView: View {
                             .font(Typography.bannerText)
                     }
                 } else {
+                    let targets = signInTargets(provider: provider, account: nil, for: item)
+                    if !targets.isEmpty {
+                        SignInProviderRow(provider: provider, account: nil, faviconLoader: faviconLoader,
+                                          targets: targets, open: onSelectRelated)
+                    }
                     let url = SignInProviders.website(for: provider)
-                    HStack(spacing: Spacing.itemRowGap) {
-                        if let host = url?.host() {
+                    if targets.isEmpty || url != nil { HStack(spacing: Spacing.itemRowGap) {
+                        if let host = url?.host(), targets.isEmpty {
                             FaviconView(domain: host, itemType: .login, loader: faviconLoader, size: ControlMetrics.signInLogo)
                                 .accessibilityHidden(true)
                         }
                         if let url { Link("Sign in with \(provider)", destination: url) }
                         else { Text("Sign in with \(provider)").font(Typography.fieldValue) }
-                    }
+                    } }
                 }
             }
         }
@@ -624,13 +629,22 @@ struct ItemDetailView: View {
         }
     }
 
+    /// The logins in this vault that a provider named in text can stand for.
+    private func signInTargets(provider: String, account: String?, for item: VaultItem) -> [VaultItem] {
+        let username: String? = if case .login(let login) = item.content { login.username } else { nil }
+        return SignInWithFields.logins(provider: provider, account: account, likelyAccount: username,
+                                       excluding: item.id, in: metadataIndex.itemsByID.values)
+    }
+
     /// A login's own "Sign in with" link as one Credentials row: the linked login (opens it) or a
     /// named provider. Nil without a link.
     private func signInRow(for item: VaultItem) -> AnyView? {
         let metadata = metadataIndex.metadata[item.id] ?? item.itemMetadata
         guard let provider = metadata.signInWith else { return nil }
         guard let targetID = metadata.signInItemID else {
-            return AnyView(SignInProviderRow(provider: provider, account: nil, faviconLoader: faviconLoader))
+            return AnyView(SignInProviderRow(provider: provider, account: nil, faviconLoader: faviconLoader,
+                                             targets: signInTargets(provider: provider, account: nil, for: item),
+                                             open: onSelectRelated))
         }
         guard let target = metadataIndex.itemsByID[targetID], case .login(let login) = target.content,
               (try? metadata.resolveSignInChain(itemID: item.id, metadata: metadataIndex.metadata)) != nil else {
@@ -679,6 +693,7 @@ struct ItemDetailView: View {
             try await useCase.execute(itemId: item.id, credentialId: credentialID)
             onAttachmentsChanged?()
         }, faviconLoader: faviconLoader, signInRow: part == .main ? signInRow(for: item) : nil,
+            signInTargets: { signInTargets(provider: $0, account: $1, for: item) }, openItem: onSelectRelated,
             offersPasskeySetup: part == .main && !isReviewDemo && PasskeySetupOffer.website(for: l) != nil,
             parts: [part])
         case .card(let c):       CardDetailView(item: item, card: c, onCopy: onCopy, parts: [part])

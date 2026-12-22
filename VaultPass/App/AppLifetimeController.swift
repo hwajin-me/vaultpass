@@ -360,15 +360,3 @@ private nonisolated struct QuickAccessRegistration: Equatable {
     let enabled: Bool
     let shortcut: HotKeyShortcut
 }
-
-/// Single-use, memory-only capability; replacing it also replaces its deadline.
-nonisolated struct PendingImportToken {
-    private var value: (UUID, Date)?
-    var hasToken: Bool { value != nil }
-    mutating func store(_ token: UUID, now: Date) { value = (token, now.addingTimeInterval(300)) }
-    mutating func take(now: Date) -> UUID? {
-        defer { value = nil }
-        guard let (token, deadline) = value, now < deadline else { return nil }
-        return token
-    }
-}

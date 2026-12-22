@@ -279,3 +279,20 @@ extension CodeRowLayoutTests {
         XCTAssertTrue(visibility.settled.isEmpty)
     }
 }
+
+/// iOS offers VaultPass as a destination for transfers only with both declarations.
+final class CredentialExchangeDeclarationTests: XCTestCase {
+    func testTheExtensionAndTheAppDeclareCredentialExchange() throws {
+        let activities = Bundle.main.object(forInfoDictionaryKey: "NSUserActivityTypes") as? [String]
+        XCTAssertEqual(activities?.contains("ASCredentialExchangeActivity"), true)
+        let plugins = try XCTUnwrap(Bundle.main.builtInPlugInsURL)
+        let bundles = try FileManager.default.contentsOfDirectory(at: plugins, includingPropertiesForKeys: nil).compactMap(Bundle.init(url:))
+        let capabilities = bundles.compactMap { bundle -> [String: Any]? in
+            let info = bundle.object(forInfoDictionaryKey: "NSExtension") as? [String: Any]
+            return (info?["NSExtensionAttributes"] as? [String: Any])?["ASCredentialProviderExtensionCapabilities"] as? [String: Any]
+        }
+        XCTAssertEqual(capabilities.count, 1)
+        XCTAssertEqual(capabilities.first?["SupportsCredentialExchange"] as? Bool, true)
+        XCTAssertEqual(capabilities.first?["SupportedCredentialExchangeVersions"] as? [String], ["1.0"])
+    }
+}

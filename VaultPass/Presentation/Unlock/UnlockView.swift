@@ -19,7 +19,7 @@ struct UnlockView: View {
 
     @FocusState private var passwordFocused: Bool
     @State private var confirmingSignOut: AccountSummary?
-    @State private var showsDemo = false
+    @Environment(\.enterDemo) private var enterDemo
 
     var body: some View {
         VStack(spacing: Spacing.authCardGap) {
@@ -99,7 +99,7 @@ struct UnlockView: View {
                 Button {
                     passwordFocused = false
                     viewModel.password = ""
-                    showsDemo = true
+                    enterDemo()
                 } label: {
                     Label("Try Demo", systemImage: "play.circle").frame(maxWidth: .infinity)
                 }
@@ -115,7 +115,6 @@ struct UnlockView: View {
         }
         .frame(width: Spacing.authContentWidth)
         .lockScreenLayout()
-        .sheet(isPresented: $showsDemo) { ReviewDemoView() }
         .onAppear { passwordFocused = true }
         .onDisappear { viewModel.password = "" }
         .onReceive(NotificationCenter.default.publisher(for: .vaultDidLock)) { _ in viewModel.password = "" }
@@ -125,7 +124,7 @@ struct UnlockView: View {
         .task(id: viewModel.biometricContextVersion) {
             viewModel.triggerEmbeddedBiometricIfAvailable()
         }
-        .onReceive(Self.sensorUsableAgain) { _ in if !showsDemo { viewModel.resumeBiometrics() } }
+        .onReceive(Self.sensorUsableAgain) { _ in viewModel.resumeBiometrics() }
         .sheet(isPresented: $viewModel.showEnrollmentPrompt) {
             BiometricEnrollmentPromptView(
                 reason: viewModel.enrollmentReason,

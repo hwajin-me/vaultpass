@@ -43,7 +43,7 @@ final class AppContainer: ObservableObject {
     let syncRepository: SyncRepositoryImpl
     let settingsSyncRepository: SettingsSyncRepositoryImpl
     let settingsSyncViewModel: SettingsSyncViewModel
-    let metadataIconLoader = MetadataIconLoader()
+    let metadataIconLoader: MetadataIconLoader
     #if !APP_STORE
     let softwareUpdate: SoftwareUpdateViewModel
     #endif
@@ -148,14 +148,13 @@ final class AppContainer: ObservableObject {
     /// The user's stores, or for a fixture run (`isolated`) stores that cannot reach them.
     /// Fix: fixture runs used the real stores; a sign-in form showed the real server and
     /// email, AutoFill filled the master password and it was sent to the real server.
-    static func makeStores(isolated: Bool) -> Stores {
-        #if DEBUG
+    static func makeStores(isolated: Bool, forDemo: Bool = false) -> Stores {
         if isolated {
             let root = FixtureSandbox.makeRoot()
             let keychain = EphemeralKeychain()
             return Stores(
                 keychain: keychain, biometricKeychain: FixtureBiometricKeychain(),
-                defaults: FixtureIsolation.defaults, settings: InMemorySettingsStore(),
+                defaults: FixtureIsolation.isolatedDefaults(forDemo: forDemo), settings: InMemorySettingsStore(),
                 offlineCache: EncryptedVaultCache(
                     location: FixtureStoreLocation(directory: root.appendingPathComponent("OfflineVault", isDirectory: true)),
                     keychain: keychain),
@@ -165,7 +164,6 @@ final class AppContainer: ObservableObject {
                 scratch: TransferScratch(root: root.appendingPathComponent("Scratch", isDirectory: true)),
                 directory: root)
         }
-        #endif
         return Stores(
             keychain: KeychainServiceImpl(), biometricKeychain: BiometricKeychainServiceImpl(),
             defaults: AppDefaults.store, settings: makeSettingsStore(),
@@ -178,16 +176,16 @@ final class AppContainer: ObservableObject {
     init(isolated: Bool = FixtureIsolation.isActive) {
         #if DEBUG
         // First, so no session is created before requests are refused.
-        if isolated { FixtureNetwork.install() }
+        if FixtureIsolation.isActive { FixtureNetwork.install() }
         #endif
-        let stores = Self.makeStores(isolated: isolated)
+        let stores = Self.makeStores(isolated: isolated, forDemo: isolated && !FixtureIsolation.isActive)
         self.isIsolated = isolated
         let settings = SettingsSyncRepositoryImpl(store: stores.settings, defaults: stores.defaults)
         self.settingsSyncRepository = settings
         let crypto = VaultPassCryptoServiceImpl()
         self.settingsSyncViewModel = SettingsSyncViewModel(repository: settings,
             history: CloudHistoryRepository(store: stores.settings, defaults: stores.defaults, crypto: crypto,
-                                            shared: SharedPreferences.store))
+                                            shared: isolated ? nil : SharedPreferences.store))
         #if !APP_STORE
         self.softwareUpdate = Self.makeSoftwareUpdate(session: stores.network)
         #endif
@@ -307,7 +305,11 @@ final class AppContainer: ObservableObject {
             await credentialIdentities.preferencesChanged { try await vault.allItems() }
         }
         // A fixture run keeps icons in memory only: nothing of it may outlive the process.
-        let iconDisk = isolated ? nil : FaviconDiskCache.defaultDirectory().map { FaviconDiskCache(keychain: keychain, directory: $0) }
+        let iconDisk = isolated ? nil : FaviconDiskCache.defaultDirectory().map {
+            FaviconDiskCache(keychain: keychain, directory: $0, legacyDirectory: FaviconDiskCache.defaultLegacyDirectory())
+        }
+        if let iconDisk, !AppDefaults.isTesting { Task.detached(priority: .background) { iconDisk.performMaintenance() } }
+        self.metadataIconLoader = MetadataIconLoader(disk: iconDisk, refusesNetwork: isolated)
         self.faviconLoader   = stores.network.map { FaviconLoader(session: $0) } ?? FaviconLoader(disk: iconDisk)
         self.vaultKeyCache   = keyCache
         self.orgKeyCache     = orgKeyCache
@@ -361,6 +363,8 @@ final class AppContainer: ObservableObject {
             // Fixture runs schedule no notifications in the user's Notification Center.
             reminders: isolated ? nil : AppleSyncReminderScheduler()
         )
+        let uploadAttachmentUseCase = UploadAttachmentUseCaseImpl(repository: attachmentRepo, vaultKeyService: vaultKeyService)
+        self.uploadAttachmentUseCase = uploadAttachmentUseCase
         self.credentialExchange = CredentialExchangeViewModel(
             vault: vault,
             importer: ImportCredentialsUseCaseImpl(service: exchangeService, vault: vault),
@@ -371,6 +375,7 @@ final class AppContainer: ObservableObject {
             destination: exchangeDestination,
             availability: exchangeAvailability,
             merger: vault,
+            uploader: uploadAttachmentUseCase,
             verifyPassword: { try await verifyMaster.execute($0) },
             appleSync: appleSync,
             vaultFiles: VaultFileImportUseCaseImpl(vault: vault, crypto: crypto),
@@ -398,24 +403,30 @@ final class AppContainer: ObservableObject {
         self.getLastSyncDateUseCase          = GetLastSyncDateUseCaseImpl(repository: syncTimestamp)
         // Attachment use cases — Upload and Download inject VaultKeyService;
         // Delete does NOT (no key material required, Constitution §VI).
-        self.uploadAttachmentUseCase   = UploadAttachmentUseCaseImpl(repository: attachmentRepo, vaultKeyService: vaultKeyService)
         self.downloadAttachmentUseCase = DownloadAttachmentUseCaseImpl(repository: attachmentRepo, vaultKeyService: vaultKeyService)
         self.deleteAttachmentUseCase   = DeleteAttachmentUseCaseImpl(repository: attachmentRepo)
-        AttachmentIconService.shared.upload = uploadAttachmentUseCase
-        AttachmentIconService.shared.download = downloadAttachmentUseCase
-        AttachmentIconService.shared.delete = deleteAttachmentUseCase
-        AttachmentIconService.shared.urlLoader = metadataIconLoader
+        // The demo runs beside the user's real container. These are process-wide, so a demo that
+        // set them would leave the real vault with the demo's services after it is closed.
+        let isDemo = isolated && !FixtureIsolation.isActive
+        if !isDemo {
+            AttachmentIconService.shared.upload = uploadAttachmentUseCase
+            AttachmentIconService.shared.download = downloadAttachmentUseCase
+            AttachmentIconService.shared.delete = deleteAttachmentUseCase
+            AttachmentIconService.shared.urlLoader = metadataIconLoader
+        }
         // A fixture must not purge the plaintext copies of the user's app (same container).
         self.tempFileManager = stores.directory.map {
             AttachmentTempFileManager(directory: $0.appendingPathComponent("Attachments", isDirectory: true),
                                       transferScratch: stores.scratch)
         } ?? AttachmentTempFileManager()
         // Each copy follows the policy in force when it was made (see SecretClipboard).
-        settingsSyncViewModel.$settings
-            .map(SecretClipboardPolicy.init(settings:))
-            .removeDuplicates()
-            .sink { SecretClipboard.shared.policy = $0 }
-            .store(in: &settingsSubscriptions)
+        if !isDemo {
+            settingsSyncViewModel.$settings
+                .map(SecretClipboardPolicy.init(settings:))
+                .removeDuplicates()
+                .sink { SecretClipboard.shared.policy = $0 }
+                .store(in: &settingsSubscriptions)
+        }
         settingsSyncViewModel.canApplyServer = { [weak self] in self?.authRepository.storedAccount() == nil }
         settingsSyncViewModel.writeActiveServer = { [weak self] settings in
             guard let self else { return }
@@ -435,9 +446,7 @@ final class AppContainer: ObservableObject {
 
     /// Apple Passwords import and export, or for a fixture run a service that refuses both.
     private static func makeExchangeService(vault: VaultRepositoryImpl, isolated: Bool) -> any CredentialExchangeService {
-        #if DEBUG
         if isolated { return FixtureCredentialExchange() }
-        #endif
         return CredentialExchangeServiceImpl(vault: vault)
     }
 
