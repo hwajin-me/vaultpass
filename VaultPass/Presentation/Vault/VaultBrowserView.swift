@@ -408,7 +408,7 @@ struct VaultBrowserView: View {
         confirmations(mainContent)
     }
 
-    private var mainContent: some View {
+    private var browserNavigation: some View {
         NavigationSplitView(
             sidebar: {
                 // Keep the scroll viewport independent of the footer's safe-area measurements.
@@ -540,6 +540,10 @@ struct VaultBrowserView: View {
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
         .scrollEdgeEffectStyle(.soft, for: .top)
+    }
+
+    private var browserAlerts: some View {
+        browserNavigation
         .alert("Action Failed", isPresented: Binding(
             get:  { viewModel.actionError != nil },
             set:  { if !$0 { viewModel.actionError = nil } }
@@ -575,6 +579,10 @@ struct VaultBrowserView: View {
             viewModel.listOptions = options
         }
         .accessibilityIdentifier(AccessibilityID.Vault.navigationSplit)
+    }
+
+    private var browserSelection: some View {
+        browserAlerts
         .onChange(of: viewModel.sidebarSelection) { _, newValue in
             if newValue == .trash {
                 viewModel.searchQuery = ""
@@ -642,6 +650,10 @@ struct VaultBrowserView: View {
             // After the sheet's own dismissal has finished.
             Task { @MainActor in openSetupLink() }
         }
+    }
+
+    private var browserSheets: some View {
+        browserSelection
         .onChange(of: viewModel.createItemType) { _, type in
             createViewModel = type.map { makeMetadataCreateViewModel($0) }
             if type == nil { listFocused = true }
@@ -696,16 +708,15 @@ struct VaultBrowserView: View {
                 Task { await viewModel.refreshSends() }
             }
         }
+    }
+
+    private var mainContent: some View {
+        browserSheets
         .focusedSceneValue(\.vaultMenu, browserMenuContext)
         .environment(\.vaultCanShare, !viewModel.organizations.isEmpty)
         .environment(\.vaultCanArchive, viewModel.isArchiveAvailable)
         .sheet(isPresented: Binding(get: { viewModel.verificationItem != nil }, set: { if !$0 { viewModel.cancelVerification() } }),
-               onDismiss: {
-                   let action = afterVerification
-                   afterVerification = nil
-                   action?()
-                   if action == nil { listFocused = true }
-               }) {
+               onDismiss: { verificationDismissed() }) {
             verificationSheet
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
@@ -765,6 +776,12 @@ struct VaultBrowserView: View {
             moveToFolder: { ids, folderId in viewModel.moveItemsToFolder(itemIds: ids, folderId: folderId) },
             isEditingText: isSearchFieldFocused || viewModel.editSheetOpen || createViewModel != nil,
             importAuthenticator: importAuthenticatorAction)
+    }
+
+    private func verificationDismissed() {
+        let action = afterVerification
+        afterVerification = nil
+        if let action { action() } else { listFocused = true }
     }
 
     private var verificationSheet: some View {
