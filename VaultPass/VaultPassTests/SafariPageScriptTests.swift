@@ -405,6 +405,9 @@ final class SafariPageScriptTests: XCTestCase {
             let each = 0;
             for (let n = 0; n < 200; n++) {
                 replace(n);
+                // Flush deferred page layout before the snapshot reads field geometry.
+                // Mutation records still reach the extension on this very same turn.
+                slot.getBoundingClientRect();
                 const beforeRead = performance.now();
                 ask();
                 each += performance.now() - beforeRead;
