@@ -172,9 +172,12 @@ final class RootViewModel: ObservableObject {
         if UITestFixtures.isEnabled {
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                let withCollection = CommandLine.arguments.contains("--ui-test-collection")
                 await container.vaultRepo.populate(
-                    items: UITestFixtures.items, folders: UITestFixtures.folders, organizations: [],
-                    collections: [], syncedAt: Date()
+                    items: UITestFixtures.items, folders: UITestFixtures.folders,
+                    organizations: withCollection ? [Organization(id: "org", name: "Studio", role: .owner)] : [],
+                    collections: withCollection ? [OrgCollection(id: "design", organizationId: "org", name: "Design")] : [],
+                    syncedAt: Date()
                 )
                 self.transitionToVault(caller: "UITestFixtures")
                 if UITestFixtures.hasSyncProblem {

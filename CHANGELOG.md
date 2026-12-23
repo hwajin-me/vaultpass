@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.14
+
+- Rename folders and collections from the actions menu on iPhone and iPad. Collection deletion asks for confirmation.
+- Edit the full folder or collection name in a Mac dialog. Each organization now has its own menu, separate from its collections.
+
 ## 1.0.13
 
 - Check the central update feed even when beta updates are enabled.

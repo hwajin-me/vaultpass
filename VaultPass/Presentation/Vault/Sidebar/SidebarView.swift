@@ -30,7 +30,7 @@ struct SidebarView: View {
     var onDeleteFolder: ((Folder) -> Void)?
     /// Incremented by File > New Folder (⇧⌘N); starts the inline name field.
     var newFolderRequest: Int = 0
-    /// Incremented by File > Rename Folder… / Rename Collection…: renames the selected one inline.
+    /// Incremented by File > Rename Folder… / Rename Collection…: renames the selected one.
     var renameRequest: Int = 0
     /// Incremented by File > Delete Folder… / Delete Collection…: asks to delete the selected one.
     var deleteRequest: Int = 0
@@ -40,10 +40,8 @@ struct SidebarView: View {
     var onRenameCollection: ((String, String, String) -> Void)?  // (id, orgId, newName)
     var onDeleteCollection: ((String, String) -> Void)?  // (id, orgId)
 
-    // Inline folder rename/create state
-    @State private var renamingFolderId: String?
-    @State private var renameText: String = ""
-    @FocusState private var isRenameFocused: Bool
+    @State private var renameTarget: SidebarRename?
+    @State private var renameText = ""
 
     @State private var isCreatingFolder = false
     @State private var newFolderName: String = ""
@@ -63,12 +61,6 @@ struct SidebarView: View {
     @State private var creatingCollectionInOrg: String? = nil
     @State private var newCollectionName: String = ""
     @FocusState private var isNewCollectionFocused: Bool
-
-    // Inline collection rename state
-    @State private var renamingCollectionId: String?
-    @State private var renamingCollectionOrgId: String?
-    @State private var collectionRenameText: String = ""
-    @FocusState private var isCollectionRenameFocused: Bool
 
     // Delete collection confirmation
     @State private var collectionToDelete: OrgCollection? = nil
@@ -128,6 +120,23 @@ struct SidebarView: View {
         .onChange(of: readOnly) { _, readOnly in if readOnly { editingSend = nil } }
         .scrollEdgeEffectHidden(true, for: .top)
         .toolbar(removing: .title)
+        .alert(renameTarget?.title ?? "", isPresented: Binding(
+            get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } }
+        ), presenting: renameTarget) { target in
+            TextField("Name", text: $renameText)
+            Button("Save") {
+                guard !readOnly, let name = target.validated(renameText) else { return }
+                switch target {
+                case .folder(let folder): onRenameFolder?(folder.id, name)
+                case .collection(let col): onRenameCollection?(col.id, col.organizationId, name)
+                }
+            }
+            .keyboardShortcut(.defaultAction)
+            .disabled(readOnly || target.validated(renameText) == nil)
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Use / to separate levels in the name.")
+        }
         .alert("Delete Collection", isPresented: $showDeleteCollectionAlert,
                presenting: collectionToDelete) { col in
             Button("Delete", role: .destructive) {
@@ -213,12 +222,9 @@ struct SidebarView: View {
                     node: node,
                     itemCounts: itemCounts,
                     expandedIds: $expandedFolderIds,
-                    renamingFolderId: $renamingFolderId,
-                    renameText: $renameText,
-                    isRenameFocused: $isRenameFocused,
                     onDeleteFolder: { onDeleteFolder?($0) },
                     onDropItems: { ids, fid in sendViewModel.dropItems(ids, onFolder: fid) },
-                    onRenameFolder: { id, name in onRenameFolder?(id, name) }
+                    onRenameFolder: { beginRename(.folder($0)) }
                 )
             }
             if folders.isEmpty && !isCreatingFolder {
@@ -256,12 +262,8 @@ struct SidebarView: View {
                     creatingCollectionInOrg: $creatingCollectionInOrg,
                     newCollectionName: $newCollectionName,
                     isNewCollectionFocused: $isNewCollectionFocused,
-                    renamingCollectionId: $renamingCollectionId,
-                    renamingCollectionOrgId: $renamingCollectionOrgId,
-                    collectionRenameText: $collectionRenameText,
-                    isCollectionRenameFocused: $isCollectionRenameFocused,
                     onCreateCollection: { name in onCreateCollection?(name, org.id) },
-                    onRenameCollection: { colId, name in onRenameCollection?(colId, org.id, name) },
+                    onRenameCollection: { beginRename(.collection($0)) },
                     onDeleteCollection: { col in
                         collectionToDelete = col
                         showDeleteCollectionAlert = true
@@ -310,25 +312,19 @@ struct SidebarView: View {
                                   collections: collections, readOnly: readOnly)
     }
 
-    /// The menu-bar twin of the row's Rename: the same inline field, on the selected row. The
-    /// section (and organization) opens first so the field is on screen.
+    private func beginRename(_ target: SidebarRename) {
+        guard !readOnly else { return }
+        renameText = target.initialName
+        renameTarget = target
+    }
+
     private func beginRenameOfSelection() {
         guard let target = editTarget, target.canRename else { return }
         switch target.kind {
         case .folder:
-            guard let folder = folders.first(where: { $0.id == target.id }) else { return }
-            collapsed.remove(.folders)
-            renameText = folder.name.split(separator: "/").last.map(String.init) ?? folder.name
-            renamingFolderId = folder.id
-            isRenameFocused = true
+            if let folder = folders.first(where: { $0.id == target.id }) { beginRename(.folder(folder)) }
         case .collection:
-            guard let collection = collections.first(where: { $0.id == target.id }) else { return }
-            collapsed.remove(.organizations)
-            expandedOrgIds.insert(collection.organizationId)
-            collectionRenameText = collection.name
-            renamingCollectionId = collection.id
-            renamingCollectionOrgId = collection.organizationId
-            isCollectionRenameFocused = true
+            if let col = collections.first(where: { $0.id == target.id }) { beginRename(.collection(col)) }
         }
     }
 
@@ -369,13 +365,10 @@ private struct FolderTreeRow: View {
     let node: FolderTreeNode
     let itemCounts: [SidebarSelection: Int]
     @Binding var expandedIds: Set<String>
-    @Binding var renamingFolderId: String?
-    @Binding var renameText: String
-    @FocusState.Binding var isRenameFocused: Bool
     var onDeleteFolder: (Folder) -> Void
     /// Drag payloads and the folder ID; false refuses the drop (see `VaultBrowserViewModel.dropItems`).
     var onDropItems: ([String], String) -> Bool
-    var onRenameFolder: ((String, String) -> Void)?
+    var onRenameFolder: (Folder) -> Void
 
     var body: some View {
         if node.hasChildren {
@@ -391,9 +384,6 @@ private struct FolderTreeRow: View {
                         node: child,
                         itemCounts: itemCounts,
                         expandedIds: $expandedIds,
-                        renamingFolderId: $renamingFolderId,
-                        renameText: $renameText,
-                        isRenameFocused: $isRenameFocused,
                         onDeleteFolder: onDeleteFolder,
                         onDropItems: onDropItems,
                         onRenameFolder: onRenameFolder
@@ -409,37 +399,13 @@ private struct FolderTreeRow: View {
 
     @ViewBuilder
     private var nodeLabel: some View {
-        if let folder = node.folder, renamingFolderId == folder.id {
-            TextField("Folder name", text: $renameText).onSubmit {
-                let trimmed = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
-                renamingFolderId = nil
-                isRenameFocused = false
-                guard !trimmed.isEmpty else { return }
-                let parts = folder.name.split(separator: "/").map(String.init)
-                let newName = parts.count > 1
-                    ? parts.dropLast().joined(separator: "/") + "/" + trimmed
-                    : trimmed
-                guard newName != folder.name else { return }
-                onRenameFolder?(folder.id, newName)
-            }
-            .focused($isRenameFocused)
-            .tag(SidebarSelection.folder(folder.id))
-            .help("Nest a folder by adding the parent folder's name followed by a /. Example: Social/Forums")
-            .onExitCommand {
-                renamingFolderId = nil
-                isRenameFocused = false
-            }
-        } else if let folder = node.folder {
+        if let folder = node.folder {
             // Real folder — selectable, droppable
             FolderRowLabel(
                 folder: folder,
                 displayName: node.name,
                 count: itemCounts[.folder(folder.id)] ?? 0,
-                onRename: {
-                    renameText = node.name
-                    renamingFolderId = folder.id
-                    isRenameFocused = true
-                },
+                onRename: { onRenameFolder(folder) },
                 onDelete: { onDeleteFolder(folder) },
                 onDrop: { ids in onDropItems(ids, folder.id) }
             )
@@ -524,14 +490,9 @@ private struct OrgDisclosureRow: View {
     @Binding var newCollectionName: String
     @FocusState.Binding var isNewCollectionFocused: Bool
 
-    // Inline collection rename state
-    @Binding var renamingCollectionId: String?
-    @Binding var renamingCollectionOrgId: String?
-    @Binding var collectionRenameText: String
-    @FocusState.Binding var isCollectionRenameFocused: Bool
 
     var onCreateCollection: (String) -> Void
-    var onRenameCollection: (String, String) -> Void   // (collectionId, newName)
+    var onRenameCollection: (OrgCollection) -> Void
     var onDeleteCollection: (OrgCollection) -> Void
 
     var body: some View {
@@ -554,10 +515,6 @@ private struct OrgDisclosureRow: View {
                     node: node,
                     org: org,
                     itemCounts: itemCounts,
-                    renamingCollectionId: $renamingCollectionId,
-                    renamingCollectionOrgId: $renamingCollectionOrgId,
-                    collectionRenameText: $collectionRenameText,
-                    isCollectionRenameFocused: $isCollectionRenameFocused,
                     onRenameCollection: onRenameCollection,
                     onDeleteCollection: onDeleteCollection
                 )
@@ -569,25 +526,27 @@ private struct OrgDisclosureRow: View {
                     .selectionDisabled()
             }
         } label: {
-            orgHeader
-        }
-        .tag(SidebarSelection.organization(org.id))
-        .contextMenu {
             if org.canCreateCollections {
-                Button("New Collection…") {
-                    newCollectionName = ""
-                    creatingCollectionInOrg = org.id
-                    isExpanded = true
-                    isNewCollectionFocused = true
+                SidebarActionRow(actionsLabel: "Actions for \(org.name)", selectionTag: .organization(org.id)) {
+                    orgHeader
+                } actions: {
+                    Button("New Collection…", systemImage: "plus") {
+                        newCollectionName = ""
+                        creatingCollectionInOrg = org.id
+                        isExpanded = true
+                        isNewCollectionFocused = true
+                    }
+                    .vaultMutationControl()
                 }
-                .vaultMutationControl()
+            } else {
+                orgHeader
             }
         }
     }
 
-    @ViewBuilder
     private var orgHeader: some View {
         SidebarLabel(org.name, systemImage: "building.2")
+            .tag(SidebarSelection.organization(org.id))
     }
 
     private func commitCreate() {
@@ -607,11 +566,7 @@ private struct CollectionTreeRow: View {
     let node: CollectionTreeNode
     let org: Organization
     let itemCounts: [SidebarSelection: Int]
-    @Binding var renamingCollectionId: String?
-    @Binding var renamingCollectionOrgId: String?
-    @Binding var collectionRenameText: String
-    @FocusState.Binding var isCollectionRenameFocused: Bool
-    var onRenameCollection: (String, String) -> Void   // (collectionId, newName)
+    var onRenameCollection: (OrgCollection) -> Void
     var onDeleteCollection: (OrgCollection) -> Void
 
     @State private var isExpanded = false
@@ -624,10 +579,6 @@ private struct CollectionTreeRow: View {
                         node: child,
                         org: org,
                         itemCounts: itemCounts,
-                        renamingCollectionId: $renamingCollectionId,
-                        renamingCollectionOrgId: $renamingCollectionOrgId,
-                        collectionRenameText: $collectionRenameText,
-                        isCollectionRenameFocused: $isCollectionRenameFocused,
                         onRenameCollection: onRenameCollection,
                         onDeleteCollection: onDeleteCollection
                     )
@@ -642,24 +593,7 @@ private struct CollectionTreeRow: View {
 
     @ViewBuilder
     private var nodeLabel: some View {
-        if let col = node.collection,
-           renamingCollectionId == col.id && renamingCollectionOrgId == col.organizationId {
-            TextField("Collection name", text: $collectionRenameText).onSubmit {
-                let trimmed = collectionRenameText.trimmingCharacters(in: .whitespacesAndNewlines)
-                renamingCollectionId    = nil
-                renamingCollectionOrgId = nil
-                isCollectionRenameFocused = false
-                guard !trimmed.isEmpty, trimmed != col.name else { return }
-                onRenameCollection(col.id, trimmed)
-            }
-            .focused($isCollectionRenameFocused)
-            .tag(SidebarSelection.collection(col.id))
-            .onExitCommand {
-                renamingCollectionId    = nil
-                renamingCollectionOrgId = nil
-                isCollectionRenameFocused = false
-            }
-        } else if let col = node.collection {
+        if let col = node.collection {
             // Per collection, not per organization: a member may manage one collection and only
             // read the next (Bitwarden `manage`). A collection with no action gets no "…".
             if org.canEdit(col) || org.canDelete(col) {
@@ -689,10 +623,7 @@ extension CollectionTreeRow {
     fileprivate func collectionActions(_ col: OrgCollection) -> some View {
         if org.canEdit(col) {
             Button("Rename…", systemImage: "pencil") {
-                collectionRenameText    = col.name
-                renamingCollectionId    = col.id
-                renamingCollectionOrgId = col.organizationId
-                isCollectionRenameFocused = true
+                onRenameCollection(col)
             }
             .vaultMutationControl()
         }

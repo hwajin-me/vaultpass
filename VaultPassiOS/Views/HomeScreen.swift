@@ -12,13 +12,12 @@ struct HomeScreen: View {
     @State private var expandedTags: Set<String> = []
     @State private var showsMoreCategories = false
 
-    private enum NamePrompt { case newFolder, folder(Folder), newCollection(Organization), collection(OrgCollection)
+    private enum NamePrompt { case newFolder, newCollection(Organization), rename(SidebarRename)
         var title: String {
             switch self {
             case .newFolder: "New Folder"
-            case .folder: "Rename Folder"
+            case .rename(let target): target.title
             case .newCollection: "New Collection"
-            case .collection: "Rename Collection"
             }
         }
     }
@@ -56,6 +55,7 @@ struct HomeScreen: View {
                presenting: namePrompt) { prompt in
             TextField("Name", text: $name)
             Button("Save") { save(prompt) }
+                .disabled(vault.isReadOnly || validName(prompt) == nil)
             Button("Cancel", role: .cancel) {}
         } message: { prompt in
             if case .newFolder = prompt { Text("Use / to nest a folder, for example Social/Forums.") }
@@ -135,12 +135,14 @@ struct HomeScreen: View {
     private var folders: some View {
         Section {
             ForEach(vault.folders) { folder in
-                CategoryRow(title: folder.name, symbol: ItemArrangement.shared.folderSymbol(folder.id), selection: .folder(folder.id), count: count(.folder(folder.id)))
-                    .contextMenu {
-                        Button("Rename…", systemImage: "pencil") { ask(.folder(folder), initial: folder.name) }.disabled(vault.isReadOnly)
-                        Button("Change Icon…", systemImage: "square.grid.2x2") { iconFolder = folder }
-                        Button("Delete…", systemImage: "trash", role: .destructive) { deleting = .folder(folder) }.disabled(vault.isReadOnly)
-                    }
+                managedRow(title: folder.name, symbol: ItemArrangement.shared.folderSymbol(folder.id),
+                           selection: .folder(folder.id)) {
+                    Button("Rename…", systemImage: "pencil") { ask(.rename(.folder(folder))) }
+                        .disabled(vault.isReadOnly)
+                    Button("Change Icon…", systemImage: "square.grid.2x2") { iconFolder = folder }
+                    Button("Delete…", systemImage: "trash", role: .destructive) { deleting = .folder(folder) }
+                        .disabled(vault.isReadOnly)
+                }
             }
             Button("New Folder", systemImage: "folder.badge.plus") { ask(.newFolder) }.disabled(vault.isReadOnly)
         } header: { Text("Folders") }
@@ -151,13 +153,12 @@ struct HomeScreen: View {
             CategoryRow(title: "All of \(organization.name)", symbol: "building.2", selection: .organization(organization.id),
                         count: count(.organization(organization.id)))
             ForEach(vault.homeCollections[organization.id] ?? []) { collection in
-                CategoryRow(title: collection.name, symbol: "tray.full", selection: .collection(collection.id), count: count(.collection(collection.id)))
-                    .contextMenu {
-                        Button("Rename…", systemImage: "pencil") { ask(.collection(collection), initial: collection.name) }
-                            .disabled(vault.isReadOnly || !organization.canEdit(collection))
-                        Button("Delete…", systemImage: "trash", role: .destructive) { deleting = .collection(collection) }
-                            .disabled(vault.isReadOnly || !organization.canDelete(collection))
-                    }
+                managedRow(title: collection.name, symbol: "tray.full", selection: .collection(collection.id)) {
+                    Button("Rename…", systemImage: "pencil") { ask(.rename(.collection(collection))) }
+                        .disabled(vault.isReadOnly || !organization.canEdit(collection))
+                    Button("Delete…", systemImage: "trash", role: .destructive) { deleting = .collection(collection) }
+                        .disabled(vault.isReadOnly || !organization.canDelete(collection))
+                }
             }
             if organization.canCreateCollections {
                 Button("New Collection", systemImage: "plus") { ask(.newCollection(organization)) }.disabled(vault.isReadOnly)
@@ -178,16 +179,40 @@ struct HomeScreen: View {
 
     private func count(_ selection: SidebarSelection) -> Int { vault.itemCounts[selection] ?? 0 }
 
-    private func ask(_ prompt: NamePrompt, initial: String = "") { name = initial; namePrompt = prompt }
+    private func managedRow<Actions: View>(title: String, symbol: String, selection: SidebarSelection,
+                                           @ViewBuilder actions: () -> Actions) -> some View {
+        HStack {
+            CategoryRow(title: title, symbol: symbol, selection: selection, count: count(selection))
+                .contextMenu(menuItems: actions)
+            Menu(content: actions) {
+                Image(systemName: "ellipsis.circle")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Actions for \(title)")
+        }
+    }
+
+    private func ask(_ prompt: NamePrompt) {
+        if case .rename(let target) = prompt { name = target.initialName } else { name = "" }
+        namePrompt = prompt
+    }
+
+    private func validName(_ prompt: NamePrompt) -> String? {
+        if case .rename(let target) = prompt { return target.validated(name) }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
 
     private func save(_ prompt: NamePrompt) {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
+        guard let name = validName(prompt) else { return }
         switch prompt {
         case .newFolder: vault.createFolder(name: name)
-        case .folder(let folder): vault.renameFolder(id: folder.id, name: name)
+        case .rename(.folder(let folder)): vault.renameFolder(id: folder.id, name: name)
         case .newCollection(let organization): vault.createCollection(name: name, organizationId: organization.id)
-        case .collection(let collection): vault.renameCollection(id: collection.id, organizationId: collection.organizationId, name: name)
+        case .rename(.collection(let collection)):
+            vault.renameCollection(id: collection.id, organizationId: collection.organizationId, name: name)
         }
     }
 }

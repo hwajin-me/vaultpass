@@ -6,6 +6,18 @@ import SwiftUI
 final class SidebarPolishTests: XCTestCase {
 
     #if os(macOS)
+    func testRenameUsesCurrentPathAndRejectsEmptyOrUnchangedNames() {
+        let folder = SidebarRename.folder(Folder(id: "f", name: "Work/Old"))
+        let collection = SidebarRename.collection(OrgCollection(id: "c", organizationId: "o", name: "Team/Old"))
+        XCTAssertEqual(folder.initialName, "Work/Old")
+        XCTAssertEqual(collection.initialName, "Team/Old")
+        XCTAssertEqual(folder.validated(" Work/New "), "Work/New")
+        XCTAssertEqual(collection.validated("Team/New"), "Team/New")
+        XCTAssertNil(folder.validated("  "))
+        XCTAssertNil(collection.validated(" Team/Old "))
+        XCTAssertNil(collection.validated("///"))
+    }
+
     func testSidebarRowsKeepOneHeightAcrossSymbolsAndPlaceholders() {
         for size in [SidebarRowSize.small, .medium, .large] {
             func height(_ view: some View) -> CGFloat {

@@ -440,3 +440,29 @@ nonisolated struct SidebarEditTarget: Equatable {
         }
     }
 }
+
+/// Keep the original target while a rename prompt is open, even if selection changes.
+enum SidebarRename {
+    case folder(Folder)
+    case collection(OrgCollection)
+
+    var initialName: String {
+        switch self {
+        case .folder(let folder): folder.name
+        case .collection(let collection): collection.name
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .folder: "Rename Folder"
+        case .collection: "Rename Collection"
+        }
+    }
+
+    func validated(_ draft: String) -> String? {
+        let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name != initialName, name.contains(where: { $0 != "/" && !$0.isWhitespace }) else { return nil }
+        return name
+    }
+}

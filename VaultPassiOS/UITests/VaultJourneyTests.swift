@@ -766,6 +766,49 @@ final class VaultJourneyTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Set Up Verification Code"].waitForNonExistence(timeout: 5), "Closed without a crash")
     }
 
+    func testCollectionActionsOfferRenameAndConfirmDeletion() {
+        launch("--ui-test-vault", "--ui-test-collection")
+        let actions = app.buttons["Actions for Design"].firstMatch
+        if !actions.waitForExistence(timeout: 5) || !actions.isHittable { app.swipeUp() }
+        expect(actions, "Visible collection actions")
+        actions.tap()
+        app.buttons["Rename…"].firstMatch.tap()
+        let prompt = app.alerts["Rename Collection"]
+        expect(prompt, "Rename collection")
+        XCTAssertEqual(prompt.textFields.firstMatch.value as? String, "Design")
+        let field = prompt.textFields.firstMatch
+        field.tap()
+        field.typeText(" Updated")
+        XCTAssertTrue(prompt.buttons["Save"].isEnabled)
+        XCTAssertTrue((field.value as? String)?.contains("Updated") == true)
+        prompt.buttons["Cancel"].tap()
+        app.staticTexts["Design"].firstMatch.press(forDuration: 1)
+        app.buttons["Delete…"].firstMatch.tap()
+        let confirmation = app.alerts["Delete Collection?"]
+        expect(confirmation, "Confirm collection deletion")
+        confirmation.buttons["Cancel"].tap()
+        expect(actions, "Cancel retains the collection")
+    }
+
+    func testFolderActionsOpenRenameWithCurrentName() {
+        launch("--ui-test-vault", "--ui-test-sign-in-link")
+        let actions = app.buttons["Actions for Work"].firstMatch
+        if !actions.waitForExistence(timeout: 5) || !actions.isHittable { app.swipeUp() }
+        expect(actions, "Visible folder actions")
+        actions.tap()
+        app.buttons["Rename…"].firstMatch.tap()
+        let prompt = app.alerts["Rename Folder"]
+        expect(prompt, "Rename folder")
+        XCTAssertEqual(prompt.textFields.firstMatch.value as? String, "Work")
+        let field = prompt.textFields.firstMatch
+        field.tap()
+        field.typeText(" Updated")
+        XCTAssertTrue(prompt.buttons["Save"].isEnabled)
+        XCTAssertTrue((field.value as? String)?.contains("Updated") == true)
+        prompt.buttons["Cancel"].tap()
+        expect(actions, "Cancel retains the folder")
+    }
+
     func testLinkedSignInLayoutFolderIconAndNeverLock() {
         launch("--ui-test-vault", "--ui-test-sign-in-link")
         let work = app.staticTexts["Work"].firstMatch
