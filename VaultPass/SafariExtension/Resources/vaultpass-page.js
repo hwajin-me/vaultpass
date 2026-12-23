@@ -440,7 +440,9 @@
             // New hosts, and custom elements that may become one, join the tree's lists here.
             let budget = left.has(root) ? left.get(root) : ADDED;
             const hosts = known.hosts.length;
-            let selects = selected(node);
+            // A removed field already forces a full selection below. Still visit
+            // every added element for shadow hosts and the traversal budget.
+            let selects = dirty.has(root) || selected(node);
             addHost(known, node);
             const all = node.getElementsByTagName('*');   // Live and lazy: stops with the budget.
             for (let i = 0, el; (el = all[i]); i++) {
