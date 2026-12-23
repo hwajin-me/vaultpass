@@ -51,6 +51,12 @@ jobs:
           )
           timing=(
             VaultPassTests/SafariPerformanceTests
+            VaultPassTests/SafariPageScriptTests/testHugePageWithShadowRootsIsReadWholeAndCached
+            VaultPassTests/VaultSearchIndexTests/testFiveThousandItemsWithLongNotes
+            VaultPassTests/TOTPCodesViewModelTests/test_refreshPass_for100Seeds_isUnder50ms
+            VaultPassTests/SafariFormCorpusTests/testTypicalPageIsReadAndUnderstoodIn30Milliseconds
+            VaultPassTests/SafariFormCorpusTests/testPageOfThreeThousandElementsIsReadAndUnderstoodIn100Milliseconds
+            VaultPassTests/SecurityCheckAnalyzerTests/testFiveThousandItemsInOnePass
             VaultPassTests/SafariPageScriptTests/testReplacedSubtreeIsFollowedCheaplyAndExactly
             VaultPassTests/SafariPageScriptTests/testSnapshotOfALargePageIsFastAndBounded
           )
