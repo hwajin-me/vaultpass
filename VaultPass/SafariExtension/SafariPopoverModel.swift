@@ -47,7 +47,7 @@ final class SafariPopoverModel {
         var channel: any SafariFrameChannel
         var app = SafariAppClient()
         var openApp: @MainActor () -> Void = {}
-        var openExtensionSettings: @MainActor () -> Void = {}
+        var launchSettingsHost: @MainActor () async -> Bool = { false }
         var dismiss: @MainActor () -> Void = {}
         /// Called with the item id after a login was filled (not in private windows); the
         /// extension passes `LoginUsage.record`, so the shared "last used" order learns from it.
@@ -142,6 +142,7 @@ final class SafariPopoverModel {
     struct Notice: Equatable {
         let text: String
         let isError: Bool
+        var title: String? = nil
     }
 
     private(set) var phase: Phase = .loading
@@ -586,7 +587,12 @@ final class SafariPopoverModel {
         remember(listedRows, origin: origin, kind: kind)
         placeholderCount = min(max(rows.count, 1), Self.maxPlaceholders)
         if rows.isEmpty {
-            notice = Notice(text: emptyText(listed), isError: false)
+            if listed.kind == .login, listed.frameOrigin == origin {
+                notice = Notice(text: "Save a login from this page or add this site to an existing login in VaultPass.",
+                                isError: false, title: "No saved logins")
+            } else {
+                notice = Notice(text: emptyText(listed), isError: false)
+            }
         } else if rows.first?.badge == Self.suggestedBadge {
             notice = Notice(text: "Suggested: the account you chose to sign in with.", isError: false)
         }
@@ -1195,8 +1201,10 @@ final class SafariPopoverModel {
         let action = request["action"]?.string
         if action == "state" { return ["status": .string("ok"), "enabled": .bool(enabled)] }
         if action == "unlock" {
-            dependencies.openApp()
-            return ["status": .string("ok")]
+            guard enabled else { return ["status": .string("off")] }
+            let status = request["openApp"]?.bool == true ? nil : await unlockStatus()
+            if status != "ok" && status != "pending" { dependencies.openApp() }
+            return ["status": .string(status == "ok" ? "ok" : "pending")]
         }
         guard enabled else { return ["status": .string("off")] }
         switch action {
@@ -1749,13 +1757,57 @@ final class SafariPopoverModel {
         }
     }
 
+    private func unlockStatus() async -> String? {
+        let reply = try? await dependencies.app.request(["action": .string("requestUnlock")])
+        return reply?["status"]?.string
+    }
+
+    func requestUnlock() async {
+        guard isShown, phase == .locked else { return }
+        let current = session
+        let status = await unlockStatus()
+        guard !Task.isCancelled, current == session, isShown, phase == .locked else { return }
+        if status != "pending" && status != "ok" { dependencies.openApp() }
+        // A user action starts a new retry window even after the original one expired.
+        retryUntil = ContinuousClock.now + dependencies.retryLimit
+        await refresh()
+    }
+
     func openVaultPass() {
         dependencies.openApp()
         retryUntil = ContinuousClock.now + dependencies.retryLimit
         scheduleRetry()
     }
 
-    func openExtensionSettings() { dependencies.openExtensionSettings() }
+    func openExtensionSettings() async {
+        guard isShown, phase == .noAccess, !busy else { return }
+        let current = session
+        busy = true
+        notice = nil
+        defer { if current == session { busy = false } }
+        // Only retry a missing connection. A lost reply may mean Safari already opened.
+        for attempt in 0...8 {
+            guard current == session, isShown, phase == .noAccess, !Task.isCancelled else { return }
+            do {
+                let reply = try await dependencies.app.request(["action": .string("openExtensionSettings")])
+                guard current == session, isShown, phase == .noAccess, !Task.isCancelled else { return }
+                if reply["status"]?.string == "ok" {
+                    dependencies.dismiss()
+                    return
+                }
+                break
+            } catch SafariFillError.unavailable {
+                if attempt == 0 {
+                    guard await dependencies.launchSettingsHost() else { break }
+                }
+                try? await Task.sleep(for: .milliseconds(250))
+            } catch { break }
+        }
+        guard current == session, isShown, phase == .noAccess, !Task.isCancelled else { return }
+        let text = "Couldn’t open settings. Go to Safari → Settings → Extensions and select VaultPass Safari AutoFill."
+        notice = Notice(text: text, isError: true)
+        announcement = text
+    }
 
     /// "Reload Page" in the reload-required state. That page has no VaultPass script (it was open
     /// before access was granted), so no message can reach it; Safari's own reload can, and the

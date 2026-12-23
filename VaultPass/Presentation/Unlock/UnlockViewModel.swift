@@ -49,6 +49,31 @@ final class UnlockViewModel: ObservableObject {
     /// Bumped whenever a Touch ID attempt is superseded; a result from an older attempt is
     /// never allowed to change the screen or start a sync.
     private var biometricAttempt = 0
+    private var waitingForEmbeddedTouch = false
+    private var safariRequested = false
+    // Kept separate from the context paired with the app's LAAuthenticationView.
+    private var safariContext: LAContext?
+
+    /// Safari cannot display the app window's embedded sensor. End only a waiting
+    /// embedded evaluation and let its completion serialize the system prompt.
+    func requestSafariUnlock() -> Bool {
+        guard !invalidated, !unlockInProgress, flowState == .unlock,
+              !lastBiometricInvalidated, biometricUnlockAvailable else { return false }
+        if waitingForEmbeddedTouch {
+            safariRequested = true
+            biometricContext.invalidate()
+        } else if biometricTask == nil {
+            let prompt = LAContext()
+            safariContext = prompt
+            startBiometricAttempt(embedded: false, safari: true) { [auth, embeddedBiometric] _ in
+                if let embeddedBiometric {
+                    return try await embeddedBiometric.unlockWithBiometrics(context: prompt)
+                }
+                return try await auth.unlockWithBiometrics()
+            }
+        }
+        return true
+    }
     private var invalidated = false
     private var refreshTask: Task<SyncResult, Error>?
     private var unlockTask: Task<Void, Never>?
@@ -66,6 +91,7 @@ final class UnlockViewModel: ObservableObject {
         sessionTask?.cancel()
         // Ends a Touch ID evaluation that is still waiting for a finger.
         biometricContext.invalidate()
+        safariContext?.invalidate()
         password = ""
     }
 
@@ -157,9 +183,13 @@ final class UnlockViewModel: ObservableObject {
         // Supersede the waiting Touch ID prompt: invalidating its context ends the
         // evaluation, and the bumped attempt stops its result from opening the session.
         biometricAttempt += 1
+        waitingForEmbeddedTouch = false
+        safariRequested = false
         let pendingBiometric = biometricTask
         biometricTask = nil
         biometricContext.invalidate()
+        safariContext?.invalidate()
+        safariContext = nil
 
         unlockTask = Task {
             defer { passwordData.wipe() }
@@ -253,6 +283,7 @@ final class UnlockViewModel: ObservableObject {
     /// nothing tried again, so a correctly set up Touch ID seemed to be off.
     func resumeBiometrics() {
         guard !invalidated, !unlockInProgress, flowState == .unlock, embeddedBiometric != nil else { return }
+        guard safariContext == nil else { return }
         if biometricTask == nil {
             rearmBiometrics()
         } else {
@@ -302,13 +333,17 @@ final class UnlockViewModel: ObservableObject {
     private func startBiometricAttempt(
         embedded: Bool,
         automatic: Bool = false,
+        safari: Bool = false,
         _ evaluate: @escaping @MainActor (LAContext) async throws -> Account
     ) {
         guard !invalidated, !unlockInProgress, biometricTask == nil else { return }
+        waitingForEmbeddedTouch = embedded
+        safariRequested = false
         biometricAttempt += 1
         let attempt = biometricAttempt
         let context = biometricContext
         biometricTask = Task {
+            defer { if safari && attempt == biometricAttempt { safariContext = nil } }
             do {
                 _ = try await evaluate(context)
                 lastBiometricInvalidated = false
@@ -319,6 +354,7 @@ final class UnlockViewModel: ObservableObject {
                 }
                 // Superseded by password entry: hand the loaded keys over to it.
                 guard attempt == biometricAttempt else { return true }
+                waitingForEmbeddedTouch = false
                 biometricTask = nil
                 unlockInProgress = true
                 errorMessage = nil
@@ -329,7 +365,14 @@ final class UnlockViewModel: ObservableObject {
                 return false
             } catch {
                 guard !invalidated, attempt == biometricAttempt else { return false }
+                waitingForEmbeddedTouch = false
                 biometricTask = nil
+                if embedded && safariRequested {
+                    safariRequested = false
+                    let cancelled = (error as? LAError)?.code == .appCancel ||
+                        ((error as NSError).domain == NSOSStatusErrorDomain && (error as NSError).code == Int(errSecUserCanceled))
+                    if cancelled && requestSafariUnlock() { return false }
+                }
                 if automatic {
                     logger.error("Opening without a prompt failed: \(error.localizedDescription, privacy: .public)")
                     automaticUnlockFailed = true
@@ -337,7 +380,8 @@ final class UnlockViewModel: ObservableObject {
                     if embeddedBiometric != nil { rearmBiometrics() } else { triggerBiometricUnlockIfAvailable() }
                     return false
                 }
-                handleBiometricFailure(error, embedded: embedded)
+                // A cancelled Safari prompt must never spawn another modal.
+                handleBiometricFailure(error, embedded: embedded || safari)
                 return false
             }
         }

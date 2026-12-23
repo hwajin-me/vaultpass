@@ -1,5 +1,7 @@
 import Foundation
 import AuthenticationServices
+import LocalAuthentication
+import Security
 import os
 
 /// Reads only authenticated ciphertext from the shared cache. There is deliberately
@@ -736,6 +738,36 @@ nonisolated struct SilentAutoFillClock: Sendable {
 }
 
 nonisolated enum OfflineCredentialError: Error, Equatable { case unavailable, incompleteVault, noVaultOnDevice, sessionExpired }
+
+/// A verification prompt belongs to the extension, independent of the app lock.
+nonisolated enum AutoFillUnlockFailure {
+    static func message(for error: Error, biometric: Bool) -> String? {
+        let ns = error as NSError
+        if error is CancellationError || (ns.domain == NSOSStatusErrorDomain && ns.code == Int(errSecUserCanceled)) {
+            return nil
+        }
+        if let failure = error as? LAError {
+            switch failure.code {
+            case .userCancel, .appCancel, .systemCancel, .userFallback: return nil
+            case .biometryLockout: return "Biometrics are locked out. Enter your master password to use AutoFill."
+            case .biometryNotEnrolled, .biometryNotAvailable:
+                return "Biometrics are unavailable. Use your master password."
+            default: break
+            }
+        }
+        switch error {
+        case OfflineCredentialError.noVaultOnDevice, OfflineCredentialError.incompleteVault:
+            return "AutoFill needs a local copy of your vault. Open VaultPass and sync, then try again."
+        case OfflineCredentialError.sessionExpired:
+            return "Your AutoFill session expired. Verify again to continue."
+        case KeychainError.itemNotFound where biometric:
+            return "AutoFill could not find the saved key. Use your master password or check biometric settings in VaultPass."
+        default:
+            return biometric ? "AutoFill couldn’t verify you. Try again or use your master password."
+                : "AutoFill couldn’t open your vault. Check your master password and try again."
+        }
+    }
+}
 
 nonisolated enum OfflinePasskeyResult: Sendable {
     case registration(PasskeyRegistration)

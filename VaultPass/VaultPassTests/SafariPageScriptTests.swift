@@ -577,6 +577,36 @@ final class SafariPageScriptTests: XCTestCase {
         XCTAssertEqual(hidden, "true", "The page sees a host without a readable shadow root")
     }
 
+    private func requestInlineUnlock() async throws {
+        try await load(Self.loginForm, onScreen: true)
+        try await focus("u")
+        try await answerInline("{status: 'ok', enabled: true}")
+        try await inlineKey("u", "ArrowDown", alt: true)
+        try await answerInline("{status: 'locked'}")
+        try await settle()
+        try await menuKey("Enter")
+        try await assertAccepted()
+        let sent = try await inlineActions()
+        XCTAssertEqual(sent.last, "unlock")
+    }
+
+    func testInlineUnlockRefreshesWithoutWindowFocus() async throws {
+        try await requestInlineUnlock()
+        try await answerInline("{status: 'changed'}")
+        let sent = try await inlineActions()
+        XCTAssertEqual(Array(sent.suffix(2)), ["unlock", "list"])
+        XCTAssertFalse(sent.contains("fill"))
+    }
+
+    func testInlineUnlockDoesNotReopenOnAnotherField() async throws {
+        try await requestInlineUnlock()
+        try await focus("p")
+        try await answerInline("{status: 'changed'}")
+        let sent = try await inlineActions()
+        XCTAssertEqual(sent.filter { $0 == "list" }.count, 1)
+        XCTAssertFalse(sent.contains("fill"))
+    }
+
     func testInlineMenuShowsNamesAndUserNamesButNoPassword() async throws {
         try await load(Self.loginForm, onScreen: true)
         try await focus("u")

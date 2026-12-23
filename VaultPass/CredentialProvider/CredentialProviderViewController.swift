@@ -21,7 +21,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     private lazy var model = CredentialPickerModel(vault: vault)
     private var mode = Mode.password
     private var passwordDraft: DraftVaultItem?
-    private var combinedRequest = false
+    private var allowsPasswordFallback = false
     private var requestToken = UUID()
     private var completing = false
     private var completed = false {
@@ -39,7 +39,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     override func loadView() {
         // The principal-class entry point has no storyboard or nib.
         #if os(macOS)
-        view = NSView(frame: NSRect(x: 0, y: 0, width: Spacing.pickerWidth, height: Spacing.pickerHeight))
+        view = NSView(frame: NSRect(x: 0, y: 0, width: Spacing.pickerWidth, height: Spacing.pickerMinHeight))
         #else
         view = UIView()
         #endif
@@ -71,14 +71,14 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     /// One controller may serve several requests; nothing from an earlier one carries over.
     private func begin(_ mode: Mode, services: [String], record: String? = nil,
                        parameters: ASPasskeyCredentialRequestParameters? = nil, request: ASPasskeyCredentialRequest? = nil,
-                       combined: Bool = false) {
+                       allowsPasswordFallback: Bool = false) {
         requestToken = UUID()
         completing = false
         passwordDraft = nil
         searchToRemember = nil
         self.mode = mode
         completed = false
-        combinedRequest = combined
+        self.allowsPasswordFallback = allowsPasswordFallback
         passkeyParameters = parameters
         passkeyRequest = request
         model.clear()
@@ -238,7 +238,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
                                         requestParameters: ASPasskeyCredentialRequestParameters) {
         begin(.passkeyAssertion,
               services: serviceIdentifiers.isEmpty ? ["https://" + requestParameters.relyingPartyIdentifier] : serviceIdentifiers.map(Self.service),
-              parameters: requestParameters, combined: !serviceIdentifiers.isEmpty)
+              parameters: requestParameters, allowsPasswordFallback: true)
         showPicker()
     }
 
@@ -410,8 +410,9 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         let passkeys = mode == .passkeyAssertion
         model.passkeyRP = passkeys ? (passkeyParameters?.relyingPartyIdentifier ?? identity?.relyingPartyIdentifier) : nil
         model.allowedPasskeys = passkeys ? (passkeyParameters?.allowedCredentials ?? identity.map { [$0.credentialID] } ?? []) : []
-        // A combined request lists passwords next to passkeys for the same service.
-        model.passwordsAllowed = passkeys && combinedRequest && !model.services.isEmpty
+        // The list callback supports passwords even when Safari supplies no service hints.
+        // In that case the relying party is the service used to rank password suggestions.
+        model.passwordsAllowed = passkeys && allowsPasswordFallback
         // Decrypt only this request's candidates; a registration needs every login for its
         // exclusion list.
         model.registersPasskey = mode == .passkeyRegistration
@@ -474,7 +475,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         #if os(macOS)
         controller.view.autoresizingMask = [.width, .height]
         view.addSubview(controller.view)
-        preferredContentSize = NSSize(width: Spacing.pickerWidth, height: Spacing.pickerHeight)
+        preferredContentSize = NSSize(width: Spacing.pickerWidth, height: Spacing.pickerMinHeight)
         #else
         controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(controller.view)
@@ -692,12 +693,20 @@ final class CredentialPickerModel {
         } catch {
             // No grant (not allowed, or VaultPass locked) is the expected path to the prompt.
             let logger = Logger(subsystem: "com.vaultpass", category: "CredentialProvider")
+            guard attempt == generation, !Task.isCancelled else { return }
             if method == .withoutVerification, error is CredentialVaultVerificationRequired {
-                logger.debug("Unlock without verification not available")
-            } else {
-                logger.error("Unlock failed: \(String(describing: type(of: error)), privacy: .public)")
+                logger.debug("AutoFill verification required for this request")
+                return
             }
-            if !automatic { self.error = "Unable to unlock. Open VaultPass and sync, or try your master password." }
+            guard let message = AutoFillUnlockFailure.message(for: error, biometric: method == .biometric) else {
+                logger.debug("AutoFill verification cancelled")
+                return
+            }
+            let ns = error as NSError
+            let stage = method == .biometric ? "biometric" : method == .password ? "password" : "grant"
+            let category = error is LAError ? "local-auth" : ns.domain == NSOSStatusErrorDomain ? "os-status" : String(describing: type(of: error))
+            logger.error("AutoFill failed: \(stage, privacy: .public) \(category, privacy: .public) code \(ns.code, privacy: .public)")
+            if !automatic { self.error = message }
         }
     }
     /// Discards decrypted entities on completion, cancellation and timeout. Swift
@@ -862,6 +871,32 @@ fileprivate struct CredentialPickerView: View {
                             Section("Other Logins") { ForEach(others) { loginRow($0) } }
                         }
                     }
+                    .overlay {
+                        if model.ranked.isEmpty {
+                            if model.search.isEmpty, let app = model.requestedApp {
+                                // Nothing saved for this app: name it, so its ID can be added to a login.
+                                ContentUnavailableView {
+                                    Label("No Logins for \(app.name ?? "This App")", systemImage: "app.badge")
+                                } description: {
+                                    Text("Search to choose any login. To have it offered here, add this app ID to the login in VaultPass: \(app.id)")
+                                        .textSelection(.enabled)
+                                } actions: {
+                                    Button("Copy App ID", systemImage: "doc.on.doc") { Self.copyAppID(app.id) }
+                                }
+                            } else if model.search.isEmpty, let site = model.passkeyRP, !model.registersPasskey {
+                                if model.passwordsAllowed {
+                                    emptyLogins("No Logins for \(site)", icon: "key",
+                                                message: "Search for a saved password or passkey.")
+                                } else {
+                                    emptyLogins("No Passkey for \(site)", icon: "person.badge.key",
+                                                message: "Add a passkey from this website’s account settings.")
+                                }
+                            } else {
+                                emptyLogins("No Matching Logins", icon: "key",
+                                            message: "Try another search or add a login in VaultPass.")
+                            }
+                        }
+                    }
                     #if os(iOS)
                     // At the top, where the eye already is: a bottom search bar left the sheet empty.
                     .searchable(text: $model.search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search logins")
@@ -870,17 +905,7 @@ fileprivate struct CredentialPickerView: View {
                     // `.searchable` puts its field: it never appeared. A field of its own instead.
                     .safeAreaInset(edge: .top, spacing: Spacing.none) {
                         VStack(alignment: .leading, spacing: Spacing.none) {
-                            TextField("Search logins", text: $model.search)
-                                .textFieldStyle(.roundedBorder)
-                                .onSubmit { model.rememberSearch() }
-                                // Typing starts at once; Escape in the field closes the sheet,
-                                // which the field would otherwise take for itself.
-                                .focused($searchFocused)
-                                .task { searchFocused = true }
-                                .onExitCommand(perform: cancel)
-                                .padding(.horizontal, Spacing.pageMargin)
-                                .padding(.vertical, Spacing.headerGap)
-                                .accessibilityLabel("Search logins")
+                            searchHeader
                             // The iOS sheet lists these as search suggestions; here a row of
                             // labels under the field, shown while it is empty.
                             if model.search.isEmpty && !model.recentSearches.isEmpty {
@@ -922,29 +947,6 @@ fileprivate struct CredentialPickerView: View {
                     }
                     .onSubmit(of: .search) { model.rememberSearch() }
                     #endif
-                    .overlay {
-                        if model.ranked.isEmpty {
-                            if model.search.isEmpty, let app = model.requestedApp {
-                                // Nothing saved for this app: name it, so its ID can be added to a login.
-                                ContentUnavailableView {
-                                    Label("No Logins for \(app.name ?? "This App")", systemImage: "app.badge")
-                                } description: {
-                                    Text("Search to choose any login. To have it offered here, add this app ID to the login in VaultPass: \(app.id)")
-                                        .textSelection(.enabled)
-                                } actions: {
-                                    Button("Copy App ID", systemImage: "doc.on.doc") { Self.copyAppID(app.id) }
-                                }
-                            } else if model.search.isEmpty, let site = model.passkeyRP, !model.registersPasskey {
-                                // Say which site asked: the stored passkey may belong to another
-                                // domain (a sign-in subdomain), which no browser lets it use here.
-                                ContentUnavailableView("No Passkey for \(site)", systemImage: "person.badge.key",
-                                                       description: Text("Search to sign in with a password instead, or add a passkey from this website's account settings."))
-                            } else {
-                                ContentUnavailableView("No Matching Logins", systemImage: "key",
-                                                       description: Text("Try another search or add a login in VaultPass."))
-                            }
-                        }
-                    }
                     .confirmationDialog(unmatched.map { "Fill “\($0.name)”?" } ?? "",
                                         isPresented: Binding(get: { unmatched != nil }, set: { if !$0 { unmatched = nil } }),
                                         titleVisibility: .visible, presenting: unmatched) { item in
@@ -955,7 +957,14 @@ fileprivate struct CredentialPickerView: View {
                              ?? "This login is not saved for this website. Fill it only if you trust this site.")
                     }
                 } else {
+                    #if os(macOS)
+                    ScrollView {
+                        unlockPanel
+                    }
+                    .defaultScrollAnchor(.center, for: .alignment)
+                    #else
                     unlockPanel
+                    #endif
                 }
             }
             .navigationTitle("VaultPass")
@@ -978,7 +987,8 @@ fileprivate struct CredentialPickerView: View {
                         .keyboardShortcut(.cancelAction)
                         .disabled(confirmation != nil && model.unlocked && model.busy)
                 }
-                .padding(Spacing.pageMargin)
+                .padding(.horizontal, Spacing.pageMargin)
+                .padding(.vertical, Spacing.itemRowGap)
                 .background(.bar)
                 .overlay(alignment: .top) { Divider() }
             }
@@ -992,6 +1002,72 @@ fileprivate struct CredentialPickerView: View {
         .onDisappear { model.clear() }
     }
 
+    @ViewBuilder private func emptyLogins(_ title: String, icon: String, message: String) -> some View {
+        #if os(macOS)
+        VStack(spacing: Spacing.itemRowGap) {
+            Image(systemName: icon)
+                .font(.title2)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(title).font(Typography.listTitle.weight(.semibold))
+            Text(message)
+                .font(Typography.listSubtitle)
+                .foregroundStyle(.secondary)
+        }
+        .multilineTextAlignment(.center)
+        .padding(Spacing.pageMargin)
+        .accessibilityElement(children: .combine)
+        #else
+        ContentUnavailableView(title, systemImage: icon, description: Text(message))
+        #endif
+    }
+
+    #if os(macOS)
+    @ViewBuilder private var searchHeader: some View {
+        HStack(spacing: Spacing.itemRowGap) {
+            VaultPassExtensionIcon()
+                .frame(width: Spacing.itemRowIconSize, height: Spacing.itemRowIconSize)
+                .accessibilityHidden(true)
+            Text("VaultPass").font(Typography.listTitle.weight(.semibold))
+            Spacer()
+            if let service = model.services.first, let host = URLComponents(string: service.contains("://") ? service : "https://" + service)?.host {
+                Text(host).font(Typography.listSubtitle).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+        }
+        .padding(.horizontal, Spacing.pageMargin)
+        .padding(.top, Spacing.itemRowGap)
+        HStack(spacing: Spacing.headerGap) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField("Search logins", text: $model.search)
+                .textFieldStyle(.plain)
+                .onSubmit { model.rememberSearch() }
+                // Typing starts at once; Escape in the field closes the sheet,
+                // which the field would otherwise take for itself.
+                .focused($searchFocused)
+                .task { searchFocused = true }
+                .onExitCommand(perform: cancel)
+                .accessibilityLabel("Search logins")
+            if !model.search.isEmpty {
+                Button {
+                    model.search = ""
+                    searchFocused = true
+                } label: { Image(systemName: "xmark.circle.fill") }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(Spacing.itemRowGap)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: ControlMetrics.cardCornerRadius))
+        .overlay {
+            RoundedRectangle(cornerRadius: ControlMetrics.cardCornerRadius)
+                .stroke(searchFocused ? Color.accentColor : Color.clear)
+        }
+        .padding(.horizontal, Spacing.pageMargin)
+        .padding(.vertical, Spacing.itemRowGap)
+    }
+    #endif
+
     private func loginRow(_ entry: LoginMatchRanking.Ranked) -> some View {
         let item = entry.item
         return Button {
@@ -999,10 +1075,11 @@ fileprivate struct CredentialPickerView: View {
             if entry.reason.isUnmatched { unmatched = item } else { fill(item, false) }
         } label: {
             HStack(spacing: Spacing.itemRowGap) {
-                Image(systemName: "key.fill")
+                Image(systemName: model.matchesPasskey(item) ? "person.badge.key.fill" : model.oneTimeCodes ? "timer" : "key.fill")
                     .font(Typography.listSubtitle)
                     .foregroundStyle(.tint)
                     .frame(width: Spacing.itemRowIconSize, height: Spacing.itemRowIconSize)
+                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: Spacing.headerGap))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: Spacing.itemRowTextGap) {
                     HStack(spacing: Spacing.headerGap) {
@@ -1015,28 +1092,55 @@ fileprivate struct CredentialPickerView: View {
                     Text(detail(entry)).font(Typography.listSubtitle).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: Spacing.none)
+                #if os(macOS)
+                Image(systemName: entry.reason.isUnmatched ? "exclamationmark.triangle" : "chevron.right")
+                    .foregroundStyle(.secondary).accessibilityHidden(true)
+                #endif
             }
+            .padding(.vertical, Spacing.compact)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(model.registersPasskey ? "Add passkey to" : "Fill") \(item.name)\(item.isFavorite ? ", favorite" : ""), \(detail(entry))")
     }
 
+    private var verificationGap: CGFloat {
+        #if os(macOS)
+        Spacing.itemRowGap
+        #else
+        Spacing.authCardGap
+        #endif
+    }
+
     /// Locked: Touch ID or Face ID first, asked for as the sheet opens; the master password
     /// only on request, after that prompt was dismissed or failed, or without biometrics.
     private var unlockPanel: some View {
-        VStack(spacing: Spacing.authCardGap) {
+        VStack(spacing: verificationGap) {
+            #if os(macOS)
+            HStack(spacing: Spacing.itemRowGap) {
+                VaultPassExtensionIcon().frame(width: Spacing.itemRowIconSize, height: Spacing.itemRowIconSize)
+                Text("Verify for AutoFill").font(Typography.sectionHeader)
+            }
+            #else
             Image(systemName: biometricsAvailable ? Self.biometrySymbol : "lock.fill")
                 .font(Typography.screenIcon)
                 .foregroundStyle(.tint)
                 .accessibilityHidden(true)
+            #endif
             VStack(spacing: Spacing.authHeaderGap) {
-                Text("Unlock VaultPass").font(Typography.screenHeading)
+                #if os(iOS)
+                Text("Verify for AutoFill").font(Typography.screenHeading)
+                #endif
                 Text(biometricsAvailable && !showsPassword
                      ? "Confirm with \(biometryName) to see your logins."
                      : "Enter your master password to see your logins.")
                     .font(Typography.screenBody)
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            if !model.silentKinds.isEmpty {
+                Text("AutoFill can ask for verification even when VaultPass is unlocked.")
+                    .font(Typography.listSubtitle).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
             if showsPassword || !biometricsAvailable {
@@ -1048,7 +1152,7 @@ fileprivate struct CredentialPickerView: View {
                     .onSubmit { unlock(biometric: false) }
                     .onAppear { passwordFocused = true }
                 Button { unlock(biometric: false) } label: {
-                    Text("Unlock").frame(maxWidth: .infinity)
+                    Text("Continue").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
@@ -1061,7 +1165,7 @@ fileprivate struct CredentialPickerView: View {
                 }
             } else {
                 Button { unlock(biometric: true) } label: {
-                    Label("Unlock with \(biometryName)", systemImage: Self.biometrySymbol).frame(maxWidth: .infinity)
+                    Label("Verify with \(biometryName)", systemImage: Self.biometrySymbol).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)

@@ -38,6 +38,17 @@ final class SafariInlineMenu {
     private let log = Logger(subsystem: "com.vaultpass", category: "safari-inline")
     private var admitted: [ContinuousClock.Instant] = []
 
+    // Only the page that requested authentication can receive this one-shot reply.
+    private var pendingUnlock: (id: String, page: SFSafariPage, deadline: ContinuousClock.Instant)?
+
+    func vaultChanged() {
+        guard let pending = pendingUnlock else { return }
+        pendingUnlock = nil
+        guard .now < pending.deadline else { return }
+        pending.page.dispatchMessageToScript(withName: SafariInlineMessage.answer,
+                                             userInfo: ["id": pending.id, "status": "changed"])
+    }
+
     /// The user's choice in VaultPass's settings, "Show VaultPass in form fields".
     var enabled: () -> Bool = { SafariInlineMenuPreference.isEnabled() }
 
@@ -82,7 +93,19 @@ final class SafariInlineMenu {
                 reply = await showPopover(in: tab) ? ["status": .string("popover")] : ["status": .string("failed")]
             }
         } else {
+            if info["action"]?.string == "unlock" && enabled() {
+                state.observeVaultSignal()
+                pendingUnlock = (id, page, .now + .seconds(60))
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(60))
+                    if self?.pendingUnlock?.id == id { self?.pendingUnlock = nil }
+                }
+            }
             reply = await state.model.inline(info, tab: tabID, enabled: enabled())
+            if pendingUnlock?.id == id {
+                if reply["status"]?.string == "pending" { return }
+                pendingUnlock = nil
+            }
             if info["action"]?.string == "state" { reply.merge(Self.displayState()) { current, _ in current } }
         }
         reply["id"] = .string(id)

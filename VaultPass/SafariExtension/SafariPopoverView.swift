@@ -14,12 +14,12 @@ struct SafariPopoverView: View {
     private enum Focus: Hashable { case search, list }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.headerGap) {
+        VStack(alignment: .leading, spacing: Spacing.rowHorizontal) {
             header
             Divider()
             content
         }
-        .padding(Spacing.rowHorizontal)
+        .padding(Spacing.pageMargin)
         .frame(width: ControlMetrics.safariPopoverWidth)
         .fixedSize(horizontal: true, vertical: true)
         // A solid surface under the rows: the popover's own glass let the page show through
@@ -45,12 +45,11 @@ struct SafariPopoverView: View {
 
     private var header: some View {
         HStack(spacing: Spacing.headerGap) {
-            Image(systemName: "key.viewfinder")
-                .font(Typography.sectionHeader)
-                .foregroundStyle(AccentStyle.text)
+            VaultPassExtensionIcon()
+                .frame(width: Spacing.itemRowIconSize + Spacing.itemRowGap, height: Spacing.itemRowIconSize + Spacing.itemRowGap)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Spacing.itemRowTextGap) {
-                Text("VaultPass").font(Typography.listTitle.weight(.semibold))
+                Text("VaultPass").font(Typography.sectionHeader.weight(.semibold))
                 if let origin = model.origin {
                     Text(origin).font(Typography.listSubtitle).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
@@ -69,8 +68,8 @@ struct SafariPopoverView: View {
             }
             Button { model.perform { await $0.refresh() } } label: { Image(systemName: "arrow.clockwise") }
                 .buttonBorderShape(.circle)
-                .modifier(FloatingActionStyle())
-                .controlSize(.small)
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
                 .keyboardShortcut("r", modifiers: .command)
                 .help("Refresh")
                 .accessibilityLabel("Refresh")
@@ -118,11 +117,17 @@ struct SafariPopoverView: View {
         case .noAccess:
             VStack(alignment: .leading, spacing: Spacing.headerGap) {
                 message("Safari hasn’t given VaultPass access to this website.", systemImage: "lock.shield")
-                Text("In Safari Settings > Extensions, select VaultPass Safari AutoFill and allow this website (or all websites). VaultPass reads a page only when you use it from this button. Pages that were already open need a reload afterwards.")
+                Text("Select VaultPass Safari AutoFill, allow access to this website, then reload the page.")
                     .font(Typography.utility).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 // The only way forward from here, so it is the prominent action.
-                Button("Open Extension Settings") { model.openExtensionSettings() }
-                    .modifier(FloatingActionStyle(prominent: true))
+                if let notice = model.notice {
+                    message(notice.text, systemImage: "exclamationmark.triangle", isError: true)
+                }
+                Button { model.perform { await $0.openExtensionSettings() } } label: {
+                    Label(model.busy ? "Opening Settings…" : "Open Extension Settings", systemImage: "gearshape")
+                }
+                .disabled(model.busy)
+                .buttonStyle(.borderedProminent)
             }
         case .needsReload:
             VStack(alignment: .leading, spacing: Spacing.headerGap) {
@@ -136,7 +141,15 @@ struct SafariPopoverView: View {
                     .accessibilityHint("Reloads this page in Safari and closes the VaultPass popover.")
             }
         case .locked:
-            stateWithApp("VaultPass is locked. Unlock it; this list refreshes by itself.", systemImage: "lock")
+            VStack(alignment: .leading, spacing: Spacing.itemRowGap) {
+                message("Unlock to see logins for this site.", systemImage: "lock.fill")
+                HStack {
+                    Button("Unlock VaultPass") { model.perform { await $0.requestUnlock() } }
+                        .modifier(FloatingActionStyle(prominent: true))
+                        .keyboardShortcut(.defaultAction)
+                    Button("Open App") { model.openVaultPass() }
+                }
+            }
         case .busy:
             message("VaultPass is busy. This list refreshes by itself.", systemImage: "hourglass")
         case .notRunning:
@@ -152,17 +165,21 @@ struct SafariPopoverView: View {
     }
 
     private var ready: some View {
-        VStack(alignment: .leading, spacing: Spacing.headerGap) {
-            // The label and the menu on one line, the label in the rows' own font.
-            HStack(spacing: Spacing.headerGap) {
-                Text("Fill").font(Typography.fieldLabelProminent).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: Spacing.rowHorizontal) {
+            HStack(spacing: Spacing.itemRowGap) {
+                Label("AutoFill", systemImage: Self.icon(model.kind))
+                    .font(Typography.fieldLabelProminent)
+                    .foregroundStyle(.secondary)
+                Spacer()
                 Picker("Fill", selection: kindSelection) {
                     ForEach([SafariFillKind.login, .otp, .card, .identity]) { Text($0.title).tag($0) }
                     Divider()
                     ForEach(SafariFillKind.documents) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
-                .frame(maxWidth: .infinity)
+                .pickerStyle(.menu)
+                .fixedSize()
+                .accessibilityLabel("AutoFill category")
             }
             if !model.rows.isEmpty { searchField }
             if let checking = model.provisionalStatus {
@@ -183,7 +200,13 @@ struct SafariPopoverView: View {
             if model.passkeySignIn == nil, !model.passkeyRows.isEmpty { passkeys }
             if !model.rows.isEmpty { list }
             if !model.frameChoices.isEmpty { frameChoices }
-            if let notice = model.notice { message(notice.text, systemImage: notice.isError ? "exclamationmark.triangle" : "info.circle", isError: notice.isError) }
+            if let notice = model.notice {
+                if let title = notice.title, model.rows.isEmpty {
+                    emptyLogins(title, detail: notice.text)
+                } else {
+                    message(notice.text, systemImage: notice.isError ? "exclamationmark.triangle" : "info.circle", isError: notice.isError)
+                }
+            }
             if let hint = model.hint {
                 Text(hint).font(Typography.utility).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -454,19 +477,51 @@ struct SafariPopoverView: View {
     }
 
     /// Secondary actions under the list: neutral glass, so they never outrank filling an item.
-    private var loginActions: some View {
-        GlassEffectContainer(spacing: Spacing.headerGap) {
-            HStack(spacing: Spacing.headerGap) {
-                Button("Save Login from Page…") { model.perform { await $0.saveLogin() } }
-                    .help("Reads the username and password you typed on this page; you finish saving in VaultPass.")
-                if !model.suggestsNewPassword {
-                    Button("Generate Password") { model.perform { await $0.generatePassword() } }
-                        .help("Fills a new password from VaultPass’s generator into this sign-up form, then offers to save it.")
-                }
-            }
-            .modifier(FloatingActionStyle())
+    private func emptyLogins(_ title: String, detail: String) -> some View {
+        VStack(spacing: Spacing.headerGap) {
+            Image(systemName: "key.horizontal")
+                .font(Typography.screenHeading).foregroundStyle(.tint)
+                .accessibilityHidden(true)
+            Text(title).font(Typography.sectionHeader.weight(.semibold))
+            Text(detail).font(Typography.bannerText).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         }
+        .padding(Spacing.pageMargin)
+        .frame(maxWidth: .infinity)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: ControlMetrics.cardCornerRadius))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var loginActions: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Spacing.itemRowGap) { loginButtons }
+            VStack(spacing: Spacing.itemRowGap) { loginButtons }
+        }
+        .controlSize(.large)
         .disabled(model.busy)
+    }
+
+    private var saveLoginButton: some View {
+        Button { model.perform { await $0.saveLogin() } } label: {
+            Label("Save Login…", systemImage: "plus").fixedSize().frame(maxWidth: .infinity)
+        }
+        .accessibilityLabel("Save Login from Page")
+        .help("Reads the username and password you typed on this page; you finish saving in VaultPass.")
+    }
+
+    @ViewBuilder private var loginButtons: some View {
+        if model.notice?.title != nil {
+            saveLoginButton.buttonStyle(.borderedProminent)
+        } else {
+            saveLoginButton.buttonStyle(.bordered)
+        }
+        if !model.suggestsNewPassword {
+            Button { model.perform { await $0.generatePassword() } } label: {
+                Label("Generate Password", systemImage: "wand.and.stars").fixedSize().frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .help("Fills a new password from VaultPass’s generator into this sign-up form, then offers to save it.")
+        }
     }
 
     private func promptPanel(_ prompt: SafariPopoverModel.Prompt) -> some View {

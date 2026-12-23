@@ -183,6 +183,57 @@ final class SafariPopoverModelTests: XCTestCase {
                                         loginFilled: { [weak self] in self?.filledLogins.append($0) }))
     }
 
+    func testSettingsUseHostEvenWhenSafariHidesThePage() async {
+        page = FakePage()
+        page.info = nil
+        app = FakeApp()
+        app.statuses["openExtensionSettings"] = ["failed", "ok"]
+        let model = makeModel()
+        await model.refresh()
+        await model.openExtensionSettings()
+        XCTAssertEqual(model.phase, .noAccess)
+        XCTAssertTrue(model.notice?.text.contains("Safari → Settings → Extensions") == true)
+        XCTAssertEqual(dismissals, 0)
+        await model.openExtensionSettings()
+        XCTAssertEqual(dismissals, 1)
+        XCTAssertEqual(app.requests("openExtensionSettings").first?.keys.sorted(), ["action", "version"])
+        model.close()
+    }
+
+    func testSettingsLaunchHostOnlyForMissingConnection() async {
+        for missing in [true, false] {
+            page = FakePage()
+            page.info = nil
+            app = FakeApp()
+            let client = app!
+            client.failure = missing ? .unavailable : .noAnswer
+            var launches = 0
+            var closed = false
+            let model = SafariPopoverModel(.init(channel: page, app: client.client, launchSettingsHost: {
+                launches += 1
+                client.failure = nil
+                return true
+            }, dismiss: { closed = true }, defaults: AppDefaults.ephemeral()))
+            await model.refresh()
+            await model.openExtensionSettings()
+            XCTAssertEqual(launches, missing ? 1 : 0)
+            XCTAssertEqual(closed, missing)
+            XCTAssertEqual(client.actions.count, missing ? 2 : 1)
+            model.close()
+        }
+    }
+
+    func testEmptyLoginStateDoesNotRepeatTopOrigin() async {
+        app = FakeApp()
+        app.rows = []
+        let model = makeModel()
+        await model.refresh()
+        XCTAssertEqual(model.phase, .ready)
+        XCTAssertEqual(model.notice?.text, "Save a login from this page or add this site to an existing login in VaultPass.")
+        XCTAssertFalse(model.notice?.text.contains("https://") ?? true)
+        model.close()
+    }
+
     func testNoAccessWhenSafariHidesThePage() async {
         page = FakePage()
         page.info = nil
@@ -573,6 +624,42 @@ final class SafariPopoverModelTests: XCTestCase {
         XCTAssertEqual(model.phase, .busy)
     }
 
+    func testUnlockRefreshesLockedPopoverWithoutVaultSignal() async {
+        for status in ["pending", "ok", "unavailable"] {
+            page = FakePage()
+            app = FakeApp()
+            app.statuses = ["summaries": ["locked"], "requestUnlock": [status]]
+            var opened = 0
+            let model = SafariPopoverModel(.init(channel: page, app: app.client, openApp: { opened += 1 },
+                                                 defaults: AppDefaults.ephemeral(), retryLimit: .zero))
+            await model.refresh()
+            XCTAssertEqual(model.phase, .locked)
+            await model.requestUnlock()
+            XCTAssertEqual(opened, status == "unavailable" ? 1 : 0)
+            XCTAssertEqual(model.phase, .ready, status)
+            XCTAssertEqual(app.actions, ["summaries", "requestUnlock", "summaries"])
+            model.close()
+        }
+    }
+
+    func testLateUnlockReplyDoesNotRestartClosedPopover() async throws {
+        page = FakePage()
+        app = FakeApp()
+        app.statuses = ["summaries": ["locked"], "requestUnlock": ["unavailable"]]
+        var opened = 0
+        let model = SafariPopoverModel(.init(channel: page, app: app.client, openApp: { opened += 1 },
+                                             defaults: AppDefaults.ephemeral(), retryLimit: .zero))
+        await model.refresh()
+        app.delay = .milliseconds(50)
+        let unlocking = Task { await model.requestUnlock() }
+        for _ in 0..<100 where app.requests("requestUnlock").isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+        model.close()
+        await unlocking.value
+        XCTAssertEqual(opened, 0)
+        XCTAssertEqual(app.actions, ["summaries", "requestUnlock"])
+        XCTAssertEqual(model.phase, .loading)
+    }
+
     func testABusyAppIsAskedAgainByItself() async throws {
         page = FakePage()
         app = FakeApp()
@@ -826,6 +913,8 @@ final class SafariPopoverModelTests: XCTestCase {
         XCTAssertEqual(state["enabled"]?.bool, false)
         let list = await inline(model, ["action": .string("list"), "kind": .string("login")], enabled: false)
         XCTAssertEqual(list["status"]?.string, "off")
+        let unlock = await inline(model, ["action": .string("unlock")], enabled: false)
+        XCTAssertEqual(unlock["status"]?.string, "off")
         XCTAssertEqual(app.actions, [], "Turned off: VaultPass is not asked")
     }
 
@@ -837,6 +926,11 @@ final class SafariPopoverModelTests: XCTestCase {
         let model = SafariPopoverModel(.init(channel: page, app: app.client, openApp: { opened += 1 }, defaults: AppDefaults.ephemeral()))
         let list = await inline(model, ["action": .string("list"), "kind": .string("login")])
         XCTAssertEqual(list["status"]?.string, "locked")
+        app.statuses["requestUnlock"] = ["pending", "unavailable"]
+        _ = await inline(model, ["action": .string("unlock")])
+        XCTAssertEqual(opened, 0)
+        XCTAssertEqual(app.requests("requestUnlock").first?.keys.sorted(), ["action", "version"])
+        XCTAssertTrue(app.requests("fill").isEmpty)
         _ = await inline(model, ["action": .string("unlock")])
         XCTAssertEqual(opened, 1)
     }

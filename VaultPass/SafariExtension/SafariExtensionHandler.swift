@@ -129,6 +129,7 @@ final class SafariExtensionState {
                                         { _, _, _, _, _ in
                                             Task { @MainActor in
                                                 SafariExtensionState.shared.model.vaultChanged()
+                                                SafariInlineMenu.shared.vaultChanged()
                                                 SafariExtensionState.shared.openAndFill.forget()
                                                 SafariExtensionState.shared.passkeyAutoSignIn.forget()
                                                 SafariExtensionState.shared.submissions.forget()
@@ -268,9 +269,18 @@ final class SafariExtensionState {
     lazy var model: SafariPopoverModel = SafariPopoverModel(.init(
         channel: channel, app: app,
         openApp: { SafariExtensionState.openVaultPass() },
-        openExtensionSettings: {
-            SFSafariApplication.showPreferencesForExtension(withIdentifier: Bundle.main.bundleIdentifier ?? "us.myong.vaultpass.safari") { error in
-                if let error { SafariExtensionState.log.error("Safari extension settings did not open: \(error.localizedDescription, privacy: .public)") }
+        launchSettingsHost: {
+            let host = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            guard host.pathExtension == "app", Bundle(url: host)?.bundleIdentifier == "us.myong.vaultpass" else { return false }
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = false
+            configuration.addsToRecentItems = false
+            do {
+                _ = try await NSWorkspace.shared.openApplication(at: host, configuration: configuration)
+                return true
+            } catch {
+                SafariExtensionState.log.error("Could not start the host for Safari settings.")
+                return false
             }
         },
         dismiss: { SafariPopoverController.shared.dismissPopover() },

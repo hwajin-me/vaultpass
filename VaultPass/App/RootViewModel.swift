@@ -748,6 +748,11 @@ final class RootViewModel: ObservableObject {
         }
     }
 
+    func requestSafariUnlock() -> Bool {
+        guard case .unlock = screen, safariLocksInProgress == 0 else { return false }
+        return unlockVM?.requestSafariUnlock() == true
+    }
+
     /// Whether the vault is currently unlocked (vault browser or sync in progress).
     var isVaultUnlocked: Bool {
         switch screen {

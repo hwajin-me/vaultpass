@@ -3,6 +3,29 @@ import Darwin
 @testable import VaultPass
 
 final class SafariBridgeTests: XCTestCase {
+    func testSettingsCommandAcceptsOnlyTheFixedClientMessage() async throws {
+        var client = SafariAppClient()
+        client.transport = { data in
+            XCTAssertTrue(SafariSettingsCommand.matches(data))
+            XCTAssertFalse(SafariUnlockCommand.matches(data))
+            return SafariSaveReply.status("ok")
+        }
+        _ = try await client.request(["action": .string("openExtensionSettings")])
+        XCTAssertFalse(SafariSettingsCommand.matches(try request(["action": "openExtensionSettings"])))
+    }
+
+    func testSafariUnlockCommandMatchesOnlyDataFreeClientRequest() async throws {
+        var client = SafariAppClient()
+        client.transport = { data in
+            XCTAssertTrue(SafariUnlockCommand.matches(data))
+            return SafariSaveReply.status("pending")
+        }
+        let answer = try await client.request(["action": .string("requestUnlock")])
+        XCTAssertEqual(answer["status"]?.string, "pending")
+        XCTAssertFalse(SafariUnlockCommand.matches(try request(["action": "requestUnlock"])))
+        XCTAssertFalse(SafariUnlockCommand.matches(Data(#"{"action":"requestUnlock","version":2}"#.utf8)))
+    }
+
     private func request(_ changes: [String: Any] = [:]) throws -> Data {
         var r: [String: Any] = ["version":1,"action":"summaries","kind":"card","origin":"https://shop.test","topOrigin":"https://shop.test","confirmHTTP":false,"confirmFrame":false,"tabID":7,"frameID":0]
         r.merge(changes) { _, b in b }

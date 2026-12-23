@@ -373,6 +373,20 @@ import os
 
     private func respond(_ request: Data) async -> Data {
         let locked = SafariSaveReply.status("locked")
+        // Safari resolves the extension relative to its containing application.
+        // This fixed command needs no unlock, website access or vault data.
+        if SafariSettingsCommand.matches(request) {
+            return await withCheckedContinuation { continuation in
+                SFSafariApplication.showPreferencesForExtension(withIdentifier: "us.myong.vaultpass.safari") { @Sendable error in
+                    if let error { Self.log.error("Safari settings failed, code \((error as NSError).code, privacy: .public)") }
+                    continuation.resume(returning: SafariSaveReply.status(error == nil ? "ok" : "failed"))
+                }
+            }
+        }
+        if SafariUnlockCommand.matches(request) {
+            if root?.isVaultUnlocked == true { return SafariSaveReply.status("ok") }
+            return SafariSaveReply.status(root?.requestSafariUnlock() == true ? "pending" : "unavailable")
+        }
         // Locked: answer "locked" before decoding, so a sent login is never even parsed or kept.
         guard let root, root.isVaultUnlocked, !root.safariBlocked else {
             await session.forget(); await signIn.forget()
@@ -629,6 +643,22 @@ nonisolated enum SafariIconAnswer {
             if !entry.isEmpty { icons[id] = entry }
         }
         return try JSONSerialization.data(withJSONObject: ["version": 1, "status": "ok", "icons": icons] as [String: Any])
+    }
+}
+
+nonisolated enum SafariSettingsCommand {
+    static func matches(_ request: Data) -> Bool {
+        request == Data(#"{"action":"openExtensionSettings","version":1}"#.utf8) ||
+            request == Data(#"{"version":1,"action":"openExtensionSettings"}"#.utf8)
+    }
+}
+
+/// Only an exact, data-free command may start authentication on the verified socket.
+/// JSONSerialization can emit either key order. Never decode a locked fill or save.
+nonisolated enum SafariUnlockCommand {
+    static func matches(_ request: Data) -> Bool {
+        request == Data(#"{"action":"requestUnlock","version":1}"#.utf8) ||
+            request == Data(#"{"version":1,"action":"requestUnlock"}"#.utf8)
     }
 }
 

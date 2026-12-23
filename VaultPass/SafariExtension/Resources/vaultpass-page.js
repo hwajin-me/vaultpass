@@ -1242,8 +1242,9 @@
     // The kind of item, for "type" icons: a login.
     const LOGIN_GLYPH = '<svg viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/>'
         + '<path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
-    const ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.5 14.5 13.5h-13z" opacity=".35"/>'
-        + '<path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" d="M8 1.5 14.5 13.5h-13zM8 1.5v12"/></svg>';
+    const ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round">'
+        + '<path d="M4.3 2.1H11L14 5.3V11.6A2.3 2.3 0 0 1 11.7 13.9H4.3A2.3 2.3 0 0 1 2 11.6V4.4A2.3 2.3 0 0 1 4.3 2.1Z"/>'
+        + '<circle cx="8" cy="7.2" r="2"/><path d="M8 9.2V11.2"/></svg>';
 
     let inlineState = 'unknown';   // 'unknown' | 'asking' | 'on' | 'off': the user's setting, asked once.
     // How the icon and list look, from VaultPass's settings in the `state` answer.
@@ -1452,6 +1453,7 @@
     }
 
     function inlineHide() {
+        pendingUnlock = null;
         inlineClose(false);
         if (inlineUI) inlineUI.icon.style.display = 'none';
         if (inlineGuard) inlineGuard.disconnect();
@@ -1553,7 +1555,8 @@
                           identity: 'No saved identities'};
 
     /* `keyboard`: opened with ⌥↓, so the list takes the focus (its choices then need it). */
-    function inlineOpen(keyboard) {
+    function inlineOpen(keyboard, unlocking = false) {
+        if (!unlocking) pendingUnlock = null;
         if (!inlineField || !inlineUI) return;
         const field = inlineField, facts = inlineFacts;
         inlineReset();
@@ -1570,7 +1573,7 @@
             inlineReset();
             inlineListing = typeof answer.listing === 'number' ? answer.listing : null;
             if (answer.status === 'locked') {
-                inlineRow('Unlock VaultPass', 'Opens VaultPass to unlock your vault', {action: 'unlock'});
+                inlineRow('Unlock VaultPass', 'Use Touch ID or open VaultPass', {action: 'unlock'});
             } else {
                 // A passkey VaultPass holds for this page, when the page offers passkey sign-in: first.
                 const passkey = answer.status === 'ok' && answer.passkey && typeof answer.passkey === 'object' ? answer.passkey : null;
@@ -1582,7 +1585,7 @@
                 if (!inlineChoices.length) {
                     inlineNote(answer.status === 'ok' ? (INLINE_EMPTY[facts.kind] || 'No saved IDs')
                                : typeof answer.text === 'string' ? answer.text : 'VaultPass is not available right now');
-                    inlineRow('Open VaultPass', null, {action: 'unlock'});
+                    inlineRow('Open VaultPass', null, {action: 'unlock', openApp: true});
                 }
             }
             // Opened from the keyboard, the list kept the focus while loading: the first row takes it.
@@ -1599,6 +1602,7 @@
 
     /* `refocus`: the list had the focus; give it back to the field. */
     function inlineClose(refocus = true) {
+        pendingUnlock = null;
         if (!inlineUI || inlineUI.menu.style.display !== 'block') return;
         // The field first: a hidden list must not leave the focus nowhere.
         if (refocus && inlineUI.root.activeElement !== null && inlineField) inlineField.focus({preventScroll: true});
@@ -1652,12 +1656,16 @@
         inlineClose();
     }
 
-    let inlineReopenAfterUnlock = false;
-    window.addEventListener('focus', () => {
-        if (!inlineReopenAfterUnlock) return;
-        inlineReopenAfterUnlock = false;
-        if (inlineField && inlineField.isConnected && focusedNow() === inlineField) inlineOpen(false);
-    });
+    // A Touch ID sheet may never take window focus. A vault signal and a return
+    // from the app both recheck the original field, never a newly focused one.
+    let pendingUnlock = null;
+    function refreshAfterUnlock(request) {
+        if (request !== pendingUnlock || !request || Date.now() >= request.until) return;
+        if (request.field !== inlineField || !inlineField.isConnected || focusedNow() !== inlineField) return;
+        if (request.changed) pendingUnlock = null;
+        inlineOpen(false, true);
+    }
+    window.addEventListener('focus', () => refreshAfterUnlock(pendingUnlock));
 
     function inlineChoose(index) {
         const choice = inlineChoices[index];
@@ -1665,9 +1673,15 @@
         const act = choice.act;
         if (act.action === 'cancel') { inlineClose(); return; }
         if (act.action === 'unlock' || act.action === 'popover') {
-            inlineReopenAfterUnlock = act.action === 'unlock';
-            inlineAsk({action: act.action}, () => {});
             inlineClose();
+            if (act.action === 'popover') { inlineAsk(act, () => {}); return; }
+            const request = pendingUnlock = {field: inlineField, until: Date.now() + 60000};
+            inlineAsk(act, answer => {
+                if (pendingUnlock !== request) return;
+                if (!['ok', 'changed'].includes(answer.status)) { pendingUnlock = null; return; }
+                request.changed = true;
+                refreshAfterUnlock(request);
+            });
             return;
         }
         const field = inlineField;

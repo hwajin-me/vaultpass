@@ -30,6 +30,10 @@ struct NeverLockToggle: View {
                 Text("Anyone who can use this device while it is unlocked can see all your passwords. "
                      + "The vault key stays in this device’s Keychain until you turn this off, lock by hand or sign out.")
             }
+        if isOn {
+            Text("Never lock keeps this vault open. AutoFill still asks for verification unless you allow it under Fill without verification.")
+                .font(Typography.utility).foregroundStyle(.secondary)
+        }
         if isForbidden {
             Text(policies.attributed("Your organization requires the vault to lock", .maximumVaultTimeout))
                 .font(Typography.utility).foregroundStyle(.secondary)

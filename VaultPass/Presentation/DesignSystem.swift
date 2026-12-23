@@ -2,6 +2,20 @@ import Observation
 import SwiftUI
 import Synchronization
 
+#if os(macOS)
+/// Extension targets copy the PNG as a loose resource, outside the app asset catalog.
+struct VaultPassExtensionIcon: View {
+    private static let logo = Bundle.main.url(forResource: "icon", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
+    var body: some View {
+        Group {
+            if let logo = Self.logo { Image(nsImage: logo).resizable().scaledToFit() }
+            else { Image(systemName: "lock.shield").resizable().scaledToFit() }
+        }
+        .accessibilityHidden(true)
+    }
+}
+#endif
+
 // MARK: - Typography
 //
 // All font roles for the VaultPass Presentation layer.
@@ -122,7 +136,7 @@ enum Spacing {
     static var pickerHeight: CGFloat { InterfaceAppearance.points(480) }
     static var pickerMinWidth: CGFloat { InterfaceAppearance.points(400) }
     // Includes the Mac picker's own search field and Cancel bar (Safari's sheet has no toolbar).
-    static var pickerMinHeight: CGFloat { InterfaceAppearance.points(440) }
+    static var pickerMinHeight: CGFloat { InterfaceAppearance.points(320) }
     /// Horizontal margin at the left and right edges of the detail pane.
     static var pageMargin: CGFloat { InterfaceAppearance.points(16) }
     /// Top padding above the item title / page header.

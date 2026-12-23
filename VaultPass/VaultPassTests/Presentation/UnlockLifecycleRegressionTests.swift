@@ -34,6 +34,47 @@ final class UnlockLifecycleRegressionTests: XCTestCase {
         while !condition(), ContinuousClock.now < deadline { await Task.yield(); try? await Task.sleep(for: .milliseconds(2)) }
     }
 
+    func testAutoFillDistinguishesCancellationFromMissingOfflineData() {
+        XCTAssertNil(AutoFillUnlockFailure.message(for: LAError(.userCancel), biometric: true))
+        XCTAssertNil(AutoFillUnlockFailure.message(for: NSError(domain: NSOSStatusErrorDomain, code: Int(errSecUserCanceled)), biometric: true))
+        XCTAssertTrue(AutoFillUnlockFailure.message(for: LAError(.biometryLockout), biometric: true)?.contains("locked out") == true)
+        XCTAssertTrue(AutoFillUnlockFailure.message(for: OfflineCredentialError.noVaultOnDevice, biometric: true)?.contains("sync") == true)
+        XCTAssertFalse(AutoFillUnlockFailure.message(for: LAError(.authenticationFailed), biometric: true)?.contains("sync") == true)
+    }
+
+    func testSafariUnlockReplacesWaitingEmbeddedPromptOnce() async {
+        let biometric = ControlledBiometric()
+        let model = UnlockViewModel(auth: auth, sync: sync, account: account, embeddedBiometric: biometric)
+        auth.stubbedLoginResult = .success(account)
+        model.triggerEmbeddedBiometricIfAvailable()
+        await waitUntil { biometric.attempts == 1 }
+        XCTAssertTrue(model.requestSafariUnlock())
+        XCTAssertTrue(model.requestSafariUnlock())
+        XCTAssertFalse(auth.unlockWithBiometricsCalled)
+        biometric.fail(LAError(.appCancel))
+        await waitUntil { biometric.attempts == 2 || self.auth.unlockWithBiometricsCalled }
+        XCTAssertEqual(biometric.attempts, 2)
+        XCTAssertFalse(biometric.context === model.biometricContext)
+        biometric.succeed(account)
+        await waitUntil { self.sync.executeCount == 1 }
+        XCTAssertEqual(auth.unlockWithBiometricsCallCount, 0)
+        XCTAssertEqual(sync.executeCount, 1)
+    }
+
+    func testSafariUnlockRequiresEnabledBiometricsAndStopsAfterCancellation() async {
+        let model = UnlockViewModel(auth: auth, sync: sync, account: account)
+        auth.stubbedBiometricUnlockAvailable = false
+        XCTAssertFalse(model.requestSafariUnlock())
+        auth.stubbedBiometricUnlockAvailable = true
+        auth.unlockWithBiometricsError = LAError(.userCancel)
+        XCTAssertTrue(model.requestSafariUnlock())
+        await waitUntil { model.biometricContextVersion > 0 }
+        XCTAssertEqual(auth.unlockWithBiometricsCallCount, 1)
+        XCTAssertEqual(sync.executeCount, 0)
+        model.invalidate()
+        XCTAssertFalse(model.requestSafariUnlock())
+    }
+
     // MARK: - H1: password entry while Touch ID waits
 
     func testWrongPasswordRearmsTouchIDWithFreshContext() async {
@@ -230,8 +271,10 @@ private final class Flag { var value = false }
 @MainActor
 private final class ControlledBiometric: EmbeddedBiometricUnlock {
     private(set) var attempts = 0
+    private(set) var context: LAContext?
     private var continuation: CheckedContinuation<Account, Error>?
     func unlockWithBiometrics(context: LAContext) async throws -> Account {
+        self.context = context
         attempts += 1
         return try await withCheckedThrowingContinuation { continuation = $0 }
     }

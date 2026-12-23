@@ -4,7 +4,13 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 function element() {
+    const classes = new Set();
     return {
+        classList: {
+            add(name) { classes.add(name); },
+            toggle(name, enabled) { if (enabled) classes.add(name); else classes.delete(name); },
+            contains(name) { return classes.has(name); }
+        },
         children: [], value: '', dataset: {}, events: {},
         append(node) { this.children.push(node); },
         replaceChildren() { this.children = []; },
@@ -38,7 +44,7 @@ function input(text, wait = true) {
     nodes.search.events.input();
     if (wait) drain();
 }
-function names() { return nodes.items.children.map(item => item.children[0].textContent); }
+function names() { return nodes.items.children.map(item => item.children[0].children[0].textContent); }
 context.show({status: 'unlocked', items: rows});
 assert.equal(names().length, 50);
 assert.equal(names().at(-1), 'Demo 98');
@@ -64,7 +70,11 @@ input('demo 1');
 assert.equal(names()[0], 'Demo 1');
 input('member99999');
 assert.deepEqual(names(), ['Demo 99999']);
-assert.equal(nodes.items.children[0].children.length, 3);
+const otherSite = nodes.items.children[0];
+assert.ok(otherSite.classList.contains('inert'));
+assert.equal(otherSite.children.length, 1);
+assert.equal(otherSite.children[0].events.click, undefined);
+assert.match(otherSite.children[0].children[1].textContent, /otherSite/);
 input('no match');
 assert.equal(nodes.status.textContent, 'noSearchResults');
 input('demo 99999', false);
