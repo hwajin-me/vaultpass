@@ -600,8 +600,15 @@ nonisolated extension SafariPageAnalysis {
         if group.count == 1 {
             let box = group[0]
             let d = Array(digits)
-            let dashed = digits.count == 12 ? [String(d[0..<2]), String(d[2..<4]), String(d[4..<10]), String(d[10...])].joined(separator: "-")
-                : digits.count == 10 ? [String(d[0..<2]), String(d[2..<8]), String(d[8...])].joined(separator: "-") : digits
+            let dashed: String
+            switch d.count {
+            case 12:
+                dashed = "\(String(d[0..<2]))-\(String(d[2..<4]))-\(String(d[4..<10]))-\(String(d[10...]))"
+            case 10:
+                dashed = "\(String(d[0..<2]))-\(String(d[2..<8]))-\(String(d[8...]))"
+            default:
+                dashed = digits
+            }
             if box.maxLength == nil || (box.maxLength ?? 0) >= dashed.count { return [(box, dashed)] }
             return (box.maxLength ?? 0) >= digits.count ? [(box, digits)] : nil
         }
