@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>VaultPass connects to your local vault server and shares encrypted operation progress with your other devices.</string>
+	<key>NSBonjourServices</key>
+	<array><string>_vp-work._tcp</string></array>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

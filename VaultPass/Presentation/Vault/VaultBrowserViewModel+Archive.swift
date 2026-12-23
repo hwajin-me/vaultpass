@@ -27,8 +27,12 @@ extension VaultBrowserViewModel {
         var done: Set<String> = []
         var failures = 0
         var firstError: String?
+        guard let work = beginItemWork(archived ? "Archiving…" : "Unarchiving…", ids: ids) else { return }
+        defer { endItemWork(work, success: failures == 0) }
         for id in ids {
-            if let item = item(withID: id), !permissions(for: item).edit {
+            guard await work.ready() else { break }
+            defer { work.advance() }
+            if let item = item(withID: id), !basePermissions(for: item).edit {
                 failures += 1
                 firstError = firstError ?? ItemPermissions.readOnlyReason
                 continue
@@ -43,6 +47,8 @@ extension VaultBrowserViewModel {
                 firstError = firstError ?? VaultError.itemNoLongerExists.localizedDescription
             } catch VaultError.archiveUnsupported {
                 logger.error("Archive unsupported by this server; Archive hidden until the next unlock")
+                guard owns(work) else { return }
+                failures += 1
                 archiveUnsupportedByServer()
                 finishArchiveBatch(done: done)
                 return
@@ -52,6 +58,7 @@ extension VaultBrowserViewModel {
                 logger.error("Archive batch action failed: \(error.localizedDescription, privacy: .public)")
             }
         }
+        guard owns(work) else { return }
         logger.info("Archive batch: \(done.count, privacy: .public) \(verb, privacy: .public), \(failures, privacy: .public) failed")
         if failures > 0 {
             actionError = Self.trashBatchFailureMessage(failed: failures, total: ids.count, verb: verb, reason: firstError)

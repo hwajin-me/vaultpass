@@ -79,6 +79,7 @@ struct MergeItemsSheet: View {
         .frame(minWidth: ControlMetrics.editorMinWidth, idealWidth: ControlMetrics.editorIdealWidth, minHeight: ControlMetrics.editorMinHeight)
         .presentationSizing(.fitted)
         #endif
+        .overlay(alignment: .top) { if saving, let work = model.itemWork { ItemWorkHUD(work: work) } }
         .interactiveDismissDisabled(saving)
     }
 }

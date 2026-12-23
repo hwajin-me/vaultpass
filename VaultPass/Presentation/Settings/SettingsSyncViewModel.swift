@@ -254,6 +254,7 @@ final class SettingsSyncViewModel: ObservableObject {
 }
 
 struct SettingsSyncSection: View {
+    @AppStorage("shareItemProgress", store: AppDefaults.store) private var shareProgress = false
     @ObservedObject var viewModel: SettingsSyncViewModel
     /// Server fields are validated as a whole, so they are edited in a draft and saved
     /// on Return or with the Save button; every other control applies immediately.
@@ -294,6 +295,9 @@ struct SettingsSyncSection: View {
                 Text("iCloud sync is unavailable in this build.").foregroundStyle(.secondary)
             }
             Text("Includes appearance, server addresses and account email. Passwords, keys, tokens and vault items are excluded.")
+                .font(Typography.utility)
+            Toggle("Share item progress with my devices", isOn: $shareProgress)
+            Text("Uses Bonjour on the local network and, when sync is enabled, iCloud. Encrypted progress and item identifiers expire after one minute. Enable on each device.")
                 .font(Typography.utility)
             if let notice = viewModel.securityNotice {
                 InlineNotice(message: notice, isError: false)

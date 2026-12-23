@@ -190,6 +190,7 @@ final class ItemEditViewModel: ObservableObject {
 
     /// Called on save success with the server-confirmed `VaultItem` so the caller
     /// (VaultBrowserViewModel or parent) can refresh the list pane.
+    weak var progressOwner: VaultBrowserViewModel?
     var onSaveSuccess: ((VaultItem) -> Void)?
 
     /// Available folders for the folder picker in the edit sheet.
@@ -277,9 +278,18 @@ final class ItemEditViewModel: ObservableObject {
         // A website row left at the "https://" it was added with is saved as no website.
         let savingDraft = LoginURIPrefill.cleaned(DraftTemplateNormalizer.normalized(draft, original: original))
         let oldIconID = iconID(original)
+        let owner = progressOwner
+        let work = owner?.beginItemWork(isEditing ? "Saving changes…" : "Creating item…", ids: [savingDraft.id])
+        if owner != nil && work == nil {
+            saveError = "This item is being updated. Wait for it to finish."
+            return
+        }
         isSaving = true
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            defer {
+                if let owner, let work { owner.endItemWork(work, success: work.completed == 1) }
+            }
+            guard let self, work?.running != false else { return }
             saveError = nil
             hasRevisionConflict = false
             do {
@@ -307,6 +317,8 @@ final class ItemEditViewModel: ObservableObject {
                         savedNotice = "The item was saved, but its icon could not be saved. Open Edit and choose the image again to retry."
                     }
                 }
+                guard work?.running != false else { isSaving = false; return }
+                work?.advance()
                 onSaveSuccess?(saved)
                 await iconTransaction.commit(itemID: saved.id, oldID: oldIconID, selectedID: iconID(committedDraft))
                 savedNotice = savedNotice ?? iconTransaction.notice

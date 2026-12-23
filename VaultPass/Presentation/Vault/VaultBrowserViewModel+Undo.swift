@@ -36,7 +36,9 @@ extension VaultBrowserViewModel {
     /// The toast's Undo button and ⌘Z. Read-only sessions keep the offer and say why.
     func undoLastRemoval() async {
         guard allowMutation() else { return }
-        await removalUndo.undo()
+        guard let ids = removalUndo.pending?.itemIDs, let work = beginItemWork("Undoing…", ids: ids) else { return }
+        let outcome = await removalUndo.undo(work: work)
+        endItemWork(work, success: outcome?.failed.isEmpty == true && outcome?.interrupted == false)
     }
 
     /// Refreshes, reports items that did not come back, and selects what did. Only called

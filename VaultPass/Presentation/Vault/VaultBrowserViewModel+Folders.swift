@@ -98,17 +98,23 @@ extension VaultBrowserViewModel {
 
     func moveItemsToFolder(itemIds: [String], folderId: String?) {
         guard allowMutation() else { return }
+        guard let work = beginItemWork("Moving to folder…", ids: itemIds, atomic: true) else { return }
         Task {
+            defer { endItemWork(work, success: work.completed == work.total) }
+            guard work.running else { return }
             do {
                 if itemIds.count == 1, let id = itemIds.first {
                     try await moveItemUseCase.execute(itemId: id, folderId: folderId)
                 } else {
                     try await moveItemUseCase.execute(itemIds: itemIds, folderId: folderId)
                 }
+                guard owns(work) else { return }
+                work.advance(by: work.total)
                 refreshItems()
                 refreshItemSelection()
                 refreshCounts()
             } catch {
+                guard owns(work) else { return }
                 logger.error("Move to folder failed: \(error.localizedDescription, privacy: .public)")
                 actionError = error.localizedDescription
             }

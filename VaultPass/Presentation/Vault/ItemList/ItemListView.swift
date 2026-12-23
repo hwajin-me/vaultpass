@@ -40,6 +40,7 @@ struct ItemListView: View {
     /// The snapshot's identity (`ItemListSnapshot.id`): equal IDs mean the same sections, so
     /// `==` skips comparing every row. Nil compares the sections themselves.
     var listID: UUID? = nil
+    var busyIDs: Set<String> = []
 
     @Environment(\.vaultReadOnly) private var readOnly
     @Preference(ItemListSort.descendingKey) private var sortDescending = false
@@ -205,6 +206,11 @@ struct ItemListView: View {
                         .listRowSeparator(.hidden)
                     ForEach(section.rows) { row in
                         ItemRowView(row: row, faviconLoader: faviconLoader, searchQuery: searchQuery)
+                            .overlay(alignment: .trailing) {
+                                if busyIDs.contains(row.id) {
+                                    Image(systemName: "lock.fill").accessibilityLabel("Read-only")
+                                }
+                            }
                             .frame(height: ControlMetrics.listRowHeight)
                             .listRowInsets(.vertical, 0)
                             .tag(row.id)
@@ -232,7 +238,8 @@ struct ItemListView: View {
         .contextMenu(forSelectionType: String.self) { ids in
             contextMenu(for: ids)
         } primaryAction: { ids in
-            if ids.count == 1, let id = ids.first, let row = rowsByID[id] { onPrimaryAction?(row.item) }
+            let readOnly = self.readOnly || !ids.isDisjoint(with: busyIDs)
+        if ids.count == 1, let id = ids.first, let row = rowsByID[id] { onPrimaryAction?(row.item) }
         }
         .onDeleteCommand {
             guard !readOnly, !selection.isEmpty else { return }

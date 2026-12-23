@@ -50,6 +50,10 @@ final class MobileLifetime: ObservableObject {
             guard let self, root.isVaultUnlocked else { return false }
             return lockForDeviceIfNeeded() || lockIfDue()
         }
+        root.vaultBrowserVM.workEnded = { [weak self] in
+            guard let self, self.root.isVaultUnlocked else { return }
+            if !self.lockForDeviceIfNeeded() { _ = self.lockIfDue() }
+        }
         let settings = container.settingsSyncViewModel.$settings
         settings.map(\.hiddenSidebarCategories).removeDuplicates()
             .sink { [weak root] in root?.vaultBrowserVM.hiddenSidebarCategories = $0 }.store(in: &subscriptions)
@@ -176,6 +180,7 @@ final class MobileLifetime: ObservableObject {
 
     /// - Returns: true when the vault was locked.
     private func lockIfDue(now: Date = Date()) -> Bool {
+        guard !root.vaultBrowserVM.itemJobs.contains(where: { $0.activeInBackground && $0.running && !$0.paused }) else { return false }
         guard Self.mustLock(timeout: lockTimeout, lastActivity: lastActivity, now: now) else { return false }
         logger.info("Locking: the inactivity timeout passed")
         syncTask?.cancel()
@@ -231,6 +236,7 @@ final class MobileLifetime: ObservableObject {
     }
 
     private func lockForDeviceIfNeeded() -> Bool {
+        guard !root.vaultBrowserVM.itemJobs.contains(where: { $0.activeInBackground && $0.running && !$0.paused }) else { return false }
         guard !root.neverLocks, Self.shouldLockForDevice(root.lockTriggers, protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable)
         else { return false }
         syncTask?.cancel()

@@ -1,0 +1,4 @@
+- [x] Add request HUD and item read-only state.
+- [x] Add iOS continuation and interactive queue controls.
+- [x] Add optional Bonjour and iCloud progress sharing.
+- [ ] Verify background execution, lock-screen controls and cross-device delivery on two signed devices.

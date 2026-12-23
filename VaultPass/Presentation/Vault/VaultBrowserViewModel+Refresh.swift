@@ -42,6 +42,12 @@ extension VaultBrowserViewModel {
         cancelVerification()
         // The next unlock may be another account or an upgraded server: ask it again.
         archiveSupportedByServer = true
+        itemJobs.forEach { $0.cancel() }
+        itemJobs.removeAll()
+        writingIDs.removeAll()
+        peerIDs.removeAll()
+        peerProgress = nil
+        closeRelay?()
         lockGeneration += 1
         listTask?.cancel()
         listTask = nil

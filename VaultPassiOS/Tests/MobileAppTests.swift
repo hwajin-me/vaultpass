@@ -302,3 +302,90 @@ final class CredentialExchangeDeclarationTests: XCTestCase {
         XCTAssertEqual(capabilities.first?["SupportedCredentialExchangeVersions"] as? [String], ["1.0"])
     }
 }
+
+@MainActor
+final class ItemWorkTests: XCTestCase {
+    func testProgressAndCancellationAreTerminal() {
+        let work = ItemWork("Moving items", total: 3)
+        var results: [Bool] = []
+        work.onFinish = { results.append($0) }
+        work.advance()
+        XCTAssertEqual(work.completed, 1)
+        work.cancel()
+        work.advance()
+        work.finish(success: true)
+        XCTAssertFalse(work.running)
+        XCTAssertEqual(work.completed, 1)
+        XCTAssertEqual(results, [false])
+    }
+
+    func testPartialBatchCannotReportSuccess() {
+        let work = ItemWork("Restoring items", total: 2)
+        var result: Bool?
+        work.onFinish = { result = $0 }
+        work.advance()
+        work.finish(success: true)
+        XCTAssertEqual(result, false)
+    }
+}
+
+extension ItemWorkTests {
+    func testPauseResumeAndStopBetweenRequests() async {
+        let work = ItemWork("Deleting", total: 2)
+        work.setPaused(true)
+        let next = Task { await work.ready() }
+        await Task.yield()
+        XCTAssertTrue(work.paused)
+        work.setPaused(false)
+        let resumed = await next.value
+        XCTAssertTrue(resumed)
+        work.setPaused(true)
+        let last = Task { await work.ready() }
+        await Task.yield()
+        work.stop()
+        let allowed = await last.value
+        XCTAssertFalse(allowed)
+    }
+}
+
+extension ItemWorkTests {
+    func testOnlyQueuedAndRemoteItemsAreBusy() throws {
+        let model = AppContainer(isolated: true).makeVaultBrowserViewModel()
+        model.continueItemWork = nil
+        model.peerIDs = ["remote"]
+        let batch = try XCTUnwrap(model.beginItemWork("Deleting", ids: ["one", "two"]))
+        XCTAssertTrue(model.busy("one"))
+        XCTAssertFalse(model.busy("other"))
+        XCTAssertNil(model.beginItemWork("Editing", ids: ["remote"]))
+        XCTAssertNil(model.beginItemWork("Editing", ids: ["two"]))
+        let other = try XCTUnwrap(model.beginItemWork("Editing", ids: ["other"]))
+        model.endItemWork(other, success: false)
+        XCTAssertTrue(model.itemWork === batch)
+        XCTAssertFalse(model.busy("other"))
+        model.clear()
+        XCTAssertFalse(batch.running)
+        XCTAssertNil(model.itemWork)
+        XCTAssertTrue(model.peerIDs.isEmpty)
+    }
+
+    func testStopKeepsGrantUntilTheOutstandingRequestSettles() {
+        let work = ItemWork("Moving", total: 3)
+        var result: Bool?
+        work.onFinish = { result = $0 }
+        work.stop()
+        XCTAssertNil(result)
+        work.finish(success: true)
+        XCTAssertEqual(result, false)
+    }
+
+    func testSuccessfulQueueCompletesOnce() {
+        let work = ItemWork("Moving", total: 2)
+        var results: [Bool] = []
+        work.onFinish = { results.append($0) }
+        work.advance()
+        work.advance()
+        work.finish(success: true)
+        work.cancel()
+        XCTAssertEqual(results, [true])
+    }
+}

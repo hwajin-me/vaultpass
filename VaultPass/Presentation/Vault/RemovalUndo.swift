@@ -128,7 +128,7 @@ final class RemovalUndoModel: ObservableObject {
     /// by nothing, already used or running). If the session ends meanwhile, the remaining
     /// items are not restored and the owner is not told (`Outcome.interrupted`).
     @discardableResult
-    func undo() async -> Outcome? {
+    func undo(work: ItemWork? = nil) async -> Outcome? {
         guard let current = pending, !isUndoing else { return nil }
         let started = session
         // Used up before the first await: a second ⌘Z or click cannot restore twice.
@@ -141,7 +141,9 @@ final class RemovalUndoModel: ObservableObject {
         for id in current.itemIDs {
             // Checked before every request: a restore already sent cannot be recalled, but none
             // starts after a lock.
+            if let work, !(await work.ready()) { break }
             guard session == started else { break }
+            defer { work?.advance() }
             do {
                 try await current.restore(id)
                 restored.append(id)

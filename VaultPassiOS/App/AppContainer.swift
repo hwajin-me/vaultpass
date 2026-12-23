@@ -1,3 +1,5 @@
+import ActivityKit
+import BackgroundTasks
 import Combine
 import Foundation
 import SwiftUI
@@ -101,7 +103,15 @@ final class AppContainer: ObservableObject {
         #endif
         // Before anything reads the keychain: see `FreshInstallCleanup`. A fixture run never
         // touches the real keychain, so it has nothing to clean up.
-        if !Self.isRunningTests && !isolated { FreshInstallCleanup.run() }
+        if !Self.isRunningTests && !isolated {
+            FreshInstallCleanup.run()
+            for activity in Activity<QueueAttributes>.activities {
+                let staleID = activity.id
+                Task {
+                    await MobileItemActivity.send(staleID)
+                }
+            }
+        }
         let stores = Self.makeStores(isolated: isolated, forDemo: isolated && !FixtureIsolation.isActive)
         self.preferences = stores.defaults
         isIsolated = isolated
@@ -308,6 +318,7 @@ final class AppContainer: ObservableObject {
     }
 
     private func configure(_ model: ItemEditViewModel, browser: VaultBrowserViewModel) {
+        model.progressOwner = browser
         model.onSaveSuccess = { [weak browser] in browser?.handleItemSaved($0) }
         model.onRequestSync = { [weak browser] in Task { await browser?.syncNow() } }
     }
@@ -395,11 +406,45 @@ extension AppContainer: RootViewModelDependencies {
         let verify = VerifyMasterPasswordUseCaseImpl(auth: authRepository)
         model.verifyPassword = { try await verify.execute($0) }
         model.archiveUseCase = ArchiveVaultItemUseCaseImpl(repository: vault)
+        model.continueItemWork = MobileItemActivity.start
         model.syncAction = { [syncUseCase] in try await syncUseCase.execute(progress: { _ in }) }
         model.retryPasswordSaveAction = { [syncUseCase] in try await syncUseCase.retryPasswordSave($0) }
         model.discardSyncIssueAction = { [syncUseCase] in try await syncUseCase.discardPendingPasskeyChange($0) }
         Task { [apiClient] in
             await apiClient.setSessionExpiredHandler { [weak model] in model?.onSessionRevoked?() }
+        }
+        if !Self.isRunningTests && !FixtureIsolation.isActive {
+            let relay = ItemWorkRelay()
+            model.openRelay = { [weak model, crypto, vaultStore, settingsSyncViewModel] account in
+                guard let model else { return }
+                let generation = model.lockGeneration
+                Task { [weak model] in
+                    for await ids in await vaultStore.observeWrites() {
+                        guard let model, model.lockGeneration == generation else { return }
+                        model.writingIDs = ids
+                    }
+                }
+                Task {
+                    guard let keys = try? await crypto.currentKeys(), generation == model.lockGeneration else { return }
+                    relay.open(account: account, keys: keys, cloud: { settingsSyncViewModel.isEnabled },
+                               current: { [weak model] in
+                        guard let model, let work = model.itemWork else { return ([], 0, 0, false) }
+                        return (model.itemJobs.reduce(into: Set<String>()) { $0.formUnion($1.ids) },
+                                work.completed, work.total, work.paused)
+                    }, changed: { [weak model] ids, progress, sync in
+                        guard let model, model.lockGeneration == generation else { return }
+                        model.peerIDs = ids
+                        model.peerProgress = progress
+                        if sync {
+                            model.lastLocalEditAt = Date()
+                            if model.canSync { Task { _ = await model.syncNow() } }
+                        }
+                    })
+                    if model.itemWork != nil { relay.publish() }
+                }
+            }
+            model.workChanged = { relay.publish() }
+            model.closeRelay = { relay.close() }
         }
         model.bindHistory(settingsSyncViewModel.history)
         model.aliasSettingsSubscription = settingsSyncViewModel.$settings.dropFirst().sink { [weak model] _ in
@@ -430,5 +475,109 @@ extension AppContainer: RootViewModelDependencies {
         -> (repository: any SyncTimestampRepository, useCase: any GetLastSyncDateUseCase) {
         let repository = SyncTimestampRepositoryImpl(accountID: account.userId, legacyEmail: account.email)
         return (repository, GetLastSyncDateUseCaseImpl(repository: repository))
+    }
+}
+
+/// iOS supplies the Live Activity and its cancellation button. Never expose vault content.
+@MainActor
+private final class MobileItemActivity {
+    private let id = (Bundle.main.bundleIdentifier ?? "us.myong.vaultpass") + ".items." + UUID().uuidString
+    private var liveID: String?
+    private var task: BGContinuedProcessingTask?
+    private var updateTask: Task<Void, Never>?
+
+    private func content(_ work: ItemWork) -> ActivityContent<QueueAttributes.ContentState> {
+        ActivityContent(state: .init(count: work.completed, paused: work.paused, stopping: !work.running),
+                        staleDate: Date().addingTimeInterval(120))
+    }
+    private weak var work: ItemWork?
+
+    static func start(_ work: ItemWork) {
+        let activity = MobileItemActivity()
+        activity.work = work
+        activity.submit(work)
+    }
+
+    private func submit(_ work: ItemWork) {
+        let scheduler = BGTaskScheduler.shared
+        guard scheduler.register(forTaskWithIdentifier: id, using: .main, launchHandler: { [weak self] task in
+            MainActor.assumeIsolated {
+                guard let self, let work = self.work, work.running,
+                      let continued = task as? BGContinuedProcessingTask else {
+                    task.setTaskCompleted(success: false)
+                    return
+                }
+                self.task = continued
+                work.activeInBackground = true
+                continued.expirationHandler = { [weak work] in
+                    Task { @MainActor in work?.cancel() }
+                }
+                continued.progress.totalUnitCount = Int64(work.total)
+                self.update(work.completed)
+            }
+        }) else {
+            work.foregroundOnly = true
+            return
+        }
+        let request = BGContinuedProcessingTaskRequest(identifier: id, title: "Updating vault",
+                                                       subtitle: "0 / \(work.total)")
+        request.strategy = .fail
+        do {
+            try scheduler.submit(request)
+            liveID = try? Activity.request(attributes: QueueAttributes(token: id, total: work.total),
+                                         content: content(work), pushType: nil).id
+            QueueCommand.handle = { [weak self] token, command in
+                guard let self, token == self.id, let work = self.work else { return }
+                switch command {
+                case "pause": work.setPaused(true)
+                case "resume": work.setPaused(false)
+                case "stop": work.stop()
+                default: break
+                }
+            }
+            work.onState = { [weak self, weak work] in
+                if let work { self?.update(work.completed) }
+            }
+            work.onAdvance = { [weak self] in self?.update($0) }
+            work.onFinish = { [self] success in
+                QueueCommand.handle = nil
+                updateTask?.cancel()
+                if let liveID {
+                    Task {
+                        await Self.send(liveID)
+                    }
+                }
+                if let task {
+                    task.expirationHandler = nil
+                    task.setTaskCompleted(success: success)
+                    self.task = nil
+                } else {
+                    BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
+                }
+            }
+        } catch {
+            work.foregroundOnly = true
+        }
+    }
+
+    @concurrent nonisolated static func send(_ id: String, _ value: ActivityContent<QueueAttributes.ContentState>? = nil) async {
+        guard let live = Activity<QueueAttributes>.activities.first(where: { $0.id == id }) else { return }
+        if let value { await live.update(value) }
+        else { await live.end(nil, dismissalPolicy: .immediate) }
+    }
+
+    private func update(_ count: Int) {
+        guard let work else { return }
+        if let liveID {
+            let next = content(work)
+            updateTask?.cancel()
+            updateTask = Task {
+                guard !Task.isCancelled else { return }
+                await Self.send(liveID, next)
+            }
+        }
+        guard let task else { return }
+        task.progress.completedUnitCount = Int64(count)
+        task.updateTitle(work.paused ? "Paused" : "Updating vault", subtitle: "\(count) / \(work.total)")
     }
 }

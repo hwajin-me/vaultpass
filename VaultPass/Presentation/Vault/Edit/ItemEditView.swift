@@ -148,6 +148,14 @@ struct ItemEditView: View {
         #endif
         .onGeometryChange(for: CGSize.self) { $0.size } action: { liveSize.value = $0 }
         .toolbar { actions }
+        .overlay(alignment: .top) {
+            if viewModel.isSaving {
+                ProgressView(viewModel.isEditing ? "Saving changes…" : "Creating item…")
+                    .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+                    .padding()
+                    .accessibilityIdentifier("vault.saveProgress")
+            }
+        }
         #if os(iOS)
         .background(Color.platformWindowBackground)
         // A swipe would close the sheet without asking; Cancel asks first.

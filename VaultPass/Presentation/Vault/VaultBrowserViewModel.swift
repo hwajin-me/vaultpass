@@ -28,7 +28,7 @@ final class VaultBrowserViewModel: ObservableObject {
     var onSessionRevoked: (() -> Void)?
     var syncAction: (() async throws -> SyncResult)?
     @Published private(set) var isSyncing = false
-    var canSync: Bool { !isSyncing && syncAction != nil }
+    var canSync: Bool { !isSyncing && itemJobs.isEmpty && syncAction != nil }
 
     private var syncTask: Task<SyncResult, Error>?
     var syncGeneration = 0
@@ -468,6 +468,12 @@ final class VaultBrowserViewModel: ObservableObject {
 
     /// Collection permissions for one item (detail pane, menus, shortcuts).
     func permissions(for item: VaultItem) -> ItemPermissions {
+        var result = basePermissions(for: item)
+        if busy(item.id) { result.edit = false; result.delete = false; result.restore = false }
+        return result
+    }
+
+    func basePermissions(for item: VaultItem) -> ItemPermissions {
         var result = item.organizationId == nil && !item.isCertificate ? ItemPermissions.full : ItemPermissions(item: item, collections: collectionIndex)
         if decryptionFailures.contains(where: { $0.cipherID == item.id && SyncIssueDiagnostics.blocksEditing($0) }) { result.edit = false }
         return result
@@ -792,6 +798,18 @@ final class VaultBrowserViewModel: ObservableObject {
     // Equal result sets skip list publication. Views still need to know the new query finished.
     @Published var finishedSearchGeneration = 0
     @Published var searchFailed = false
+    @Published var itemJobs: [ItemWork] = []
+    var itemWork: ItemWork? { itemJobs.first(where: { $0.total > 1 }) ?? itemJobs.first }
+    @Published var writingIDs: Set<String> = []
+    @Published var peerIDs: Set<String> = []
+    @Published var peerProgress: String?
+    var openRelay: ((Account) -> Void)?
+    var closeRelay: (() -> Void)?
+    var workChanged: (() -> Void)?
+    var workEnded: (() -> Void)?
+    func busy(_ id: String) -> Bool { writingIDs.contains(id) || peerIDs.contains(id) || itemJobs.contains { $0.ids.contains(id) } }
+    func owns(_ work: ItemWork) -> Bool { itemJobs.contains { $0 === work } }
+    var continueItemWork: ((ItemWork) -> Void)?
     var lockGeneration = 0
 
     // VaultBrowserViewModel+Sync.swift
@@ -823,4 +841,157 @@ final class VaultBrowserViewModel: ObservableObject {
     var retryPasswordSaveAction: ((UUID) async throws -> Void)?
     var discardSyncIssueAction: ((UUID) async throws -> Void)?
     @Published var accessMode: VaultAccessMode = .online
+}
+
+/// Tracks settled requests, including skips. Only aggregate counts cross into system UI.
+@MainActor
+final class ItemWork: ObservableObject {
+    let title: String
+    let total: Int
+    @Published private(set) var completed = 0
+    @Published private(set) var running = true
+    @Published var foregroundOnly = false
+    var onAdvance: ((Int) -> Void)?
+    var onFinish: ((Bool) -> Void)?
+
+    let ids: Set<String>
+    @Published private(set) var paused = false
+    private var waiter: CheckedContinuation<Void, Never>?
+    var activeInBackground = false
+    var publish: (() -> Void)?
+    var onState: (() -> Void)?
+
+    func setPaused(_ value: Bool) {
+        guard running, paused != value else { return }
+        paused = value
+        if !value { wake() }
+        onState?()
+        publish?()
+    }
+
+    private func wake() {
+        let pending = waiter
+        waiter = nil
+        pending?.resume()
+    }
+
+    func ready() async -> Bool {
+        while paused && running && !Task.isCancelled {
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { waiter = $0 }
+            } onCancel: {
+                Task { @MainActor in self.stop() }
+            }
+        }
+        if Task.isCancelled { stop() }
+        return running
+    }
+
+    func stop() {
+        guard running else { return }
+        running = false
+        paused = false
+        wake()
+        onState?()
+    }
+
+    init(_ title: String, total: Int, ids: Set<String> = []) {
+        self.ids = ids
+        self.title = title
+        self.total = total
+    }
+
+    func advance(by count: Int = 1) {
+        guard running else { return }
+        completed = min(total, completed + count)
+        onAdvance?(completed)
+        publish?()
+    }
+
+    func cancel() { finish(success: false) }
+
+    func finish(success: Bool) {
+        let succeeded = running && success && completed == total
+        running = false
+        activeInBackground = false
+        wake()
+        onFinish?(succeeded)
+        onState = nil
+        onAdvance = nil
+        onFinish = nil
+    }
+}
+
+extension VaultBrowserViewModel {
+    func beginItemWork(_ title: String, ids: [String], atomic: Bool = false) -> ItemWork? {
+        let total = atomic ? min(ids.count, 1) : ids.count
+        guard total > 0 else { return nil }
+        guard !ids.contains(where: busy), total == 1 || !itemJobs.contains(where: { $0.total > 1 }) else {
+            actionError = "Wait for the current item operation to finish."
+            return nil
+        }
+        let work = ItemWork(title, total: total, ids: Set(ids))
+        itemJobs.append(work)
+        work.publish = { [weak self] in self?.workChanged?() }
+        workChanged?()
+        if total > 1 { continueItemWork?(work) }
+        return work
+    }
+
+    func endItemWork(_ work: ItemWork, success: Bool) {
+        guard owns(work) else { return }
+        if !work.running {
+            actionError = "Operation stopped. Check your vault before retrying. Requests already sent may still finish."
+        }
+        work.finish(success: success)
+        itemJobs.removeAll { $0 === work }
+        lastLocalEditAt = Date()
+        workChanged?()
+        workEnded?()
+    }
+}
+
+struct ItemWorkHUD: View {
+    @ObservedObject var work: ItemWork
+
+    var body: some View {
+        HStack(spacing: Spacing.rowHorizontal) {
+            if work.total == 1 {
+                ProgressView().controlSize(.small)
+            }
+            VStack(alignment: .leading, spacing: Spacing.headerGap) {
+                HStack {
+                    Text(work.paused ? "Paused" : work.running ? work.title : "Stopping…").font(Typography.progressLabel)
+                    if work.total > 1 {
+                        Spacer(minLength: Spacing.pageHeaderBottom)
+                        Text("\(work.completed) / \(work.total)").monospacedDigit().font(Typography.utility)
+                    }
+                }
+                if work.total > 1 {
+                    ProgressView(value: Double(work.completed), total: Double(work.total))
+                    if work.foregroundOnly { Text("Keep VaultPass open to finish.").font(Typography.utility) }
+                }
+            }
+            .accessibilityElement(children: .combine)
+            if work.total > 1 {
+                Button { work.setPaused(!work.paused) } label: {
+                    Image(systemName: work.paused ? "play.fill" : "pause.fill")
+                }
+                .buttonStyle(.glass).buttonBorderShape(.circle)
+                .accessibilityLabel(work.paused ? "Resume" : "Pause after current request")
+                .disabled(!work.running)
+                Button { work.stop() } label: {
+                    Image(systemName: "stop.fill")
+                }
+                .buttonStyle(.glass).buttonBorderShape(.circle)
+                .accessibilityLabel("Stop after current request")
+                .disabled(!work.running)
+            }
+        }
+        .padding(.horizontal, Spacing.pageMargin).padding(.vertical, Spacing.rowHorizontal)
+        .frame(maxWidth: ControlMetrics.sheetMinWidth)
+        .glassEffect(.regular, in: .rect(cornerRadius: Spacing.authCardCornerRadius))
+        .padding()
+        .accessibilityIdentifier("vault.itemProgress")
+    }
 }

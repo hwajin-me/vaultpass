@@ -82,16 +82,24 @@ extension VaultBrowserViewModel {
     /// saved one by one; the first failure stops the run and is reported.
     func setFavorite(_ favorite: Bool, ids: [String]) async {
         guard allowMutation() else { return }
+        guard let work = beginItemWork("Updating favorites…", ids: ids) else { return }
+        var failed = false
+        defer { endItemWork(work, success: !failed) }
         for id in ids {
+            guard await work.ready() else { break }
+            defer { work.advance() }
             guard let current = item(withID: id), !current.isCertificate, current.isFavorite != favorite else { continue }
             var draft = DraftVaultItem(current)
             draft.isFavorite = favorite
             do { _ = try await vault.update(draft) } catch {
+                failed = true
+                guard owns(work) else { return }
                 logger.error("Bulk favorite failed: \(error.localizedDescription, privacy: .public)")
                 actionError = error.localizedDescription
                 break
             }
         }
+        guard owns(work) else { return }
         refreshItems()
         refreshItemSelection()
         refreshCounts()
@@ -100,20 +108,27 @@ extension VaultBrowserViewModel {
     /// Moves every item to Trash, one request each; stops at the first failure.
     func moveToTrash(ids: [String]) async {
         guard allowMutation() else { return }
+        guard let work = beginItemWork("Moving to Trash…", ids: ids) else { return }
         var removed: Set<String> = []
+        defer { endItemWork(work, success: removed.count == ids.count) }
         // Items in read-only collections are skipped up front and reported, not attempted.
-        let blocked = ids.filter { id in item(withID: id).map { !permissions(for: $0).delete } ?? false }
+        let blocked = ids.filter { id in item(withID: id).map { !basePermissions(for: $0).delete } ?? false }
         let skipped = Set(blocked)
-        for id in ids where !skipped.contains(id) {
+        for id in ids {
+            guard await work.ready() else { break }
+            defer { work.advance() }
+            guard !skipped.contains(id) else { continue }
             do {
                 try await deleteUseCase.execute(id: id)
                 removed.insert(id)
             } catch {
+                guard owns(work) else { return }
                 logger.error("Bulk move to Trash failed: \(error.localizedDescription, privacy: .public)")
                 actionError = error.localizedDescription
                 break
             }
         }
+        guard owns(work) else { return }
         if !blocked.isEmpty, actionError == nil {
             actionError = blocked.count == 1
                 ? "1 item was not moved to Trash: \(ItemPermissions.readOnlyReason.lowercased())."

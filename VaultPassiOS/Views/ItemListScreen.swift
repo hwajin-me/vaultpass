@@ -94,10 +94,15 @@ struct ItemListScreen: View {
                 ForEach(vault.list.sections) { section in
                     Section {
                         ForEach(section.rows) { row in
-                            NavigationLink(value: VaultRoute.item(row.id)) { ItemRow(row: row, loader: coordinator.container.faviconLoader).equatable() }
+                            NavigationLink(value: VaultRoute.item(row.id)) {
+                                ItemRow(row: row, loader: coordinator.container.faviconLoader).equatable()
+                                if vault.busy(row.id) {
+                                    Label("Read-only", systemImage: "lock.fill").font(Typography.utility)
+                                }
+                            }
                                 .listRowInsets(EdgeInsets(top: Spacing.cardTop, leading: Spacing.pageMargin,
                                                           bottom: Spacing.cardBottom, trailing: Spacing.pageMargin))
-                                .modifier(ItemRowActions(vault: vault, row: row, readOnly: vault.isReadOnly))
+                                .modifier(ItemRowActions(vault: vault, row: row, readOnly: vault.isReadOnly || vault.busy(row.id)))
                                 .tag(row.id)
                         }
                     } header: { Text(section.letter).accessibilityAddTraits(.isHeader) }
@@ -203,7 +208,7 @@ struct ItemListScreen: View {
                     .accessibilityIdentifier("bulk.trash")
             }
         }
-        .disabled(ids.isEmpty || vault.isReadOnly || vault.list.pane != selection || vault.isGlobalSearch || vault.list.isPartial)
+        .disabled(ids.isEmpty || ids.contains(where: vault.busy) || vault.isReadOnly || vault.list.pane != selection || vault.isGlobalSearch || vault.list.isPartial)
     }
 
     private func stopSelecting() {

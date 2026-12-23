@@ -65,7 +65,17 @@ actor VaultRepositoryImpl: VaultRepository {
     /// save of the same item, then rebases on its confirmed revision.
     /// Owner token of each item being written. Cleared on lock: a stale owner's release is
     /// then a no-op, and its own generation check stops it before any further mutation.
-    private var busyItemIds: [String: UInt64] = [:]
+    private var busyItemIds: [String: UInt64] = [:] {
+        didSet { busyStream?.yield(Set(busyItemIds.keys)) }
+    }
+    private var busyStream: AsyncStream<Set<String>>.Continuation?
+    func observeWrites() -> AsyncStream<Set<String>> {
+        busyStream?.finish()
+        let pair = AsyncStream<Set<String>>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        busyStream = pair.continuation
+        pair.continuation.yield(Set(busyItemIds.keys))
+        return pair.stream
+    }
     private var itemWaiters: [String: [ItemWaiter]] = [:]
     private var nextLeaseToken: UInt64 = 0
     /// Open `beginBulkChanges()` calls; while non-zero, index rebuilds and notifications wait.
@@ -185,6 +195,8 @@ actor VaultRepositoryImpl: VaultRepository {
     }
 
     func clearVault() async {
+        busyStream?.finish()
+        busyStream = nil
         // Bumped first, before any suspension: every in-flight write checks it after each await.
         sessionGeneration &+= 1
         // Revision pairs captured before this point carry the old history ticket and are dropped.
@@ -623,4 +635,209 @@ nonisolated private extension ItemContent {
 }
 
 nonisolated private extension VaultItem {
+}
+
+import Network
+
+/// Only authenticated snapshots can mark items busy. No peer can issue a mutation.
+@MainActor
+final class ItemWorkRelay {
+    nonisolated struct Snapshot: Codable {
+        let source: UUID
+        let time: Date
+        let ids: Set<String>
+        let completed: Int
+        let total: Int
+        let paused: Bool
+    }
+
+    private static let service = "_vp-work._tcp"
+    private let source = UUID()
+    private let name = UUID().uuidString
+    private var key: SymmetricKey?
+    private var listener: NWListener?
+    private var browser: NWBrowser?
+    private var latest: Data?
+    private var loop: Task<Void, Never>?
+    private var seen: [UUID: Snapshot] = [:]
+    private var lastPublished = Date.distantPast
+    private var cloudEnabled: () -> Bool = { false }
+    private var current: () -> (Set<String>, Int, Int, Bool) = { ([], 0, 0, false) }
+    private var changed: ((Set<String>, String?, Bool) -> Void)?
+    private var enabled: Bool { AppDefaults.store.bool(forKey: "shareItemProgress") }
+    private lazy var cloudKey: String = {
+        let defaults = AppDefaults.store
+        let id = defaults.string(forKey: "progressDevice") ?? UUID().uuidString
+        defaults.set(id, forKey: "progressDevice")
+        return "queue." + id
+    }()
+    private var wroteCloud = false
+    private func removeCloud() {
+        if wroteCloud { NSUbiquitousKeyValueStore.default.removeObject(forKey: cloudKey) }
+        wroteCloud = false
+    }
+    private var pending = false
+    private var received = Set<NWEndpoint>()
+    private var connections = 0
+
+    func open(account: Account, keys: CryptoKeys, cloud: @escaping () -> Bool,
+              current: @escaping () -> (Set<String>, Int, Int, Bool),
+              changed: @escaping (Set<String>, String?, Bool) -> Void) {
+        close()
+        let scope = "VaultPass.item-work.v1|\(account.serverEnvironment.base.absoluteString)|\(account.userId)"
+        key = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: keys.macKey),
+                                    info: Data(scope.utf8), outputByteCount: 32)
+        self.cloudEnabled = cloud
+        self.current = current
+        self.changed = changed
+        loop = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.tick()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    private func browse() {
+        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: Self.service, domain: nil), using: .tcp)
+        browser.browseResultsChangedHandler = { [weak self] results, changes in
+            Task { @MainActor in
+                guard let self, self.key != nil else { return }
+                for change in changes {
+                    switch change {
+                    case .added(let result), .changed(_, let result, _): self.fetch(result.endpoint)
+                    default: break
+                    }
+                }
+            }
+        }
+        browser.start(queue: .main)
+        self.browser = browser
+    }
+
+    func close() {
+        removeCloud()
+        loop?.cancel()
+        browser?.cancel()
+        listener?.cancel()
+        listener = nil
+        browser = nil
+        key = nil
+        latest = nil
+        pending = false
+        seen.removeAll()
+        changed = nil
+        current = { ([], 0, 0, false) }
+    }
+
+    func publish() {
+        guard enabled, let key else { return }
+        let (ids, completed, total, paused) = current()
+        if total == 0 && latest == nil { return }
+        let now = Date()
+        if total > 0 && now.timeIntervalSince(lastPublished) < 1 { pending = true; return }
+        let state = Snapshot(source: source, time: now, ids: ids, completed: completed, total: total, paused: paused)
+        guard let data = try? JSONEncoder().encode(state), data.count < 800_000,
+              let packet = try? AES.GCM.seal(data, using: key).combined else { return }
+        pending = false
+        lastPublished = now
+        latest = packet
+        if cloudEnabled() {
+            // Leave room for settings and history in the shared KVS quota.
+            var cloudPacket = packet
+            if packet.count > 48_000 {
+                let counts = Snapshot(source: source, time: now, ids: [], completed: completed, total: total, paused: paused)
+                guard let small = try? JSONEncoder().encode(counts),
+                      let sealed = try? AES.GCM.seal(small, using: key).combined else { return }
+                cloudPacket = sealed
+            }
+            NSUbiquitousKeyValueStore.default.set(cloudPacket, forKey: cloudKey)
+            wroteCloud = true
+        }
+        if listener == nil, let server = try? NWListener(using: .tcp) {
+            server.newConnectionHandler = { [weak self] connection in
+                Task { @MainActor in
+                    guard let self, let packet = self.latest, self.connections < 8 else { connection.cancel(); return }
+                    self.connections += 1
+                    connection.start(queue: .main)
+                    connection.send(content: packet, contentContext: .finalMessage, isComplete: true,
+                                    completion: .contentProcessed { _ in connection.cancel() })
+                    try? await Task.sleep(for: .seconds(5))
+                    connection.cancel()
+                    self.connections -= 1
+                }
+            }
+            listener = server
+            server.start(queue: .main)
+        }
+        listener?.service = .init(name: name, type: Self.service, txtRecord: NWTXTRecord(["v": UUID().uuidString]))
+    }
+
+    private func tick() {
+        guard enabled else {
+            if browser != nil || latest != nil {
+                browser?.cancel()
+                browser = nil
+                listener?.cancel()
+                listener = nil
+                latest = nil
+                seen.removeAll()
+                removeCloud()
+                render(sync: false)
+            }
+            return
+        }
+        if browser == nil { browse(); publish() }
+        if !cloudEnabled() { removeCloud() }
+        if pending || (latest != nil && Date().timeIntervalSince(lastPublished) > 15 && current().2 > 0) { publish() }
+        if cloudEnabled() {
+            for (id, value) in NSUbiquitousKeyValueStore.default.dictionaryRepresentation where id.hasPrefix("queue.") && id != cloudKey {
+                if let data = value as? Data { accept(data) }
+            }
+        }
+        let expired = seen.values.contains { $0.total > 0 && Date().timeIntervalSince($0.time) > 60 }
+        seen = seen.filter { Date().timeIntervalSince($0.value.time) <= 60 }
+        if expired { render(sync: true) }
+        if latest != nil, Date().timeIntervalSince(lastPublished) > 60 {
+            listener?.cancel()
+            listener = nil
+            latest = nil
+            removeCloud()
+        }
+    }
+
+    private func fetch(_ endpoint: NWEndpoint) {
+        guard case .service(let peer, _, _, _) = endpoint, peer != name, received.count < 8,
+              received.insert(endpoint).inserted else { return }
+        let connection = NWConnection(to: endpoint, using: .tcp)
+        connection.start(queue: .main)
+        connection.receive(minimumIncompleteLength: 801_000, maximumLength: 801_000) { [weak self] data, _, _, _ in
+            connection.cancel()
+            Task { @MainActor in
+                self?.received.remove(endpoint)
+                if let data { self?.accept(data) }
+            }
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(5))
+            connection.cancel()
+        }
+    }
+
+    private func accept(_ packet: Data) {
+        guard enabled, let key, packet.count <= 801_000, let box = try? AES.GCM.SealedBox(combined: packet),
+              let data = try? AES.GCM.open(box, using: key),
+              let state = try? JSONDecoder().decode(Snapshot.self, from: data),
+              state.source != source, abs(state.time.timeIntervalSinceNow) <= 60,
+              state.time > (seen[state.source]?.time ?? .distantPast) else { return }
+        seen[state.source] = state
+        render(sync: state.total == 0)
+    }
+
+    private func render(sync: Bool) {
+        let active = seen.values.filter { $0.total > 0 }
+        let ids = active.reduce(into: Set<String>()) { $0.formUnion($1.ids) }
+        let message = active.first.map { "\($0.paused ? "Paused" : "Updating") on another device · \($0.completed) / \($0.total)" }
+        changed?(ids, message, sync)
+    }
 }

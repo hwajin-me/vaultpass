@@ -27,7 +27,9 @@ extension VaultBrowserViewModel {
     func emptyTrash() async {
         guard allowMutation() else { return }
         do {
+            let generation = lockGeneration
             let trashed = try await vault.items(for: .trash)
+            guard generation == lockGeneration else { return }
             await permanentlyDelete(ids: trashed.map(\.id))
         } catch {
             logger.error("Empty Trash failed to list items: \(error.localizedDescription, privacy: .public)")
@@ -48,8 +50,12 @@ extension VaultBrowserViewModel {
         var kept = 0
         var failures = 0
         var firstError: String?
+        guard let work = beginItemWork(verb == "restored" ? "Restoring…" : "Deleting permanently…", ids: ids) else { return }
+        defer { endItemWork(work, success: failures == 0 && kept == 0) }
         for id in ids {
-            if let item = item(withID: id), !permissions(for: item)[keyPath: allowed] {
+            guard await work.ready() else { break }
+            defer { work.advance() }
+            if let item = item(withID: id), !basePermissions(for: item)[keyPath: allowed] {
                 failures += 1
                 firstError = firstError ?? ItemPermissions.readOnlyReason
                 continue
@@ -63,6 +69,7 @@ extension VaultBrowserViewModel {
             case .gone: done.insert(id); continue
             }
             do {
+                guard await work.ready() else { break }
                 try await action(id)
                 done.insert(id)
             } catch VaultError.notInTrash {
@@ -73,6 +80,7 @@ extension VaultBrowserViewModel {
                 logger.error("Trash batch action failed: \(error.localizedDescription, privacy: .public)")
             }
         }
+        guard owns(work) else { return }
         logger.info("Trash batch: \(done.count, privacy: .public) \(verb, privacy: .public), \(failures, privacy: .public) failed")
         var messages: [String] = []
         if failures > 0 {
@@ -119,8 +127,12 @@ extension VaultBrowserViewModel {
     /// Errors are surfaced via `actionError` for the Presentation layer to show as an alert.
     func performSoftDelete(id: String) async {
         guard allowMutation() else { return }
+        guard let work = beginItemWork("Moving to Trash…", ids: [id]) else { return }
+        defer { endItemWork(work, success: work.completed == 1) }
         do {
             try await deleteUseCase.execute(id: id)
+            guard owns(work) else { return }
+            work.advance()
             vaultContentRevision &+= 1
             logger.info("Item soft-deleted: \(id, privacy: .public)")
             offerTrashUndo([id])
@@ -147,8 +159,12 @@ extension VaultBrowserViewModel {
     /// in the detail pane, deselects it (it has moved to the active vault).
     func performRestore(id: String) async {
         guard allowMutation() else { return }
+        guard let work = beginItemWork("Restoring…", ids: [id]) else { return }
+        defer { endItemWork(work, success: work.completed == 1) }
         do {
             try await restoreUseCase.execute(id: id)
+            guard owns(work) else { return }
+            work.advance()
             vaultContentRevision &+= 1
             logger.info("Item restored: \(id, privacy: .public)")
             if itemSelection?.id == id { itemSelection = nil }
@@ -165,9 +181,14 @@ extension VaultBrowserViewModel {
     func deleteUnreadable(id: String) async -> String? {
         guard decryptionFailures.contains(where: { $0.cipherID == id }) else { return "This item is no longer in the list." }
         guard !isReadOnly else { return VaultAccessError.readOnly.localizedDescription }
+        guard let work = beginItemWork("Deleting permanently…", ids: [id]) else { return actionError }
+        defer { endItemWork(work, success: work.completed == 1) }
         do {
             try await permanentDeleteUseCase.deleteUnreadable(id: id)
+            guard owns(work) else { return actionError }
+            work.advance()
             logger.info("Unreadable item deleted: \(id, privacy: .public)")
+            endItemWork(work, success: true)
             await syncNow()
             return nil
         } catch {
@@ -183,8 +204,12 @@ extension VaultBrowserViewModel {
     /// The caller is responsible for showing a confirmation alert before invoking this method.
     func performPermanentDelete(id: String) async {
         guard allowMutation() else { return }
+        guard let work = beginItemWork("Deleting permanently…", ids: [id]) else { return }
+        defer { endItemWork(work, success: work.completed == 1) }
         do {
             try await permanentDeleteUseCase.execute(id: id)
+            guard owns(work) else { return }
+            work.advance()
             vaultContentRevision &+= 1
             logger.info("Item permanently deleted: \(id, privacy: .public)")
             if itemSelection?.id == id { itemSelection = nil }

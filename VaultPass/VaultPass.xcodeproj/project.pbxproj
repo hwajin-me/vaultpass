@@ -1364,6 +1364,10 @@
 		F56AE473284ABBBE9BE4CD7D /* SafariFill.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FC9476C2C7B44E29B0B511A /* SafariFill.swift */; };
 		04FBB8C410F464A350C5D45C /* SafariItemIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 620D67BBF7E047E693526033 /* SafariItemIndex.swift */; };
 		7C72306347D32DEC370BF696 /* SSOLoginControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF43CAF01A7D000B42B620B5 /* SSOLoginControls.swift */; };
+		AE27B7C2F1D087510ACF0004 = {isa = PBXBuildFile; fileRef = AE27B7C2F1D087510ACF0001; };
+		AE27B7C2F1D087510ACF0005 = {isa = PBXBuildFile; fileRef = AE27B7C2F1D087510ACF0001; };
+		AE27B7C2F1D087510ACF0006 = {isa = PBXBuildFile; fileRef = AE27B7C2F1D087510ACF0002; };
+		AE27B7C2F1D087510ACF0007 = {isa = PBXBuildFile; fileRef = AE27B7C2F1D087510ACF0003; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1444,6 +1448,7 @@
 			dstPath = "";
 			dstSubfolderSpec = 13;
 			files = (
+				AE27B7C2F1D087510ACF0007,
 				98DEBFD551BBBFBBC51E4B7B /* VaultPassCredentialProvider.appex in Embed Foundation Extensions */,
 				C9A27F92434E5EF1D0A3B306 /* VaultPassSafariExtension.appex in ? */,
 			);
@@ -2106,6 +2111,9 @@
 		F264E53E2A6C0C29A0E8B140 /* SafariWebVaultSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariWebVaultSession.swift; sourceTree = "<group>"; };
 		8E9554E7F2104DA2A995BABF /* SafariFixtureVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariFixtureVault.swift; sourceTree = "<group>"; };
 		FF5F9CFD7B1ACB4400D84943 /* popup.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = popup.css; sourceTree = "<group>"; };
+		AE27B7C2F1D087510ACF0001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../VaultPassiOS/Activity/QueueActivity.swift; sourceTree = SOURCE_ROOT; };
+		AE27B7C2F1D087510ACF0002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../VaultPassiOS/Activity/QueueWidget.swift; sourceTree = SOURCE_ROOT; };
+		AE27B7C2F1D087510ACF0003 = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; path = VaultQueue.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -2672,6 +2680,7 @@
 				4309FD0D2F68121F0031C9F4 /* VaultPassTests.xctest */,
 				7532D5A98726D59086E40477 /* VaultPassUITests.xctest */,
 				F3E17E2F398F4D9D81682127 /* VaultPassSafariExtension.appex */,
+				AE27B7C2F1D087510ACF0003,
 				22D77F8AB6F1AE07211CF08F /* VaultPass.app */,
 				1FB4BCEFBD55B816AAE5DB46 /* VaultPassCredentialProvider.appex */,
 				7A5570AA6D49755353C376F4 /* VaultPassTests.xctest */,
@@ -3462,6 +3471,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				AE27B7C2F1D087510ACF0013,
 				0810E4DA51B93DE682E37FF9 /* PBXTargetDependency */,
 				AABD440EB14814C02716E011 /* PBXTargetDependency */,
 			);
@@ -3491,6 +3501,17 @@
 			);
 			productName = VaultPassSafariExtension;
 			productReference = D989AF1546B2C57FD0B4A923 /* VaultPassSafariExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		AE27B7C2F1D087510ACF0009 /* VaultQueue */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AE27B7C2F1D087510ACF0010;
+			buildPhases = (AE27B7C2F1D087510ACF0008,);
+			buildRules = ();
+			dependencies = ();
+			name = VaultQueue;
+			productName = VaultQueue;
+			productReference = AE27B7C2F1D087510ACF0003;
 			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
@@ -3546,6 +3567,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				AE27B7C2F1D087510ACF0009,
 				5E6690065EC6ABBF9697532A /* VaultPassCredentialProvider */,
 				434D9EB92F670B9C00052BCB /* VaultPass */,
 				4309FD0C2F68121F0031C9F4 /* VaultPassTests */,
@@ -4301,6 +4323,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AE27B7C2F1D087510ACF0004,
 				A2EAD1574BBC6E0A42AA334F /* CredentialImportScreen.swift in Sources */,
 				A2B4F7ED41FEDC133C53B5D5 /* CredentialExchangeViewModel.swift in Sources */,
 				D3A0F1E2C4B596877A6B5E02 /* CredentialImportPreviewView.swift in Sources */,
@@ -5040,6 +5063,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AE27B7C2F1D087510ACF0008 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (AE27B7C2F1D087510ACF0005,AE27B7C2F1D087510ACF0006,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -5084,6 +5108,7 @@
 			target = 91689EABFAE59C1064A99DE5 /* VaultPassSafariExtension-iOS */;
 			targetProxy = 9A194F67A26E416D4B866D59 /* PBXContainerItemProxy */;
 		};
+		AE27B7C2F1D087510ACF0013 = {isa = PBXTargetDependency; target = AE27B7C2F1D087510ACF0009; };
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -5871,6 +5896,44 @@
 			};
 			name = Debug;
 		};
+		AE27B7C2F1D087510ACF0011 = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = FC4A8B1C2F9D34E100123456;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ../VaultPassiOS/Activity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = us.myong.vaultpass.queue;
+				PRODUCT_NAME = VaultQueue;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AE27B7C2F1D087510ACF0012 = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = FC4A8B1C2F9D34E100123456;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ../VaultPassiOS/Activity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = us.myong.vaultpass.queue;
+				PRODUCT_NAME = VaultQueue;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -5973,6 +6036,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		AE27B7C2F1D087510ACF0010 = {isa = XCConfigurationList; buildConfigurations = (AE27B7C2F1D087510ACF0011,AE27B7C2F1D087510ACF0012,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */

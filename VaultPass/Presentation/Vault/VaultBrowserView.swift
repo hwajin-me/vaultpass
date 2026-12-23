@@ -179,7 +179,8 @@ struct VaultBrowserView: View {
                 scopeTitle:     viewModel.searchScopeTitle,
                 onSearchAllItems: { viewModel.searchAllItems() },
                 createActions:  emptyCreateActions,
-                listID:         viewModel.list.id
+                listID:         viewModel.list.id,
+                busyIDs:        viewModel.itemJobs.reduce(viewModel.peerIDs.union(viewModel.writingIDs)) { $0.union($1.ids) }
             )
             .equatable()
             .id(viewModel.list.pane)
@@ -520,6 +521,7 @@ struct VaultBrowserView: View {
             },
             detail: {
                 itemDetail
+                .environment(\.vaultReadOnly, viewModel.isReadOnly || viewModel.itemSelection.map { viewModel.busy($0.id) } == true)
                 .overlay(alignment: .bottom) {
                     // Undo above "Copied", so a copy right after a delete never covers Undo.
                     VStack(spacing: Spacing.none) {
@@ -533,6 +535,12 @@ struct VaultBrowserView: View {
             }
         )
         .navigationSplitViewStyle(.balanced)
+        .safeAreaInset(edge: .top) {
+            if let work = viewModel.itemWork { ItemWorkHUD(work: work) }
+            else if let progress = viewModel.peerProgress {
+                Label(progress, systemImage: "lock.icloud").font(Typography.utility).padding(Spacing.headerGap)
+            }
+        }
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
         .scrollEdgeEffectStyle(.soft, for: .top)

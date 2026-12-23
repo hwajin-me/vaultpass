@@ -581,6 +581,39 @@ final class AppContainer: ObservableObject {
         Task { [apiClient] in
             await apiClient.setSessionExpiredHandler { [weak model] in model?.onSessionRevoked?() }
         }
+        if !Self.isRunningTests && !FixtureIsolation.isActive {
+            let relay = ItemWorkRelay()
+            model.openRelay = { [weak model, crypto, vaultStore, settingsSyncViewModel] account in
+                guard let model else { return }
+                let generation = model.lockGeneration
+                Task { [weak model] in
+                    for await ids in await vaultStore.observeWrites() {
+                        guard let model, model.lockGeneration == generation else { return }
+                        model.writingIDs = ids
+                    }
+                }
+                Task {
+                    guard let keys = try? await crypto.currentKeys(), generation == model.lockGeneration else { return }
+                    relay.open(account: account, keys: keys, cloud: { settingsSyncViewModel.isEnabled },
+                               current: { [weak model] in
+                        guard let model, let work = model.itemWork else { return ([], 0, 0, false) }
+                        return (model.itemJobs.reduce(into: Set<String>()) { $0.formUnion($1.ids) },
+                                work.completed, work.total, work.paused)
+                    }, changed: { [weak model] ids, progress, sync in
+                        guard let model, model.lockGeneration == generation else { return }
+                        model.peerIDs = ids
+                        model.peerProgress = progress
+                        if sync {
+                            model.lastLocalEditAt = Date()
+                            if model.canSync { Task { _ = await model.syncNow() } }
+                        }
+                    })
+                    if model.itemWork != nil { relay.publish() }
+                }
+            }
+            model.workChanged = { relay.publish() }
+            model.closeRelay = { relay.close() }
+        }
         model.bindHistory(settingsSyncViewModel.history)
         model.aliasSettingsSubscription = settingsSyncViewModel.$settings.dropFirst().sink { [weak model] _ in
             model?.objectWillChange.send()

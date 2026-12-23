@@ -110,6 +110,12 @@ struct VaultTabs: View {
         .tabViewStyle(.sidebarAdaptable)
         .tabBarMinimizeBehavior(.onScrollDown)
         .overlay(alignment: .bottom) { feedback }
+        .safeAreaInset(edge: .top) {
+            if let work = vault.itemWork { ItemWorkHUD(work: work) }
+            else if let progress = vault.peerProgress {
+                Label(progress, systemImage: "lock.icloud").font(Typography.utility).padding(Spacing.headerGap)
+            }
+        }
     }
 
     /// Undo above "Copied", so a copy right after a delete never covers Undo.

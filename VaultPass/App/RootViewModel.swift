@@ -413,6 +413,7 @@ final class RootViewModel: ObservableObject {
         // a known email; this corrects the UserDefaults key before handleSyncCompleted writes to it.
         if let account = container.authRepo.storedAccount() {
             vaultBrowserVM.history?.open(account)
+            vaultBrowserVM.openRelay?(account)
             let deps = container.makeSyncTimestampDependencies(for: account)
             vaultBrowserVM.updateSyncTimestamp(repository: deps.repository, useCase: deps.useCase)
         } else {

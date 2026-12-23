@@ -2,6 +2,18 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSBonjourServices</key>
+	<array><string>_vp-work._tcp</string></array>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).items.*</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>processing</string>
+	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>CFBundleURLTypes</key>
@@ -47,7 +59,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>VaultPass uses Face ID to unlock your vault.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>VaultPass connects to your Bitwarden or Vaultwarden server when it runs on your local network.</string>
+	<string>VaultPass connects to your local vault server and shares encrypted operation progress with your other devices.</string>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>ASCredentialExchangeActivity</string>

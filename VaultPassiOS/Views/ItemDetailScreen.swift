@@ -66,7 +66,7 @@ struct ItemDetailScreen: View {
     private func openRequestedEditor() {
         guard isOnScreen, coordinator.editRequest == itemID else { return }
         coordinator.editRequest = nil
-        if !vault.isReadOnly { editSequence += 1 }
+        if !vault.isReadOnly, !vault.busy(itemID) { editSequence += 1 }
     }
 
     private func attach(_ urls: [URL]) {
@@ -113,6 +113,7 @@ struct ItemDetailScreen: View {
             itemHistory: container.itemHistory
         )
         .toolbar { toolbar(item) }
+        .environment(\.vaultReadOnly, vault.isReadOnly || vault.busy(itemID))
     }
 
     @ToolbarContentBuilder private func toolbar(_ item: VaultItem) -> some ToolbarContent {

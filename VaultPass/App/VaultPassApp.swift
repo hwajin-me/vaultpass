@@ -283,6 +283,7 @@ struct VaultPassApp: App {
                         collections: vaultBrowserVM.collections
                     )
                     // Wire the list-pane refresh callback to the shared VaultBrowserViewModel.
+                    vm.progressOwner = vaultBrowserVM
                     vm.onSaveSuccess = { [weak vaultBrowserVM] updatedItem in
                         vaultBrowserVM?.handleItemSaved(updatedItem)
                     }
@@ -309,6 +310,7 @@ struct VaultPassApp: App {
                             folders: vaultBrowserVM.folders, organizations: vaultBrowserVM.organizations, collections: cols
                         )
                     }
+                    vm.progressOwner = vaultBrowserVM
                     vm.onSaveSuccess = { [weak vaultBrowserVM] item in
                         vaultBrowserVM?.handleItemSaved(item)
                     }
