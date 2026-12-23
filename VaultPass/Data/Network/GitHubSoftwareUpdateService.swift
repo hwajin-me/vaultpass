@@ -151,10 +151,24 @@ nonisolated final class GitHubSoftwareUpdateService: SoftwareUpdateService {
     }
 
     func check(current: SemanticVersion, includePrereleases: Bool) async throws -> UpdateCheckResult {
-        if includePrereleases {
-            return try await fetchRelease(url: SoftwareUpdatePolicy.releasesListURL,
-                                          current: current, includePrereleases: true)
+        let stable = try await checkStable(current: current)
+        guard includePrereleases else { return stable }
+        // The stable channel is authoritative even when beta checks are enabled.
+        let betaFloor: SemanticVersion
+        if case .available(let update) = stable {
+            betaFloor = update.version
+        } else {
+            betaFloor = current
         }
+        if let beta = try? await fetchRelease(url: SoftwareUpdatePolicy.releasesListURL,
+                                              current: betaFloor, includePrereleases: true),
+           case .available = beta {
+            return beta
+        }
+        return stable
+    }
+
+    private func checkStable(current: SemanticVersion) async throws -> UpdateCheckResult {
         do {
             return try await fetchRelease(url: SoftwareUpdatePolicy.stableManifestURL,
                                           current: current, includePrereleases: false)

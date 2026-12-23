@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.13
+
+- Check the central update feed even when beta updates are enabled.
+
 ## Unreleased
 
 ## 1.0.12
