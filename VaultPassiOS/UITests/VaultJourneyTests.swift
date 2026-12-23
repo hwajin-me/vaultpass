@@ -1109,12 +1109,7 @@ extension VaultJourneyTests {
             expect(control, label)
             control.tap()
         }
-        func capture(_ name: String) {
-            let attachment = XCTAttachment(screenshot: browser.screenshot())
-            attachment.name = name
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
+        // Safari may display personal browser data, so do not attach its screen to test results.
         XCUIDevice.shared.system.open(url)
         let user = browser.webViews.textFields.firstMatch
         expect(user, "Local HTTPS form")
@@ -1122,11 +1117,9 @@ extension VaultJourneyTests {
         tap("VaultPass")
         let unlock = browser.buttons["Unlock with biometrics"].firstMatch
         expect(unlock, "Native extension ready")
-        capture("safari-extension")
         unlock.tap()
         let message = browser.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "No saved vault")).firstMatch
         expect(message, "Signed-out native response")
-        capture("safari-no-vault")
         browser.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.13)).tap()
         user.tap()
         user.typeText("sample")
@@ -1136,10 +1129,8 @@ extension VaultJourneyTests {
         browser.webViews.buttons["Sign in"].firstMatch.tap()
         let provider = browser.alerts.buttons["VaultPass"].firstMatch
         expect(provider, "System save chooser")
-        capture("safari-save")
         provider.tap()
         expect(browser.secureTextFields["Master password"].firstMatch, "VaultPass unlock")
-        capture("safari-provider")
         if browser.buttons["Cancel"].firstMatch.exists { browser.buttons["Cancel"].firstMatch.tap() }
     }
 }

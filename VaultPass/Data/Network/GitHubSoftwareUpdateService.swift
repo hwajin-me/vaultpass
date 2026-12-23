@@ -328,7 +328,7 @@ nonisolated final class GitHubSoftwareUpdateService: SoftwareUpdateService {
                                             attributes: [.posixPermissions: 0o700])
             try fileManager.copyItem(at: verifiedApp, to: staged)
         } catch {
-            logger.error("Staging the update failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("Staging the update failed: \(error.localizedDescription, privacy: .private)")
             throw UpdateError.saveFailed
         }
         try Self.verify(staged, newerThan: current, team: teamIdentifier)
@@ -338,7 +338,7 @@ nonisolated final class GitHubSoftwareUpdateService: SoftwareUpdateService {
                 try Self.swapItems(staged, destination)
             } catch {
                 // An atomic swap that fails has moved nothing.
-                logger.error("Replacing the existing copy failed: \(error.localizedDescription, privacy: .public)")
+                logger.error("Replacing the existing copy failed: \(error.localizedDescription, privacy: .private)")
                 throw UpdateError.replaceFailed
             }
             do {
@@ -346,14 +346,14 @@ nonisolated final class GitHubSoftwareUpdateService: SoftwareUpdateService {
             } catch {
                 // `staged` now holds the previous copy: put it back.
                 do { try Self.swapItems(staged, destination) } catch {
-                    logger.fault("Restoring the previous copy failed: \(error.localizedDescription, privacy: .public)")
+                    logger.fault("Restoring the previous copy failed: \(error.localizedDescription, privacy: .private)")
                 }
                 throw error
             }
             // The previous copy is inside the private folder removed below.
         } else {
             do { try fileManager.moveItem(at: staged, to: destination) } catch {
-                logger.error("Saving the update failed: \(error.localizedDescription, privacy: .public)")
+                logger.error("Saving the update failed: \(error.localizedDescription, privacy: .private)")
                 throw UpdateError.saveFailed
             }
             do { try Self.verify(destination, newerThan: current, team: teamIdentifier) } catch {
@@ -388,7 +388,7 @@ nonisolated final class GitHubSoftwareUpdateService: SoftwareUpdateService {
             staging = try fileManager.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                           appropriateFor: target, create: true)
         } catch {
-            logger.error("No staging folder beside the installed app: \(error.localizedDescription, privacy: .public)")
+            logger.error("No staging folder beside the installed app: \(error.localizedDescription, privacy: .private)")
             throw Self.isPermissionError(error) ? UpdateError.installLocationNotWritable : UpdateError.saveFailed
         }
         // Kept only if the previous copy could not be put back: it is then the sole copy of it.
@@ -402,14 +402,14 @@ nonisolated final class GitHubSoftwareUpdateService: SoftwareUpdateService {
         }
         let staged = staging.appendingPathComponent(target.lastPathComponent)
         do { try fileManager.copyItem(at: verifiedApp, to: staged) } catch {
-            logger.error("Staging the update failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("Staging the update failed: \(error.localizedDescription, privacy: .private)")
             throw Self.isPermissionError(error) ? UpdateError.installLocationNotWritable : UpdateError.saveFailed
         }
         try Self.verify(staged, newerThan: current, team: teamIdentifier)
 
         do { try Self.swapItems(staged, target) } catch {
             // A failed atomic swap moved nothing: the running copy is untouched.
-            logger.error("Replacing the running app failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("Replacing the running app failed: \(error.localizedDescription, privacy: .private)")
             throw Self.isPermissionError(error) ? UpdateError.installLocationNotWritable : UpdateError.replaceFailed
         }
         do {
@@ -418,14 +418,14 @@ nonisolated final class GitHubSoftwareUpdateService: SoftwareUpdateService {
             // `staged` now holds the previous copy: put it back.
             do { try Self.swapItems(staged, target) } catch {
                 keepsStaging = true
-                logger.fault("Restoring the previous copy failed: \(error.localizedDescription, privacy: .public)")
+                logger.fault("Restoring the previous copy failed: \(error.localizedDescription, privacy: .private)")
             }
             throw error
         }
         // The previous copy (now at `staged`) goes to the Trash, where the user can restore it.
         // If that fails it is deleted with the staging folder.
         do { try fileManager.trashItem(at: staged, resultingItemURL: nil) } catch {
-            logger.error("Moving the previous copy to the Trash failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("Moving the previous copy to the Trash failed: \(error.localizedDescription, privacy: .private)")
         }
         removeLogged(folder, what: "temporary download")
         logger.info("Update installed")
@@ -449,7 +449,7 @@ nonisolated final class GitHubSoftwareUpdateService: SoftwareUpdateService {
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         do { try process.run() } catch {
-            logger.error("Starting the relaunch helper failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("Starting the relaunch helper failed: \(error.localizedDescription, privacy: .private)")
             throw UpdateError.relaunchFailed
         }
         relaunchPipe.keep(pipe)
@@ -478,7 +478,7 @@ nonisolated final class GitHubSoftwareUpdateService: SoftwareUpdateService {
                 // Read-only handle: closing cannot lose data, but a failure is still logged.
                 do { try handle.close() } catch {
                     Logger(subsystem: "com.vaultpass", category: "SoftwareUpdate")
-                        .error("Closing the archive failed: \(error.localizedDescription, privacy: .public)")
+                        .error("Closing the archive failed: \(error.localizedDescription, privacy: .private)")
                 }
             }
             var hasher = SHA256()
@@ -505,7 +505,7 @@ nonisolated final class GitHubSoftwareUpdateService: SoftwareUpdateService {
         do {
             entries = try FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil)
         } catch {
-            logger.error("Listing temporary files failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("Listing temporary files failed: \(error.localizedDescription, privacy: .private)")
             return
         }
         for entry in entries where entry.lastPathComponent.hasPrefix(SoftwareUpdatePolicy.temporaryFolderPrefix) {
@@ -530,7 +530,7 @@ nonisolated final class GitHubSoftwareUpdateService: SoftwareUpdateService {
     /// logged rather than shown because the user's action has already succeeded or failed.
     private func removeLogged(_ url: URL, what: String) {
         do { try FileManager.default.removeItem(at: url) } catch {
-            logger.error("Could not remove the \(what, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            logger.error("Could not remove the \(what, privacy: .public): \(error.localizedDescription, privacy: .private)")
         }
     }
 
@@ -685,7 +685,7 @@ nonisolated final class GitHubSoftwareUpdateService: SoftwareUpdateService {
         } catch {
             // Missing facts fail the identity check below with `signatureInvalid`.
             Logger(subsystem: "com.vaultpass", category: "SoftwareUpdate")
-                .error("Reading the update's Info.plist failed: \(error.localizedDescription, privacy: .public)")
+                .error("Reading the update's Info.plist failed: \(error.localizedDescription, privacy: .private)")
             plist = [:]
         }
         return SignedBundleFacts(teamIdentifier: signing[kSecCodeInfoTeamIdentifier as String] as? String,
@@ -788,7 +788,7 @@ nonisolated private final class ArchiveTransfer: NSObject, URLSessionDownloadDel
             lock.withLock { moved = true }
         } catch {
             Logger(subsystem: "com.vaultpass", category: "SoftwareUpdate")
-                .error("Keeping the downloaded archive failed: \(error.localizedDescription, privacy: .public)")
+                .error("Keeping the downloaded archive failed: \(error.localizedDescription, privacy: .private)")
             lock.withLock { if failure == nil { failure = .unpackFailed } }
         }
     }
@@ -862,7 +862,7 @@ nonisolated final class UpdateResponseCache: @unchecked Sendable {
         do {
             defaults.set(try JSONEncoder().encode(response), forKey: Self.responseKey)
         } catch {
-            logger.error("Storing the update response failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("Storing the update response failed: \(error.localizedDescription, privacy: .private)")
             defaults.removeObject(forKey: Self.responseKey)
         }
     }

@@ -35,6 +35,8 @@ On macOS, the direct-download build checks a GitHub-hosted release feed (includi
 
 Secrets and authentication material are stored using the system Keychain. VaultPass keeps an encrypted offline vault cache and uses an App Group and shared Keychain access so its app and credential/Safari extensions can cooperate. Preferences and non-secret metadata are also stored locally. Decrypted vault data is used in memory while unlocked; locking clears active decrypted state. Device security and other software with access to your device still matter.
 
+If you choose a plain JSON export, VaultPass writes unencrypted vault data to the location you select. Other apps, backups or sync services with access to that location may read the file. If you move a plain import file to the Trash from VaultPass, it can still be restored until the Trash is emptied.
+
 Copying a secret places it on the system clipboard so another app can paste it. VaultPass marks copied secrets as concealed on macOS and restricts clipboard propagation where the platform supports it. It schedules clearing according to the clipboard timeout and avoids overwriting a newer clipboard value. Other apps or clipboard tools may read or retain copied content before it clears; clearing is not a guarantee against that access.
 
 ## Children and contact
