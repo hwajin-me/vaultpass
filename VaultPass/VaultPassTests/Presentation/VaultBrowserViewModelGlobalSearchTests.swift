@@ -499,7 +499,7 @@ extension VaultBrowserViewModelGlobalSearchTests {
 // MARK: - Ranked full-field search
 
 /// Returns ranked results in a fixed order and records whether concealed values were asked for.
-private final class RankedSearchStub: RankedSearchVaultUseCase, @unchecked Sendable {
+private final class RankedSearchStub: @MainActor RankedSearchVaultUseCase {
     let results: VaultSearchResults
     /// Returned for an empty query (the whole category).
     let all: [VaultItem]

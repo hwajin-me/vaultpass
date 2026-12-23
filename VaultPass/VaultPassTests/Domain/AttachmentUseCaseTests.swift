@@ -3,7 +3,7 @@ import XCTest
 
 // MARK: - Mocks
 
-private final class MockAttachmentRepository: AttachmentTransferRepository {
+private final class MockAttachmentRepository: @MainActor AttachmentTransferRepository {
     var lastFileURL: URL?
     var progressSent = false
 
