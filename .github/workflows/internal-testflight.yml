@@ -1,0 +1,33 @@
+name: Deploy TestFlight Internal Only
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable version tag to upload or resume
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  deploy:
+    uses: hwajin-me/homebrew-tap/.github/workflows/internal-testflight.yml@03a1393f2612332c9c011ea9d2eaef5fe09cfff6
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+      automation_ref: 03a1393f2612332c9c011ea9d2eaef5fe09cfff6
+      mac_app_id: ${{ vars.TESTFLIGHT_MAC_APP_ID || vars.TESTFLIGHT_APP_ID }}
+      ios_app_id: ${{ vars.TESTFLIGHT_IOS_APP_ID || vars.TESTFLIGHT_APP_ID }}
+      mac_group_id: ${{ vars.TESTFLIGHT_MAC_GROUP_ID || vars.TESTFLIGHT_INTERNAL_GROUP_ID }}
+      ios_group_id: ${{ vars.TESTFLIGHT_IOS_GROUP_ID || vars.TESTFLIGHT_INTERNAL_GROUP_ID }}
+      notes_locale: ${{ vars.TESTFLIGHT_NOTES_LOCALE || 'en-US' }}
+    secrets:
+      apple_team_id: ${{ secrets.APPLE_TEAM_ID }}
+      distribution_p12: ${{ secrets.TESTFLIGHT_DISTRIBUTION_P12 }}
+      distribution_password: ${{ secrets.TESTFLIGHT_DISTRIBUTION_PASSWORD }}
+      mac_installer_p12: ${{ secrets.TESTFLIGHT_MAC_INSTALLER_P12 }}
+      mac_installer_password: ${{ secrets.TESTFLIGHT_MAC_INSTALLER_PASSWORD }}
+      app_store_profiles: ${{ secrets.TESTFLIGHT_PROFILES_ZIP }}
+      asc_private_key: ${{ secrets.TESTFLIGHT_ASC_PRIVATE_KEY }}
+      asc_key_id: ${{ secrets.TESTFLIGHT_ASC_KEY_ID }}
+      asc_issuer_id: ${{ secrets.TESTFLIGHT_ASC_ISSUER_ID }}

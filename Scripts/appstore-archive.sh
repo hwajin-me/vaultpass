@@ -20,6 +20,10 @@ case "$platform" in
   *) fail "Expected macos or ios" ;;
 esac
 . Scripts/team-id.sh
+xcode_auth=()
+if [[ -n "${ASC_KEY_PATH:-}" ]]; then
+  xcode_auth=(-authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "${ASC_KEY_ID:?}" -authenticationKeyIssuerID "${ASC_ISSUER_ID:?}")
+fi
 output="$(pwd)/dist/appstore/$platform"
 mkdir -p "$output"
 archive="$output/VaultPass.xcarchive"
@@ -39,7 +43,7 @@ cat > "$options" <<PLIST
 <key>signingStyle</key><string>automatic</string>
 </dict></plist>
 PLIST
-args=(-project "$project" -scheme "$scheme" -configuration Release -destination "$destination" -archivePath "$archive" -allowProvisioningUpdates)
+args=(-project "$project" -scheme "$scheme" -configuration Release -destination "$destination" -archivePath "$archive" -allowProvisioningUpdates ${xcode_auth[@]+"${xcode_auth[@]}"})
 if [[ "$platform" == macos ]]; then args+=(-xcconfig VaultPass/AppStore.xcconfig); fi
 if [[ -n "${DERIVED_DATA:-}" ]]; then args+=(-derivedDataPath "$DERIVED_DATA"); fi
 xcodebuild "${args[@]}" "DEVELOPMENT_TEAM=$TEAM_ID" CODE_SIGN_STYLE=Automatic archive
@@ -60,7 +64,7 @@ if [[ "$platform" == macos ]]; then
   done < <(find "$app" -type d \( -name '*.app' -o -name '*.appex' -o -name '*.bundle' -o -name '*.framework' \) -print0)
   [[ "$count" -ge 3 ]] || fail "Expected app, Safari and AutoFill bundles"
 fi
-xcodebuild -exportArchive -archivePath "$archive" -exportPath "$output" -exportOptionsPlist "$options" -allowProvisioningUpdates "DEVELOPMENT_TEAM=$TEAM_ID"
+xcodebuild -exportArchive -archivePath "$archive" -exportPath "$output" -exportOptionsPlist "$options" -allowProvisioningUpdates ${xcode_auth[@]+"${xcode_auth[@]}"} "DEVELOPMENT_TEAM=$TEAM_ID"
 if [[ "$destination_kind" == upload ]]; then
   if [[ "$internal_only" == true ]]; then kind='a TestFlight Internal Only'; else kind='a submittable'; fi
   printf 'Uploaded to App Store Connect as %s build.\nIt appears in TestFlight after processing; answer export compliance there if asked.\n' "$kind"
