@@ -247,16 +247,17 @@ final class CredentialExchangeMapperTests: XCTestCase {
             totp: "otpauth://totp/Example%20Co:otp%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example%20Co",
             notes: nil, customFields: [])))
         let exported = try CredentialExchangeMapper.exportItems([source])
-        let totp = try XCTUnwrap(exported.account.items[0].credentials.compactMap {
-            if case .totp(let value) = $0 { return value }; return nil
-        }.first)
+        func firstTOTP(_ credentials: [ASImportableCredential]) -> ASImportableCredential.TOTP? {
+            for case .totp(let value) in credentials { return value }
+            return nil
+        }
+        let totp = try XCTUnwrap(firstTOTP(exported.account.items[0].credentials))
         XCTAssertEqual(totp.userName, "otp@example.com")
         XCTAssertEqual(totp.issuer, "Example Co")
         let imported = try CredentialExchangeMapper.importAccount(exported.account)
         let again = try CredentialExchangeMapper.exportItems(imported.drafts.map(VaultItem.init))
-        XCTAssertEqual(again.account.items[0].credentials.compactMap {
-            if case .totp(let value) = $0 { return value }; return nil
-        }.first, totp)
+        let roundTripped = try XCTUnwrap(firstTOTP(again.account.items[0].credentials))
+        XCTAssertEqual(roundTripped, totp)
         guard case .login(let login) = imported.drafts[0].content else { return XCTFail("Expected login") }
         XCTAssertEqual(URLComponents(string: try XCTUnwrap(login.totp))?.path, "/Example Co:otp@example.com")
     }
