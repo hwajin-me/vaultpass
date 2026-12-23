@@ -696,7 +696,40 @@ struct VaultBrowserView: View {
                 Task { await viewModel.refreshSends() }
             }
         }
-        .focusedSceneValue(\.vaultMenu, VaultMenuContext(
+        .focusedSceneValue(\.vaultMenu, browserMenuContext)
+        .environment(\.vaultCanShare, !viewModel.organizations.isEmpty)
+        .environment(\.vaultCanArchive, viewModel.isArchiveAvailable)
+        .sheet(isPresented: Binding(get: { viewModel.verificationItem != nil }, set: { if !$0 { viewModel.cancelVerification() } }),
+               onDismiss: {
+                   let action = afterVerification
+                   afterVerification = nil
+                   action?()
+                   if action == nil { listFocused = true }
+               }) {
+            verificationSheet
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            viewModel.cancelVerification()
+            verificationExpiryTask?.cancel()
+            verificationExpiryTask = Task {
+                do {
+                    if verificationTimeout == 0 { return }
+                    try await Task.sleep(for: .seconds(verificationTimeout.isFinite ? max(1, verificationTimeout) : SecretDisplay.revealTimeoutSeconds))
+                    viewModel.verifiedItemID = nil
+                } catch { /* Reactivated before the timeout: verification stays. */ }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            verificationExpiryTask?.cancel()
+        }
+        .onDisappear { menuCodeTask?.cancel(); viewModel.verifiedItemID = nil; viewModel.cancelVerification() }
+        // The browser can outlive a lock (menu bar mode): a code read before it must not be copied after.
+        .onReceive(NotificationCenter.default.publisher(for: .vaultDidLock)) { _ in menuCodeTask?.cancel(); menuCodeTask = nil }
+        .environment(\.vaultReadOnly, viewModel.isReadOnly)
+    }
+
+    private var browserMenuContext: VaultMenuContext {
+        VaultMenuContext(
             item: viewModel.itemSelection,
             permissions: viewModel.itemSelection.map { viewModel.permissions(for: $0) } ?? .full,
             selectionCount: viewModel.selectedItemIDs.count,
@@ -731,42 +764,17 @@ struct VaultBrowserView: View {
             movableItemIDs: movableItemIDs,
             moveToFolder: { ids, folderId in viewModel.moveItemsToFolder(itemIds: ids, folderId: folderId) },
             isEditingText: isSearchFieldFocused || viewModel.editSheetOpen || createViewModel != nil,
-            importAuthenticator: importAuthenticatorAction))
-        .environment(\.vaultCanShare, !viewModel.organizations.isEmpty)
-        .environment(\.vaultCanArchive, viewModel.isArchiveAvailable)
-        .sheet(isPresented: Binding(get: { viewModel.verificationItem != nil }, set: { if !$0 { viewModel.cancelVerification() } }),
-               onDismiss: {
-                   let action = afterVerification
-                   afterVerification = nil
-                   action?()
-                   if action == nil { listFocused = true }
-               }) {
-            MasterPasswordVerificationSheet(
-                itemName: viewModel.verificationItem?.name ?? "This item",
-                error: viewModel.verificationError,
-                busy: viewModel.verificationBusy,
-                verify: { await viewModel.verify($0) },
-                cancel: { viewModel.cancelVerification() })
-            .vaultpassWindowChrome()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-            viewModel.cancelVerification()
-            verificationExpiryTask?.cancel()
-            verificationExpiryTask = Task {
-                do {
-                    if verificationTimeout == 0 { return }
-                    try await Task.sleep(for: .seconds(verificationTimeout.isFinite ? max(1, verificationTimeout) : SecretDisplay.revealTimeoutSeconds))
-                    viewModel.verifiedItemID = nil
-                } catch { /* Reactivated before the timeout: verification stays. */ }
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            verificationExpiryTask?.cancel()
-        }
-        .onDisappear { menuCodeTask?.cancel(); viewModel.verifiedItemID = nil; viewModel.cancelVerification() }
-        // The browser can outlive a lock (menu bar mode): a code read before it must not be copied after.
-        .onReceive(NotificationCenter.default.publisher(for: .vaultDidLock)) { _ in menuCodeTask?.cancel(); menuCodeTask = nil }
-        .environment(\.vaultReadOnly, viewModel.isReadOnly)
+            importAuthenticator: importAuthenticatorAction)
+    }
+
+    private var verificationSheet: some View {
+        MasterPasswordVerificationSheet(
+            itemName: viewModel.verificationItem?.name ?? "This item",
+            error: viewModel.verificationError,
+            busy: viewModel.verificationBusy,
+            verify: { await viewModel.verify($0) },
+            cancel: { viewModel.cancelVerification() })
+        .vaultpassWindowChrome()
     }
 
     /// Delete-permanently, Empty Trash and Move to Trash confirmations.
