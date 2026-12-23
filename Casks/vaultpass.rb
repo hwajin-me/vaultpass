@@ -1,6 +1,6 @@
 cask "vaultpass" do
-  version "1.0.11"
-  sha256 "371c72bf0fe4ee83f32409b781726b3117f9d02bb147394770de4cd7f75c4845"
+  version "1.0.12"
+  sha256 "2082d7bc610ffd67115c6bfe85f45c0a3ff06f53b24e092151b588c003c52ce6"
 
   url "https://github.com/hwajin-me/vaultpass/releases/download/v#{version}/VaultPass-#{version}.zip"
   name "VaultPass"
