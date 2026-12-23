@@ -12,9 +12,10 @@ permissions:
   contents: write
 jobs:
   release:
-    uses: hwajin-me/homebrew-tap/.github/workflows/macos-build-release.yml@main
+    uses: hwajin-me/homebrew-tap/.github/workflows/macos-build-release.yml@08310dc1b13cc5f23ef43e7049f2cc9fc8f7f2b8
     with:
       tag: ${{ inputs.tag || github.ref_name }}
+      automation_ref: 08310dc1b13cc5f23ef43e7049f2cc9fc8f7f2b8
     secrets:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       APPLE_APPLICATION_P12: ${{ secrets.APPLE_APPLICATION_P12 }}
