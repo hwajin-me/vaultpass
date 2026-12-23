@@ -1,15 +1,15 @@
 {
-  "tag_name": "v1.0.10",
+  "tag_name": "v1.0.11",
   "draft": false,
   "prerelease": false,
   "body": "",
-  "html_url": "https://github.com/hwajin-me/vaultpass/releases/tag/v1.0.10",
+  "html_url": "https://github.com/hwajin-me/vaultpass/releases/tag/v1.0.11",
   "assets": [
     {
-      "name": "VaultPass-1.0.10.zip",
-      "size": 13524512,
-      "browser_download_url": "https://github.com/hwajin-me/vaultpass/releases/download/v1.0.10/VaultPass-1.0.10.zip",
-      "digest": "sha256:08a26910cac3e1e8500d64f801f360781a51a21bddebc5820aa45c89a0c610b4"
+      "name": "VaultPass-1.0.11.zip",
+      "size": 13755290,
+      "browser_download_url": "https://github.com/hwajin-me/vaultpass/releases/download/v1.0.11/VaultPass-1.0.11.zip",
+      "digest": "sha256:371c72bf0fe4ee83f32409b781726b3117f9d02bb147394770de4cd7f75c4845"
     }
   ]
 }
