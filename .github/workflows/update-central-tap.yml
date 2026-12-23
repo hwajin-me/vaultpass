@@ -25,7 +25,8 @@ jobs:
           set -euo pipefail
           [[ "$SOURCE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           GH_TOKEN="$SOURCE_TOKEN" gh release view "$SOURCE_TAG" --repo "$GITHUB_REPOSITORY" \
-            --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease) | not' | grep -qx true
+            --json isDraft,isPrerelease,body \
+            --jq '((.isDraft or .isPrerelease) | not) and ((.body // "") | test("\\S"))' | grep -qx true
           if [[ -z "$GH_TOKEN" ]]; then
             echo "::notice::Configure TAP_DISPATCH_TOKEN to dispatch from this repository."
             exit 0
