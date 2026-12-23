@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.0.12
+
+- Move selected items to Trash or delete them permanently in one request on supported servers. If the result is uncertain, VaultPass attempts to sync before you retry.
+- Keep the Mac account and sync controls below the scrolling sidebar and improve the contrast of folder action buttons.
+- Give Trash and Archive notices rounded backgrounds and consistent spacing above the item title.
+
 ## 1.0.10
 
 - Refresh Mac, iPhone and iPad screenshots and document installation through GitHub Releases, Homebrew and TestFlight.

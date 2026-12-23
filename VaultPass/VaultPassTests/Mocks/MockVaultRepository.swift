@@ -215,6 +215,11 @@ final class MockVaultRepository: VaultRepository {
 
     // MARK: - deleteItem stubbing
 
+    var bulkDeletion: (([String], Bool) throws -> Bool)?
+    func tryBulkDelete(ids: [String], permanent: Bool) async throws -> Bool {
+        try bulkDeletion?(ids, permanent) ?? false
+    }
+
     var stubbedDeleteError: Error?
     private(set) var deleteCallCount: Int = 0
     private(set) var lastDeletedId: String?

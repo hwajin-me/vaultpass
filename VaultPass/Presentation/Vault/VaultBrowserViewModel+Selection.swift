@@ -105,7 +105,7 @@ extension VaultBrowserViewModel {
         refreshCounts()
     }
 
-    /// Moves every item to Trash, one request each; stops at the first failure.
+    /// Move eligible items together, retaining per-item handling on older servers.
     func moveToTrash(ids: [String]) async {
         guard allowMutation() else { return }
         guard let work = beginItemWork("Moving to Trash…", ids: ids) else { return }
@@ -114,10 +114,22 @@ extension VaultBrowserViewModel {
         // Items in read-only collections are skipped up front and reported, not attempted.
         let blocked = ids.filter { id in item(withID: id).map { !basePermissions(for: $0).delete } ?? false }
         let skipped = Set(blocked)
-        for id in ids {
+        let eligible = ids.filter { !skipped.contains($0) }
+        work.advance(by: blocked.count)
+        if eligible.count > 1, await work.ready() {
+            do {
+                if try await vault.tryBulkDelete(ids: eligible, permanent: false) {
+                    removed.formUnion(eligible)
+                    work.advance(by: eligible.count)
+                }
+            } catch {
+                await reconcileBulkDeletionFailure(error, work: work)
+                return
+            }
+        }
+        for id in eligible where !removed.contains(id) {
             guard await work.ready() else { break }
             defer { work.advance() }
-            guard !skipped.contains(id) else { continue }
             do {
                 try await deleteUseCase.execute(id: id)
                 removed.insert(id)

@@ -12,6 +12,9 @@ struct VaultItemsSnapshot: Sendable {
 
 protocol VaultRepository: AnyObject, Sendable {
 
+    /// False means no change was attempted or the route is unsupported. Errors must not be replayed.
+    func tryBulkDelete(ids: [String], permanent: Bool) async throws -> Bool
+
     /// Invalidates in-flight sync publication on lock/sign-out.
     var sessionGeneration: UInt64 { get async }
     func isReadOnly() async -> Bool
@@ -153,6 +156,10 @@ protocol VaultRepository: AnyObject, Sendable {
     /// Calls nest; a lock ends every open bulk change.
     func beginBulkChanges() async
     func endBulkChanges() async
+}
+
+extension VaultRepository {
+    func tryBulkDelete(ids: [String], permanent: Bool) async throws -> Bool { false }
 }
 
 extension VaultRepository {

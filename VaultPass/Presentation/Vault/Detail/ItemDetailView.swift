@@ -128,14 +128,14 @@ struct ItemDetailView: View {
             let gate = secretGate(for: item, access: access)
             Form {
                 Group {
-                    if item.isDeleted { trashBanner(for: item) }
-                    else if item.isArchived { archiveBanner(for: item) }
-
-                    // A plain row avoids the grouped Form's extra section-header inset.
-                    itemHeader(for: item, access: access)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
+                    VStack(alignment: .leading, spacing: Spacing.rowHorizontal) {
+                        if item.isDeleted { trashBanner }
+                        else if item.isArchived { archiveBanner(for: item) }
+                        itemHeader(for: item, access: access)
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                     if let issue = decryptionFailures.first(where: { $0.cipherID == item.id }) {
                         InlineNotice(message: SyncIssueDiagnostics.text(issue), isError: true)
                     }
@@ -402,15 +402,16 @@ struct ItemDetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder
-    private func trashBanner(for item: VaultItem) -> some View {
+    private var trashBanner: some View {
         HStack(spacing: Spacing.headerGap) {
-            Image(systemName: "trash").foregroundStyle(.secondary)
+            Image(systemName: "trash").foregroundStyle(.secondary).accessibilityHidden(true)
             Text("This item is in Trash.").font(Typography.bannerText).foregroundStyle(.secondary)
             Spacer()
         }
         .padding(.vertical, Spacing.headerGap)
-        .background(Color.secondary.opacity(Opacity.trashBanner(contrast)))
+        .padding(.horizontal, Spacing.rowHorizontal)
+        .background(Color.secondary.opacity(Opacity.trashBanner(contrast)),
+                    in: RoundedRectangle(cornerRadius: ControlMetrics.cardCornerRadius))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(AccessibilityID.Trash.statusBanner)
     }
@@ -431,7 +432,9 @@ struct ItemDetailView: View {
             }
         }
         .padding(.vertical, Spacing.headerGap)
-        .background(Color.secondary.opacity(Opacity.trashBanner(contrast)))
+        .padding(.horizontal, Spacing.rowHorizontal)
+        .background(Color.secondary.opacity(Opacity.trashBanner(contrast)),
+                    in: RoundedRectangle(cornerRadius: ControlMetrics.cardCornerRadius))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.Archive.statusBanner)
     }

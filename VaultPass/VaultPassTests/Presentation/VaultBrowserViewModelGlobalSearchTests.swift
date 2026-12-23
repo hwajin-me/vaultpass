@@ -942,6 +942,37 @@ extension VaultBrowserViewModelGlobalSearchTests {
         XCTAssertEqual(model.actionError?.hasPrefix("1 of 3 items could not be restored"), true, model.actionError ?? "")
     }
 
+    func testBulkTrashOffersUndoAndEmptyTrashUsesOnePermanentRequest() async {
+        let useCase = RecordingTrashUseCase()
+        let model = await trashSUT(useCase)
+        var batches: [[String]] = []
+        vault.bulkDeletion = { ids, permanent in
+            XCTAssertEqual(permanent, !batches.isEmpty)
+            batches.append(ids.sorted())
+            return true
+        }
+        await model.moveToTrash(ids: ["2", "1"])
+        XCTAssertEqual(model.removalUndo.pending?.itemIDs, ["2", "1"])
+        await model.emptyTrash()
+        XCTAssertEqual(batches, [["1", "2"], ["t1", "t2", "t3"]])
+        XCTAssertTrue(useCase.calls.isEmpty)
+    }
+
+    func testAmbiguousDeletionSyncsWithoutReplaying() async {
+        let useCase = RecordingTrashUseCase()
+        let model = await trashSUT(useCase)
+        vault.bulkDeletion = { _, _ in throw URLError(.timedOut) }
+        var syncs = 0
+        model.syncAction = {
+            syncs += 1
+            return SyncResult(syncedAt: .now, totalCiphers: 5, failedDecryptionCount: 0)
+        }
+        await model.emptyTrash()
+        XCTAssertEqual(syncs, 1)
+        XCTAssertTrue(useCase.calls.isEmpty)
+        XCTAssertNotNil(model.actionError)
+    }
+
     func testBatchDeleteWithoutFailuresReportsNothing() async {
         let useCase = RecordingTrashUseCase()
         let model = await trashSUT(useCase)

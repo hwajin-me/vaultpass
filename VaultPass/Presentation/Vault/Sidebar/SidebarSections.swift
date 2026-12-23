@@ -376,10 +376,10 @@ struct SidebarActionRow<Content: View, Actions: View>: View {
             } label: {
                 Image(systemName: "ellipsis.circle")
                     .imageScale(.small)
-                    .foregroundStyle(HierarchicalShapeStyle.secondary)
+                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
             }
             .menuStyle(.button)
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .controlSize(.small)
             .fixedSize()

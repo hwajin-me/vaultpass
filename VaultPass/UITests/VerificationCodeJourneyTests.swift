@@ -82,6 +82,26 @@ final class VerificationCodeJourneyTests: XCTestCase {
         row.click()
     }
 
+    func testTrashDetailKeepsBottomSidebarPosition() {
+        let sidebar = app.outlines["Sidebar"]
+        let trash = sidebar.staticTexts["Trash"].firstMatch
+        XCTAssertTrue(trash.waitForExistence(timeout: 5))
+        sidebar.scroll(byDeltaX: 0, deltaY: -600)
+        XCTAssertTrue(trash.isHittable)
+        trash.click()
+        let row = element("itemList.row.zeta")
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let baseline = trash.frame
+        row.click()
+        let banner = element("trash.statusBanner")
+        XCTAssertTrue(banner.waitForExistence(timeout: 5))
+        let title = element("detail.name")
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(banner.frame.maxY, title.frame.minY)
+        XCTAssertEqual(trash.frame.minY, baseline.minY, accuracy: 1)
+        capture("trash-detail")
+    }
+
     func testSidebarSwitchesBetweenSecurityCodesTrashAndAllItems() {
         func select(_ title: String, expecting id: String, screenshot: String) {
             let row = app.outlines["Sidebar"].staticTexts[title].firstMatch

@@ -440,6 +440,12 @@ actor MockVaultPassAPIClient: VaultPassAPIClientProtocol {
         return createOrgCipherResponse ?? cipher
     }
 
+    private(set) var bulkDeletes: [[String]] = []
+    func tryBulkDeleteCiphers(ids: [String], permanent: Bool) async throws -> Bool {
+        bulkDeletes.append(ids)
+        return true
+    }
+
     // MARK: - Stubs: softDeleteCipher
 
     private nonisolated let locked_softDeleteShouldThrow = MockLockedValue<Error?>(nil)

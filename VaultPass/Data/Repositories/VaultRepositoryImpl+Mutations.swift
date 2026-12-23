@@ -317,6 +317,49 @@ extension VaultRepositoryImpl {
         try await softDelete(id: id, expectedRevision: expectedRevision)
     }
 
+    func tryBulkDelete(ids: [String], permanent: Bool) async throws -> Bool {
+        let targets = Set(ids)
+        guard targets.count > 1 else { return false }
+        let generation = sessionGeneration
+        // Every overlapping batch takes leases in the same order.
+        let ordered = targets.sorted()
+        var leases: [ItemLease] = []
+        defer { for lease in leases { releaseItem(lease) } }
+        for id in ordered {
+            let lease = try await acquireItem(id, generation: generation)
+            leases.append(lease)
+        }
+        try await accessState?.requireWritable()
+        try Task.checkCancellation()
+        guard generation == sessionGeneration else { throw VaultError.vaultLocked }
+        // Fall back to individual checks for a mixed batch (e.g. restored during confirmation).
+        let candidates = items.filter { targets.contains($0.id) }
+        guard candidates.count == targets.count,
+              candidates.allSatisfy({ $0.isDeleted == permanent && $0.canDelete(in: collectionStore) })
+        else { return false }
+        guard try await apiClient.tryBulkDeleteCiphers(ids: ordered, permanent: permanent) else { return false }
+        guard generation == sessionGeneration else { throw VaultError.vaultLocked }
+        if permanent {
+            items.removeAll { targets.contains($0.id) }
+            staleMutationIds.subtract(targets)
+            ownSuccessors = ownSuccessors.filter { !targets.contains($0.value.id) }
+            createdDraftIds = createdDraftIds.filter { !targets.contains($0.value) }
+            recordHistory([], source: .thisMac, removedItemIDs: ordered)
+        } else {
+            for index in items.indices where targets.contains(items[index].id) {
+                items[index] = items[index].with(isDeleted: true)
+            }
+            // Resolve new revisions on sync or the next edit, avoiding a GET per cipher.
+            staleMutationIds.formUnion(targets)
+        }
+        itemsChanged(targets)
+        if permanent {
+            for id in ordered { await dropKey(for: id, generation: generation) }
+        }
+        await notifyChanged(generation)
+        return true
+    }
+
     private func softDelete(id: String, expectedRevision: Date?) async throws {
         let generation = sessionGeneration
         let lease = try await acquireItem(id, generation: generation)

@@ -99,6 +99,9 @@ protocol VaultPassAPIClientProtocol: Actor {
     /// Reference: Bitwarden Server API PUT /api/ciphers/{id}/collections
     func updateCipherCollections(id: String, collectionIds: [String]) async throws
 
+    /// False means no change was attempted or the route is unsupported. Errors must not be replayed.
+    func tryBulkDeleteCiphers(ids: [String], permanent: Bool) async throws -> Bool
+
     /// PUT `/api/ciphers/{id}/delete` — soft-deletes a cipher by moving it to Trash.
     ///
     /// Sets `deletedDate` on the server. The item remains in the user's vault data and
@@ -436,6 +439,10 @@ nonisolated struct AttachmentDownloadResponse: Decodable {
 }
 
 /// Test doubles and clients without organization pinning need no bookkeeping.
+extension VaultPassAPIClientProtocol {
+    func tryBulkDeleteCiphers(ids: [String], permanent: Bool) async throws -> Bool { false }
+}
+
 extension VaultPassAPIClientProtocol {
     func setUntrustedOrganizations(_ ids: Set<String>, cipherIDs: Set<String>) {}
     func downloadBlob(from url: URL, to destination: URL, expectedBytes: Int?,

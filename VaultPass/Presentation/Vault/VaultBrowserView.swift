@@ -348,12 +348,7 @@ struct VaultBrowserView: View {
 
     // MARK: - Sidebar footer
 
-    /// The signed-in account (opens the account menu), then status text plus one borderless
-    /// sync control, in one floating glass panel: it is a control layer (account menu, sync),
-    /// and the last rows scroll on under it instead of ending at a bar.
-    /// A plain sidebar footer, as at the bottom of the Mail and Passwords sidebars: no surface
-    /// of its own (a rounded glass panel read as a text field). The sidebar's soft bottom
-    /// scroll edge keeps it legible over rows passing underneath.
+    /// The account and sync controls stay below the last scrollable row.
     private var sidebarFooter: some View {
         VStack(alignment: .leading, spacing: Spacing.small) {
             AccountFooterView()
@@ -416,45 +411,46 @@ struct VaultBrowserView: View {
     private var mainContent: some View {
         NavigationSplitView(
             sidebar: {
-                SidebarView(
-                    selection: Binding(
-                        get: { viewModel.isGlobalSearch ? nil : viewModel.sidebarSelection },
-                        set: { newValue in
-                            // Deferred out of the view update; a pick equal to the current category by
-                            // then changes nothing (compared when applied, so a quick A-then-B lands on B).
-                            guard let value = newValue else { return }
-                            Task { @MainActor in
-                                if viewModel.sidebarSelection != value { viewModel.sidebarSelection = value }
+                // Keep the scroll viewport independent of the footer's safe-area measurements.
+                VStack(spacing: Spacing.none) {
+                    SidebarView(
+                        selection: Binding(
+                            get: { viewModel.isGlobalSearch ? nil : viewModel.sidebarSelection },
+                            set: { newValue in
+                                // Deferred out of the view update; a pick equal to the current category by
+                                // then changes nothing (compared when applied, so a quick A-then-B lands on B).
+                                guard let value = newValue else { return }
+                                Task { @MainActor in
+                                    if viewModel.sidebarSelection != value { viewModel.sidebarSelection = value }
+                                }
                             }
-                        }
-                    ),
-                    itemCounts: viewModel.itemCounts,
-                    sendViewModel: viewModel,
-                    inputs: SidebarInputs(tagTree: viewModel.tagTree, hiddenCategories: viewModel.hiddenSidebarCategories,
-                                          archiveAvailable: viewModel.isArchiveAvailable,
-                                          quietSendErrors: viewModel.accessMode != .online || viewModel.lastSyncedAt == nil),
-                    onCreateSend: { showCreateSend = true },
-                    folders: viewModel.folders,
-                    organizations: viewModel.organizations,
-                    collections: viewModel.collections,
-                    onCreateFolder: { name in viewModel.createFolder(name: name) },
-                    onRenameFolder: { id, name in viewModel.renameFolder(id: id, name: name) },
-                    onDeleteFolder: { folder in
-                        folderToDelete = folder
-                        showDeleteFolderAlert = true
-                    },
-                    newFolderRequest: newFolderRequest,
-                    renameRequest: renameSidebarRequest,
-                    deleteRequest: deleteSidebarRequest,
-                    onCreateCollection: { name, orgId in viewModel.createCollection(name: name, organizationId: orgId) },
-                    onRenameCollection: { id, orgId, name in viewModel.renameCollection(id: id, organizationId: orgId, name: name) },
-                    onDeleteCollection: { id, orgId in viewModel.deleteCollection(id: id, organizationId: orgId) }
-                )
-                .equatable()
-                // A bar keeps the last row reachable above the footer; the soft edge lets rows
-                // pass under the glass footer, which keeps its own text legible.
-                .safeAreaBar(edge: .bottom, spacing: Spacing.none) { sidebarFooter }
-                .scrollEdgeEffectStyle(.soft, for: .bottom)
+                        ),
+                        itemCounts: viewModel.itemCounts,
+                        sendViewModel: viewModel,
+                        inputs: SidebarInputs(tagTree: viewModel.tagTree, hiddenCategories: viewModel.hiddenSidebarCategories,
+                                              archiveAvailable: viewModel.isArchiveAvailable,
+                                              quietSendErrors: viewModel.accessMode != .online || viewModel.lastSyncedAt == nil),
+                        onCreateSend: { showCreateSend = true },
+                        folders: viewModel.folders,
+                        organizations: viewModel.organizations,
+                        collections: viewModel.collections,
+                        onCreateFolder: { name in viewModel.createFolder(name: name) },
+                        onRenameFolder: { id, name in viewModel.renameFolder(id: id, name: name) },
+                        onDeleteFolder: { folder in
+                            folderToDelete = folder
+                            showDeleteFolderAlert = true
+                        },
+                        newFolderRequest: newFolderRequest,
+                        renameRequest: renameSidebarRequest,
+                        deleteRequest: deleteSidebarRequest,
+                        onCreateCollection: { name, orgId in viewModel.createCollection(name: name, organizationId: orgId) },
+                        onRenameCollection: { id, orgId, name in viewModel.renameCollection(id: id, organizationId: orgId, name: name) },
+                        onDeleteCollection: { id, orgId in viewModel.deleteCollection(id: id, organizationId: orgId) }
+                    )
+                    .equatable()
+                    .scrollEdgeEffectHidden(true, for: .bottom)
+                    sidebarFooter.fixedSize(horizontal: false, vertical: true)
+                }
                 .searchable(text: $viewModel.searchQuery, isPresented: $isSearchFieldFocused,
                             placement: .sidebar, prompt: "Search vault")
                 .searchFocused($searchFieldKeyFocus)

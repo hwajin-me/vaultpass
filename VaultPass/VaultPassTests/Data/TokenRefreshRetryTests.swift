@@ -45,6 +45,45 @@ final class TokenRefreshRetryTests: XCTestCase {
         return Fixture(client: client, auth: auth, keychain: keychain)
     }
 
+    func testBulkDeletionRoutesAndIDs() async throws {
+        let fixture = await makeFixture()
+        await fixture.client.setAccessToken("valid")
+        for permanent in [false, true] {
+            let sent = try await fixture.client.tryBulkDeleteCiphers(ids: ["a", "b"], permanent: permanent)
+            XCTAssertTrue(sent)
+        }
+        XCTAssertEqual(TokenServer.snapshot.routes, ["PUT /api/ciphers/delete", "DELETE /api/ciphers"])
+        for body in TokenServer.snapshot.payloads {
+            XCTAssertEqual(try JSONDecoder().decode([String: [String]].self, from: body), ["ids": ["a", "b"]])
+        }
+    }
+
+    func testBulkDeletionChecksEveryCipherBeforeSending() async {
+        let fixture = await makeFixture()
+        await fixture.client.setUntrustedOrganizations(["org"], cipherIDs: ["b"])
+        let error = await failure {
+            _ = try await fixture.client.tryBulkDeleteCiphers(ids: ["a", "b"], permanent: true)
+        }
+        XCTAssertEqual(error as? APIError, .organizationKeyChanged)
+        XCTAssertTrue(TokenServer.snapshot.routes.isEmpty)
+    }
+
+    func testBulkDeletionFallsBackOnlyForUnsupportedRoutes() async throws {
+        let fixture = await makeFixture()
+        for status in [404, 405, 501, 403, 500] {
+            TokenServer.update { $0.writeStatus = status }
+            do {
+                let sent = try await fixture.client.tryBulkDeleteCiphers(ids: ["a", "b"], permanent: false)
+                XCTAssertFalse(sent)
+                XCTAssertTrue([404, 405, 501].contains(status))
+            } catch APIError.httpError(let code, _) {
+                XCTAssertEqual(code, status)
+                XCTAssertTrue([403, 500].contains(status))
+            }
+        }
+        XCTAssertEqual(TokenServer.snapshot.writeTokens.count, 5)
+    }
+
     private func failure(of operation: () async throws -> Void) async -> (any Error)? {
         do { try await operation(); return nil } catch { return error }
     }
@@ -162,6 +201,9 @@ private nonisolated final class TokenServer: URLProtocol, @unchecked Sendable {
     private nonisolated enum Answer { case fail(URLError), hold, status(Int) }
 
     nonisolated struct State {
+        var routes: [String] = []
+        var payloads: [Data] = []
+        var writeStatus: Int?
         var holdsRejections = false
         var rejectsEveryToken = false
         var rejectsRefreshToken = false
@@ -195,6 +237,9 @@ private nonisolated final class TokenServer: URLProtocol, @unchecked Sendable {
         let token = request.value(forHTTPHeaderField: "Authorization")?.replacingOccurrences(of: "Bearer ", with: "") ?? ""
         let answer: Answer = Self.state.withLockUnchecked { state in
             state.writeTokens.append(token)
+            state.routes.append("\(request.httpMethod ?? "") \(request.url?.path ?? "")")
+            state.payloads.append(Self.body(of: request))
+            if let status = state.writeStatus { return .status(status) }
             if let failure = state.writeFailure { return .fail(failure) }
             guard token == "old" || state.rejectsEveryToken else { return .status(200) }
             guard state.holdsRejections else { return .status(401) }

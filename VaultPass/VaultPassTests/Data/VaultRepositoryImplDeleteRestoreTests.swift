@@ -44,6 +44,25 @@ final class VaultRepositoryImplDeleteRestoreTests: XCTestCase {
         )
     }
 
+    func testBulkDeleteChecksTrashAndUpdatesCacheOncePerOperation() async throws {
+        let items = ["a", "b", "c"].map { makeLogin(id: $0, name: $0) }
+        await sut.populate(items: items, folders: [], organizations: [], collections: [], syncedAt: Date())
+        let moved = try await sut.tryBulkDelete(ids: ["b", "a", "b"], permanent: false)
+        XCTAssertTrue(moved)
+        let trash = try await sut.items(for: .trash)
+        XCTAssertEqual(Set(trash.map(\.id)), ["a", "b"])
+        let refused = try await sut.tryBulkDelete(ids: ["a", "c"], permanent: true)
+        XCTAssertFalse(refused)
+        let deleted = try await sut.tryBulkDelete(ids: ["a", "b"], permanent: true)
+        XCTAssertTrue(deleted)
+        let calls = await mockAPI.bulkDeletes
+        XCTAssertEqual(calls, [["a", "b"], ["a", "b"]])
+        let remaining = try await sut.items(for: .trash)
+        XCTAssertTrue(remaining.isEmpty)
+        let active = try await sut.allItems()
+        XCTAssertEqual(active.map(\.id), ["c"])
+    }
+
     // MARK: - deleteItem (soft-delete active item)
 
     func testDeleteItem_activeItem_marksDeletedInCache() async throws {

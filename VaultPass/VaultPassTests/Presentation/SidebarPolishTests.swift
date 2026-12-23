@@ -13,6 +13,11 @@ final class SidebarPolishTests: XCTestCase {
             }
             let standard = height(SidebarLabel("All Items", systemImage: "square.grid.2x2"))
             XCTAssertEqual(height(SidebarLabel("A long folder name", systemImage: "folder")), standard)
+            let folder = SidebarActionRow(actionsLabel: "Actions", selectionTag: .folder("a")) {
+                SidebarLabel("Folder", systemImage: "folder")
+            } actions: { Button("Rename") {} }
+            XCTAssertEqual(height(folder), standard)
+            XCTAssertEqual(height(folder.environment(\.sidebarSelection, .folder("a"))), standard)
             XCTAssertEqual(height(SidebarPlaceholder("No Folders")), standard)
             XCTAssertEqual(height(SidebarLabel("Codes", systemImage: "clock").font(.caption)), standard)
         }

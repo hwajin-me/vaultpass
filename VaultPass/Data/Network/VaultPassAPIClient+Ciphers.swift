@@ -106,6 +106,24 @@ extension VaultPassAPIClientImpl {
         try await performEmpty(request: request)
     }
 
+    func tryBulkDeleteCiphers(ids: [String], permanent: Bool) async throws -> Bool {
+        guard ids.count > 1 else { return false }
+        for id in ids { try requireTrustedCipher(id) }
+        guard let base = baseURL else { throw APIError.baseURLNotSet }
+        let path = permanent ? "ciphers" : "ciphers/delete"
+        var request = baseRequest(url: apiRoot(base).appendingPathComponent(path))
+        request.httpMethod = permanent ? "DELETE" : "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        authorize(&request)
+        request.httpBody = try JSONEncoder().encode(["ids": ids])
+        do {
+            try await performEmpty(request: request)
+            return true
+        } catch APIError.httpError(let code, _) where [404, 405, 501].contains(code) {
+            return false
+        }
+    }
+
     // MARK: - softDeleteCipher
 
     func softDeleteCipher(id: String) async throws {

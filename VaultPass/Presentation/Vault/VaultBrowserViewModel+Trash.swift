@@ -14,13 +14,12 @@ extension VaultBrowserViewModel {
     /// Restores several trashed items. Keeps going past a failure, then reports how many did
     /// not come back and why; refreshes once at the end.
     func restore(ids: [String]) async {
-        await performTrashBatch(ids, verb: "restored", allowed: \.restore) { try await self.restoreUseCase.execute(id: $0) }
+        await performTrashBatch(ids, permanent: false)
     }
 
     /// Permanently deletes several trashed items (irreversible; the caller confirms first).
     func permanentlyDelete(ids: [String]) async {
-        await performTrashBatch(ids, verb: "deleted", allowed: \.delete,
-                                precheck: { await self.trashState(of: $0) }) { try await self.permanentDeleteUseCase.execute(id: $0) }
+        await performTrashBatch(ids, permanent: true)
     }
 
     /// Permanently deletes everything in Trash, also items a search currently hides.
@@ -40,19 +39,31 @@ extension VaultBrowserViewModel {
     /// Number of items in Trash, for "Empty Trash…" and its confirmation.
     var trashCount: Int { itemCounts[.trash] ?? 0 }
 
-    /// One request per item, as the server has no bulk restore or delete for single ciphers.
     /// Items whose collection forbids the action are skipped and counted as failures.
-    private func performTrashBatch(_ ids: [String], verb: String, allowed: KeyPath<ItemPermissions, Bool>,
-                                   precheck: ((String) async -> TrashState)? = nil,
-                                   action: (String) async throws -> Void) async {
+    private func performTrashBatch(_ ids: [String], permanent: Bool) async {
+        let verb = permanent ? "deleted" : "restored"
+        let allowed: KeyPath<ItemPermissions, Bool> = permanent ? \.delete : \.restore
         guard allowMutation(), !ids.isEmpty else { return }
         var done: Set<String> = []
         var kept = 0
         var failures = 0
         var firstError: String?
-        guard let work = beginItemWork(verb == "restored" ? "Restoring…" : "Deleting permanently…", ids: ids) else { return }
+        guard let work = beginItemWork(permanent ? "Deleting permanently…" : "Restoring…", ids: ids) else { return }
         defer { endItemWork(work, success: failures == 0 && kept == 0) }
-        for id in ids {
+        // Permanent deletion checks Trash again under all item leases in the repository.
+        if permanent, ids.count > 1, await work.ready() {
+            let eligible = ids.filter { id in item(withID: id).map { basePermissions(for: $0).delete } ?? true }
+            do {
+                if eligible.count > 1, try await vault.tryBulkDelete(ids: eligible, permanent: true) {
+                    done.formUnion(eligible)
+                    work.advance(by: eligible.count)
+                }
+            } catch {
+                await reconcileBulkDeletionFailure(error, work: work)
+                return
+            }
+        }
+        for id in ids where !done.contains(id) {
             guard await work.ready() else { break }
             defer { work.advance() }
             if let item = item(withID: id), !basePermissions(for: item)[keyPath: allowed] {
@@ -63,14 +74,15 @@ extension VaultBrowserViewModel {
             // The IDs were taken when the user confirmed; earlier requests take time, and a sync
             // or another window may have restored or removed an item since. Look again right
             // before its request (the repository refuses too, under the item's lease).
-            switch await precheck?(id) ?? .trashed {
+            switch permanent ? await trashState(of: id) : .trashed {
             case .trashed: break
             case .restored: kept += 1; continue
             case .gone: done.insert(id); continue
             }
             do {
                 guard await work.ready() else { break }
-                try await action(id)
+                if permanent { try await permanentDeleteUseCase.execute(id: id) }
+                else { try await restoreUseCase.execute(id: id) }
                 done.insert(id)
             } catch VaultError.notInTrash {
                 kept += 1
@@ -92,6 +104,19 @@ extension VaultBrowserViewModel {
         if let id = itemSelection?.id, done.contains(id) { itemSelection = nil }
         refreshItems()
         refreshCounts()
+    }
+
+    /// Some servers stop at the first failed ID after applying earlier deletions.
+    /// Finish the job before syncing, since an active item job prevents sync.
+    func reconcileBulkDeletionFailure(_ error: Error, work: ItemWork) async {
+        guard owns(work) else { return }
+        logger.error("Bulk deletion failed: \(error.localizedDescription, privacy: .private)")
+        let generation = lockGeneration
+        endItemWork(work, success: false)
+        let refreshed = await syncNow()
+        guard generation == lockGeneration else { return }
+        let guidance = refreshed ? "Check the refreshed vault before retrying." : "Sync your vault before retrying."
+        actionError = "Some items may have changed. \(guidance) \(error.localizedDescription)"
     }
 
     /// Where an item stands just before a permanent deletion.
