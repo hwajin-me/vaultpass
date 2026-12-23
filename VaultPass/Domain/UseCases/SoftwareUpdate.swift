@@ -286,7 +286,7 @@ nonisolated protocol SoftwareUpdateService: Sendable {
 
 nonisolated enum SoftwareUpdatePolicy {
     static let repository = "hwajin-me/vaultpass"
-    static let stableManifestURL = URL(string: "https://vaultpass.myong.us/update.json")!
+    static let stableManifestURL = URL(string: "https://raw.githubusercontent.com/hwajin-me/homebrew-tap/main/updates/vaultpass.json")!
     static let releaseManifestURL = URL(string: "https://github.com/\(repository)/releases/latest/download/update.json")!
     static let latestReleaseURL = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
     /// The signed, zipped app is far below this; anything larger is not ours.
@@ -397,7 +397,7 @@ nonisolated enum SoftwareUpdatePolicy {
 
     /// The update command for the cask published in this repository (README "Homebrew").
     /// Tap-qualified, so an unrelated cask named "vaultpass" can never be upgraded instead.
-    static let homebrewUpgradeCommand = "brew update && brew upgrade --cask hwajin-me/vaultpass/vaultpass"
+    static let homebrewUpgradeCommand = "brew update && brew upgrade --cask hwajin-me/tap/vaultpass"
 
     /// Where Homebrew keeps the cask's receipt on Apple silicon and on Intel.
     static let caskroomPaths = ["/opt/homebrew/Caskroom/vaultpass", "/usr/local/Caskroom/vaultpass"]

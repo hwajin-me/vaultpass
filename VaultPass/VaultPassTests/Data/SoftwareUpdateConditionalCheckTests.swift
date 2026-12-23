@@ -215,7 +215,7 @@ final class SoftwareUpdateConditionalCheckTests: XCTestCase {
     func testRepositoryURLsAndRedirectHosts() {
         let repo = SoftwareUpdatePolicy.repository
         XCTAssertEqual(SoftwareUpdatePolicy.stableManifestURL.absoluteString,
-                       "https://vaultpass.myong.us/update.json")
+                       "https://raw.githubusercontent.com/hwajin-me/homebrew-tap/main/updates/vaultpass.json")
         XCTAssertEqual(SoftwareUpdatePolicy.latestReleaseURL.absoluteString,
                        "https://api.github.com/repos/\(repo)/releases/latest")
         XCTAssertEqual(SoftwareUpdatePolicy.releasesListURL.absoluteString,

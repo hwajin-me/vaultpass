@@ -24,7 +24,6 @@ jobs:
       - name: Check scripts
         run: |
           for f in Scripts/*.sh; do bash -n "$f"; done
-          ruby -c Casks/vaultpass.rb
           node --check VaultPass/SafariExtension/Resources/vaultpass-page.js
 
       - name: Create CI signing config

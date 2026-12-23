@@ -4,7 +4,7 @@
 TBD - created by archiving change homebrew-cask. Update Purpose after archive.
 ## Requirements
 ### Requirement: Homebrew tap repository exists with a valid cask formula
-The `b0x42/homebrew-prizm` repository SHALL contain a cask formula at `Casks/vaultpass.rb` that installs VaultPass from the GitHub Releases DMG.
+The `hwajin-me/homebrew-tap` repository SHALL contain a cask formula at `Casks/vaultpass.rb` that installs VaultPass from the central GitHub Releases ZIP.
 
 #### Scenario: User taps and installs VaultPass
 - **WHEN** a user runs `brew tap b0x42/prizm && brew install --cask vaultpass`

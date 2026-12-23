@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Release VaultPass from this Mac: sign, notarize, push main, create the GitHub release
-# and update the Homebrew cask. Nothing is signed in CI and no secret leaves the Mac:
+# and publish the central distribution release. Nothing is signed in CI and no secret leaves the Mac:
 # the certificate and notary password stay in the login keychain, the profiles in
 # ~/Library/Application Support/VaultPassRelease.
 #
@@ -45,7 +45,6 @@ codesign --verify --deep --strict -R="anchor apple generic and identifier \"us.m
 xcrun stapler validate -q "$APP" || fail "No notarization ticket is stapled."
 spctl --assess --type execute "$APP" || fail "Gatekeeper rejects the app."
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "$VERSION" ] || fail "The zip holds another version."
-SHA=$(shasum -a 256 "$ZIP" | awk '{print $1}')
 
 # Validate before publishing so CDN clients receive the exact notarized archive.
 python3 - "dist/update.json" "$ZIP" "$VERSION" "$REPO" <<'PYMANIFEST'
@@ -74,16 +73,20 @@ if [ -n "${NOTES_FILE:-}" ]; then ARGS+=(--notes-file "$NOTES_FILE"); else ARGS+
 [ "${DRAFT:-0}" != 1 ] || ARGS+=(--draft)
 gh release create "$TAG" "$ZIP" "dist/update.json" "${ARGS[@]}"
 if [ "${DRAFT:-0}" = 1 ]; then
-    echo "✓ Draft created. After publishing it: Scripts/update-cask.sh $VERSION $SHA; cp dist/update.json update.json; then commit both files and push."
+    echo "✓ Draft created. After publishing it, update the legacy feed and publish the signed ZIP and notes as vaultpass-v$VERSION in hwajin-me/homebrew-tap."
     exit 0
 fi
 
 # Only now can Homebrew download the file, so the cask changes last.
-Scripts/update-cask.sh "$VERSION" "$SHA"
 cp dist/update.json update.json
-git add -- Casks/vaultpass.rb update.json
-if ! git diff --cached --quiet -- Casks/vaultpass.rb update.json; then
-    git commit -q -m "chore: update release feed and Homebrew cask to $VERSION" -- Casks/vaultpass.rb update.json
+git add -- update.json
+if ! git diff --cached --quiet -- update.json; then
+    git commit -q -m "chore: update legacy release feed to $VERSION" -- update.json
     git push origin HEAD:main
 fi
+# Keep the source release for installed versions using the original endpoints.
+CENTRAL_NOTES=$(gh release view "$TAG" --repo "$REPO" --json body --jq .body)
+printf '%s\n' "$CENTRAL_NOTES" > "$CHECK/release-notes.md"
+gh release create "vaultpass-v$VERSION" "$ZIP" --repo hwajin-me/homebrew-tap \
+    --title "VaultPass $VERSION" --latest=false --notes-file "$CHECK/release-notes.md"
 echo "✓ Released VaultPass $VERSION."

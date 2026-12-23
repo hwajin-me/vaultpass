@@ -5,7 +5,7 @@
 
 A native password manager for **Mac, iPhone and iPad** that connects to your Vaultwarden or self-hosted Bitwarden server.
 
-[Download for Mac](https://github.com/hwajin-me/vaultpass/releases/latest) · [What’s new](https://github.com/hwajin-me/vaultpass/blob/main/CHANGELOG.md) · [Privacy](https://github.com/hwajin-me/vaultpass/blob/main/PRIVACY.md) · [Security](https://github.com/hwajin-me/vaultpass/blob/main/SECURITY.md)
+[Download for Mac](https://github.com/hwajin-me/homebrew-tap/releases?q=vaultpass-v) · [What’s new](https://github.com/hwajin-me/vaultpass/blob/main/CHANGELOG.md) · [Privacy](https://github.com/hwajin-me/vaultpass/blob/main/PRIVACY.md) · [Security](https://github.com/hwajin-me/vaultpass/blob/main/SECURITY.md)
 
 </div>
 
@@ -13,17 +13,17 @@ A native password manager for **Mac, iPhone and iPad** that connects to your Vau
 
 ## Get started
 
-**Mac** · On Apple silicon with macOS 26 or later, download the ZIP from the [latest release](https://github.com/hwajin-me/vaultpass/releases/latest), unzip it and move VaultPass to Applications. You can also install it with Homebrew.
+**Mac** · On Apple silicon with macOS 26 or later, download the ZIP from the [latest release](https://github.com/hwajin-me/homebrew-tap/releases?q=vaultpass-v), unzip it and move VaultPass to Applications. You can also install it with Homebrew.
 
 ```bash
-brew tap hwajin-me/vaultpass https://github.com/hwajin-me/vaultpass
-brew install --cask hwajin-me/vaultpass/vaultpass
+brew tap hwajin-me/tap
+brew install --cask hwajin-me/tap/vaultpass
 ```
 
 Update later with:
 
 ```bash
-brew update && brew upgrade --cask hwajin-me/vaultpass/vaultpass
+brew update && brew upgrade --cask hwajin-me/tap/vaultpass
 ```
 
 **iPhone and iPad** · Open your TestFlight invitation on a device with iOS or iPadOS 26 or later. Access depends on your testing group.
@@ -84,3 +84,5 @@ VaultPass began as a fork of [b0x42's Prizm](https://github.com/b0x42/prizm), ©
 ---
 
 *Not affiliated with Bitwarden, Inc., 8bit Solutions LLC, or the Vaultwarden project.*
+
+Published downloads, Homebrew versions and release notes are managed in the [central distribution repository](https://github.com/hwajin-me/homebrew-tap).

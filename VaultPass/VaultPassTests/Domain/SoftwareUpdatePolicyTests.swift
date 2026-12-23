@@ -173,7 +173,7 @@ final class SoftwareUpdateArchiveTests: XCTestCase {
 
     func testHomebrewCommandUsesTheTapQualifiedCask() {
         XCTAssertEqual(SoftwareUpdatePolicy.homebrewUpgradeCommand,
-                       "brew update && brew upgrade --cask hwajin-me/vaultpass/vaultpass")
+                       "brew update && brew upgrade --cask hwajin-me/tap/vaultpass")
     }
 
     func testInstallationSourceFromCaskroomProbe() {
