@@ -30,4 +30,4 @@ jobs:
             echo "::notice::Configure TAP_DISPATCH_TOKEN to dispatch from this repository."
             exit 0
           fi
-          gh workflow run release.yml --repo hwajin-me/homebrew-tap -f "tag=vaultpass-$SOURCE_TAG"
+          gh workflow run release.yml --repo hwajin-me/homebrew-tap -f "tag=vaultpass-$SOURCE_TAG" -f import_source=true
