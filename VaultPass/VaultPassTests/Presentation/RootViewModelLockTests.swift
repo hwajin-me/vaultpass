@@ -31,11 +31,16 @@ final class RootViewModelLockTests: XCTestCase {
     /// Replaces fixed `Task.sleep` which is flaky under parallel test execution
     /// when multiple actor hops are involved (e.g. lockVault → authRepo → vaultKeyCache → orgKeyCache).
     private func waitUntil(
-        timeout: Duration = .milliseconds(500),
+        timeout: Duration = .seconds(5),
+        file: StaticString = #filePath, line: UInt = #line,
         _ condition: @escaping () -> Bool
     ) async throws {
         let deadline = ContinuousClock.now + timeout
-        while !condition(), ContinuousClock.now < deadline {
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("Timed out waiting for the lock transition", file: file, line: line)
+                return
+            }
             try await Task.sleep(for: .milliseconds(5))
         }
     }
