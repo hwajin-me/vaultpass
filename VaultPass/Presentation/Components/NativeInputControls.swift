@@ -322,7 +322,7 @@ struct PhoneNumberInput: View {
     var body: some View {
         HStack(spacing: Spacing.itemRowGap) {
             countryButton
-            TextField(title, text: Binding(get: { entry.local }, set: type), prompt: Text("Phone number"))
+            TextField(title, text: Binding(get: { entry.local }, set: { type($0) }), prompt: Text("Phone number"))
                 .labelsHidden()
                 .focused(focus)
                 #if os(iOS)
