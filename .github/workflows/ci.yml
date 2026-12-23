@@ -19,7 +19,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Select Xcode
-        run: sudo xcode-select --switch $(ls -d /Applications/Xcode*.app | sort -V | tail -1)/Contents/Developer
+        run: |
+          xcode=$(printf '%s\n' /Applications/Xcode*.app | sort -V | tail -1)
+          sudo xcode-select --switch "$xcode/Contents/Developer"
 
       - name: Check scripts
         run: |
@@ -40,14 +42,22 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: Test (no signing)
+      - name: Test timing budgets and run remaining tests with Address Sanitizer
         run: |
-          xcodebuild -quiet test \
-            -project "VaultPass/VaultPass.xcodeproj" \
-            -scheme "VaultPass" \
-            -destination "platform=macOS" \
-            -enableAddressSanitizer YES \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-           
+          common=(
+            -project VaultPass/VaultPass.xcodeproj -scheme VaultPass
+            -destination platform=macOS
+            CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
+          )
+          timing=(
+            VaultPassTests/SafariPerformanceTests
+            VaultPassTests/SafariPageScriptTests/testReplacedSubtreeIsFollowedCheaplyAndExactly
+            VaultPassTests/SafariPageScriptTests/testSnapshotOfALargePageIsFastAndBounded
+          )
+          # Measure in isolation without instrumentation or competing test workers.
+          timing_status=0
+          xcodebuild test "${common[@]}" -parallel-testing-enabled NO \
+            -enableAddressSanitizer NO "${timing[@]/#/-only-testing:}" || timing_status=$?
+          xcodebuild test "${common[@]}" -enableAddressSanitizer YES \
+            "${timing[@]/#/-skip-testing:}"
+          exit "$timing_status"

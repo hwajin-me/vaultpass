@@ -282,8 +282,13 @@ final class SoftwareUpdateConditionalCheckTests: XCTestCase {
 
     func testMalformedTagsAreNeverOffered() async throws {
         let list = Self.json([Self.release("release-2"), Self.release("v1.1"), Self.release("v1.1.0")])
-        ReleaseServer.handler = { _ in (200, [:], list) }
+        let stable = Self.json(Self.release("v1.0.4"))
+        ReleaseServer.handler = { request in
+            request.url == SoftwareUpdatePolicy.releasesListURL ? (200, [:], list) : (200, [:], stable)
+        }
         let result = try await makeService().check(current: current, includePrereleases: true)
+        XCTAssertEqual(ReleaseServer.requests.map(\.url),
+                       [SoftwareUpdatePolicy.stableManifestURL, SoftwareUpdatePolicy.releasesListURL])
         guard case .available(let update) = result else { return XCTFail("expected 1.1.0, got \(result)") }
         XCTAssertEqual(update.version.description, "1.1.0", "only the well-formed tag")
     }
