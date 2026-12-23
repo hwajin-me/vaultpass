@@ -12,10 +12,10 @@ permissions:
   contents: read
 jobs:
   deploy:
-    uses: hwajin-me/homebrew-tap/.github/workflows/internal-testflight.yml@03a1393f2612332c9c011ea9d2eaef5fe09cfff6
+    uses: hwajin-me/homebrew-tap/.github/workflows/internal-testflight.yml@e41580649bb8b4e170a90b977b4c5ce7af52228a
     with:
       tag: ${{ inputs.tag || github.ref_name }}
-      automation_ref: 03a1393f2612332c9c011ea9d2eaef5fe09cfff6
+      automation_ref: e41580649bb8b4e170a90b977b4c5ce7af52228a
       mac_app_id: ${{ vars.TESTFLIGHT_MAC_APP_ID || vars.TESTFLIGHT_APP_ID }}
       ios_app_id: ${{ vars.TESTFLIGHT_IOS_APP_ID || vars.TESTFLIGHT_APP_ID }}
       mac_group_id: ${{ vars.TESTFLIGHT_MAC_GROUP_ID || vars.TESTFLIGHT_INTERNAL_GROUP_ID }}
