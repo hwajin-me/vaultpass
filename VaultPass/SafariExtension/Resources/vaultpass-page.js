@@ -1207,7 +1207,7 @@
                 background: transparent; cursor: pointer; color: var(--tint); }
         .icon:hover, .icon:focus-visible { background: var(--tint-soft); outline: none; }
         .icon svg { display: block; width: 100%; height: 100%; }
-        .menu { position: fixed; display: none; box-sizing: border-box; min-width: 220px; max-width: 340px; max-height: 320px; overflow-y: auto;
+        .menu { position: fixed; display: none; box-sizing: border-box; max-width: 288px; max-height: min(224px, calc(100vh - 8px)); overflow-y: auto;
                 padding: 6px; color: var(--text); background: var(--material);
                 -webkit-backdrop-filter: blur(28px) saturate(190%); backdrop-filter: blur(28px) saturate(190%);
                 border: .5px solid var(--edge); border-radius: 16px; box-shadow: inset 0 1px 0 var(--lit), 0 10px 32px rgba(0, 0, 0, .22), 0 0 0 .5px rgba(0, 0, 0, .06);
@@ -1263,6 +1263,8 @@
     let inlineChoices = [];        // The menu's rows: {el, act}.
     let inlineIndex = -1;
     let inlineListing = null;      // The listing the menu's items belong to.
+    let inlineOpening = 0;       // Ignore replies from an earlier opening of the same field.
+    let iconStableSince = 0;
     let inlineStableSince = 0;     // When the open menu last appeared, moved or changed.
     let inlineDistrust = false;    // The page touched the host: the next click is ignored.
     const inlineAsked = new Map(); // Request id → what to do with the answer.
@@ -1388,7 +1390,11 @@
         icon.addEventListener('click', event => {
             if (!userAction(event)) return;
             if (inlineDistrust) { inlineDistrust = false; return; }
-            inlineOpen(false);
+            inlinePlace();
+            const point = {x: event.clientX, y: event.clientY};
+            const quick = inlineFacts?.kind === 'login' && !inlineFacts.fresh && menu.style.display !== 'block'
+                && !inlineRefusal(event, point, false, true);
+            inlineOpen(false, false, quick ? {event, point, since: iconStableSince} : null);
         });
         menu.addEventListener('click', event => {
             const index = inlineChoices.findIndex(choice => choice.el.contains(event.target));
@@ -1403,6 +1409,7 @@
     }
 
     function inlineShow() {
+        iconStableSince = performance.now();
         if (!inlineHost) inlineBuild();
         if (!inlineHost.isConnected) document.documentElement.appendChild(inlineHost);
         inlineHost.setAttribute('style', HOST_STYLE);
@@ -1444,7 +1451,7 @@
         if (!touched) {
             // One restart per delivery: the observer hands over a burst of changes at once,
             // and the wait runs from the last of them.
-            inlineStableSince = performance.now();
+            iconStableSince = inlineStableSince = performance.now();
             return;
         }
         inlineDistrust = true;
@@ -1488,12 +1495,13 @@
         // Too small for an icon, or out of view: none.
         if (r.width < 60 || r.height < 14 || r.bottom < 0 || r.top > innerHeight) { icon.style.display = 'none'; inlineClose(false); return; }
         const size = Math.min(20, r.height - 4);
-        inlineAssign(icon, {display: 'block', width: size + 'px', height: size + 'px',
-                            left: (r.right - size - 6) + 'px', top: (r.top + (r.height - size) / 2) + 'px'});
+        if (inlineAssign(icon, {display: 'block', width: size + 'px', height: size + 'px',
+                            left: (r.right - size - 6) + 'px', top: (r.top + (r.height - size) / 2) + 'px'})) iconStableSince = performance.now();
         if (menu.style.display === 'block') {
-            const width = Math.min(340, Math.max(220, r.width));
-            const below = innerHeight - r.bottom > 200 || r.top < 200;
-            const moved = inlineAssign(menu, {width: width + 'px', left: Math.max(4, Math.min(r.left, innerWidth - width - 4)) + 'px',
+            const width = Math.max(0, Math.min(288, innerWidth - 8, Math.max(200, r.width)));
+            const below = innerHeight - r.bottom >= 232 || innerHeight - r.bottom >= r.top;
+            const room = Math.max(0, (below ? innerHeight - r.bottom : r.top) - 8);
+            const moved = inlineAssign(menu, {maxHeight: Math.min(224, room) + 'px', width: width + 'px', left: Math.max(4, Math.min(r.left, innerWidth - width - 4)) + 'px',
                                               top: below ? (r.bottom + 4) + 'px' : '', bottom: below ? '' : (innerHeight - r.top + 4) + 'px'});
             if (moved) inlineStableSince = performance.now();
         }
@@ -1557,10 +1565,13 @@
                           identity: 'No saved identities'};
 
     /* `keyboard`: opened with ⌥↓, so the list takes the focus (its choices then need it). */
-    function inlineOpen(keyboard, unlocking = false) {
+    function inlineOpen(keyboard, unlocking = false, quick = null) {
         if (!unlocking) pendingUnlock = null;
         if (!inlineField || !inlineUI) return;
         const field = inlineField, facts = inlineFacts;
+        const opening = ++inlineOpening;
+        clearTimeout(inlineToast);
+        inlineToast = 0;
         inlineReset();
         inlineUI.menu.style.display = 'block';
         // Above anything the page put in the top layer since the icon appeared.
@@ -1569,7 +1580,7 @@
         inlineStableSince = performance.now();
         inlineNote('Loading…');
         inlineAsk({action: 'list', kind: facts.kind, newPassword: facts.fresh}, answer => {
-            if (field !== inlineField || !inlineUI || inlineUI.menu.style.display !== 'block') return;
+            if (opening !== inlineOpening || field !== inlineField || !inlineUI || inlineUI.menu.style.display !== 'block') return;
             // Turned off in VaultPass's settings since this page asked.
             if (answer.status === 'off') { inlineState = 'off'; inlineHide(); return; }
             inlineReset();
@@ -1582,6 +1593,12 @@
                 if (passkey) inlineRow(passkey.title, passkey.subtitle, {action: 'passkey'}, PASSKEY_GLYPH);
                 if (facts.fresh && answer.status === 'ok') inlineRow('Suggest strong password', 'VaultPass fills it here and offers to save it', {action: 'generate'});
                 const items = answer.status === 'ok' && Array.isArray(answer.items) ? answer.items.slice(0, INLINE.items) : [];
+                if (quick && answer.single === true && !passkey && items.length === 1 && items[0]?.ref === 0
+                    && inlineListing !== null && focusedNow() === field && quick.since === iconStableSince
+                    && !inlineRefusal(quick.event, quick.point, false, true)) {
+                    inlinePerform({action: 'fill', ref: 0});
+                    return;
+                }
                 // Only a name and a user name per item are read from the answer, whatever else it holds.
                 for (const item of items) if (item && typeof item.ref === 'number') inlineRow(item.title, item.subtitle, {action: 'fill', ref: item.ref}, null, item);
                 if (!inlineChoices.length) {
@@ -1604,6 +1621,7 @@
 
     /* `refocus`: the list had the focus; give it back to the field. */
     function inlineClose(refocus = true) {
+        inlineOpening++;
         pendingUnlock = null;
         if (!inlineUI || inlineUI.menu.style.display !== 'block') return;
         // The field first: a hidden list must not leave the focus nowhere.
@@ -1632,16 +1650,16 @@
     }
 
     // Why a choice does not count, or null.
-    function inlineRefusal(event, point, keyboard) {
+    function inlineRefusal(event, point, keyboard, icon = false) {
         if (!userAction(event)) return 'untrusted';
         if (inlineDistrust) { inlineDistrust = false; return 'distrust'; }
-        if (!inlineHost || !inlineHost.isConnected || !inlineUI || inlineUI.menu.style.display !== 'block') return 'closed';
+        if (!inlineHost || !inlineHost.isConnected || !inlineUI || (icon ? inlineUI.icon : inlineUI.menu).style.display !== 'block') return 'closed';
         // VaultPass's test harness alone may stand in for the page being visible (`visible: true`
         // in its isolated world): a test window behind other apps' windows counts as hidden.
         // The page's world cannot set it; every other check still applies.
         const test = globalThis.__vaultpassInlineTest;
         if (!(typeof test === 'object' && test.visible === true) && document.visibilityState !== 'visible') return 'hidden';
-        if (performance.now() - inlineStableSince < INLINE_SETTLE) return 'unsettled';
+        if (performance.now() - (icon ? iconStableSince : inlineStableSince) < INLINE_SETTLE) return 'unsettled';
         if (keyboard && inlineUI.root.activeElement === null) return 'unfocused';
         for (let el = inlineHost; el; el = el.parentElement) {
             const s = getComputedStyle(el);
@@ -1672,7 +1690,10 @@
     function inlineChoose(index) {
         const choice = inlineChoices[index];
         if (!choice) return;
-        const act = choice.act;
+        inlinePerform(choice.act);
+    }
+
+    function inlinePerform(act) {
         if (act.action === 'cancel') { inlineClose(); return; }
         if (act.action === 'unlock' || act.action === 'popover') {
             inlineClose();
@@ -1686,14 +1707,14 @@
             });
             return;
         }
-        const field = inlineField;
+        const field = inlineField, opening = inlineOpening;
         const request = act.action === 'fill' ? {action: 'fill', ref: act.ref, listing: inlineListing}
             : act.action === 'confirm' ? {action: 'fill', ref: act.ref, listing: inlineListing, confirmed: true}
             : act.action === 'passkey' ? {action: 'passkey', listing: inlineListing} : {action: 'generate'};
         inlineReset();
         inlineNote({fill: 'Filling…', confirm: 'Filling…', passkey: 'Signing in with a passkey…'}[act.action] || 'Making a password…');
         inlineAsk(request, answer => {
-            if (field !== inlineField || !inlineUI) return;
+            if (opening !== inlineOpening || field !== inlineField || !inlineUI) return;
             if (answer.status === 'confirm') {
                 // A card or ID number: what goes where, and a second choice. The new rows wait out
                 // INLINE_SETTLE again, so the click that chose the item cannot also confirm it.

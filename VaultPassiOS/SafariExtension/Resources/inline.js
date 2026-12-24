@@ -20,8 +20,6 @@
     globalThis.__vaultpassInline = true;
     const SETTLE = 500;
     const STATE_TRIES = 3, STATE_RETRY = 400;
-    // The shortest list height: a question and its two answers.
-    const MENU_MIN = 140;
     const SIZE = 28;
     // Drawn here, not loaded from the extension: a web-accessible image would let any page detect VaultPass.
     const glyph = shape => 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#007aff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + shape + '</svg>');
@@ -36,6 +34,7 @@
     let state = 'unknown';      // 'unknown' | 'asking' | 'on' | 'off'
     let field = null;
     let host = null, ui = null, guard = null;
+    let fieldRevision = 0;
     let shownAt = 0, trusted = false, frame = 0, working = false;
 
     // Longer than any Face ID wait background.js allows: an answer that never comes (iOS ended
@@ -258,7 +257,7 @@
                keeps 4.5:1 contrast on both surfaces (WCAG AA). */
             .menu { --surface: #fff; --ink: #000; --muted: #6c6c70; --line: rgba(60,60,67,.18); --press: rgba(120,120,128,.16);
                 --accent: #007aff; --shadow: 0 6px 20px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08);
-                position: fixed; box-sizing: border-box; min-width: 220px; max-width: min(320px, calc(100vw - 16px));
+                position: fixed; box-sizing: border-box; width: min(272px, calc(100vw - 16px));
                 border-radius: 12px; padding: 4px 0; margin: 0; list-style: none; color-scheme: light dark;
                 font: 15px/1.25 -apple-system, system-ui, sans-serif; color: var(--ink); background: var(--surface);
                 border: .5px solid var(--line); box-shadow: var(--shadow); overflow-y: auto; overscroll-behavior: contain; }
@@ -298,7 +297,7 @@
         // field focused (a blur would hide everything before the tap lands).
         icon.addEventListener('pointerdown', event => event.preventDefault());
         menu.addEventListener('pointerdown', event => event.preventDefault());
-        icon.addEventListener('click', event => { if (event.isTrusted) openList(); });
+        icon.addEventListener('click', event => { if (event.isTrusted) openList(event); });
     }
 
     function place() {
@@ -320,17 +319,22 @@
         }
         if (ui.menu.style.visibility === 'hidden') { ui.menu.style.visibility = ''; shownAt = performance.now(); }
         ui.icon.hidden = false;
-        ui.icon.style.left = `${Math.round(box.right - SIZE - 4 - origin.left)}px`;
-        ui.icon.style.top = `${Math.round(box.top + (box.height - SIZE) / 2 - origin.top)}px`;
+        const iconLeft = `${Math.round(box.right - SIZE - 4 - origin.left)}px`;
+        const iconTop = `${Math.round(box.top + (box.height - SIZE) / 2 - origin.top)}px`;
+        if (ui.icon.style.left !== iconLeft || ui.icon.style.top !== iconTop) shownAt = performance.now();
+        ui.icon.style.left = iconLeft;
+        ui.icon.style.top = iconTop;
         // Below the box; above it when the keyboard leaves no room below; else as low as the
         // visible area allows (over the box if need be), never under the keyboard or Safari's bars.
         // A long list scrolls within what the keyboard leaves visible.
-        const room = `${Math.max(MENU_MIN, Math.floor(viewBottom - viewTop - 12))}px`;
+        const room = `${Math.min(196, Math.max(0, Math.floor(viewBottom - viewTop - 12)))}px`;
         if (ui.menu.style.maxHeight !== room) ui.menu.style.maxHeight = room;
+        const width = Math.max(0, Math.min(272, Math.floor(viewRight - viewLeft - 16)));
+        ui.menu.style.width = `${width}px`;
         const height = ui.menu.hidden ? 0 : ui.menu.offsetHeight;
         let y = box.bottom + 6;
         if (y + height > viewBottom) y = box.top - 6 - height >= viewTop ? box.top - 6 - height : Math.max(viewTop, viewBottom - height);
-        const x = Math.max(viewLeft + 8, Math.min(box.left, viewRight - 228));
+        const x = Math.max(viewLeft + 8, Math.min(box.left, viewRight - width - 8));
         const left = `${Math.round(x - origin.left)}px`;
         const top = `${Math.round(y - origin.top)}px`;
         // A list that moved (the page scrolled or moved the field) must stand still again before a
@@ -382,7 +386,9 @@
     }
 
     function show(el) {
+        fieldRevision++;
         field = el;
+        shownAt = performance.now();
         if (!host) make();
         // Set again each time: the page may have restyled the element meanwhile.
         host.setAttribute('style', 'all: initial !important; position: fixed !important; inset: 0 auto auto 0 !important; z-index: 2147483647 !important; display: block !important;');
@@ -407,8 +413,8 @@
 
     /** The tap landed on the list itself, nothing of the page covers that point, and the list
         stood still long enough (clickjacking). */
-    function safe(event) {
-        if (!trusted || !ui || ui.menu.hidden || performance.now() - shownAt < SETTLE) return false;
+    function safe(event, icon = false) {
+        if (!trusted || !ui || (icon ? ui.icon.hidden : ui.menu.hidden) || performance.now() - shownAt < SETTLE) return false;
         if (document.visibilityState !== 'visible') return false;
         // A click from the keyboard or VoiceOver (detail 0) has no pointer position: the chosen
         // row's own centre is checked instead.
@@ -440,16 +446,23 @@
         shownAt = performance.now();
     }
 
-    async function openList() {
+    async function openList(event) {
         if (working || !field) return;
         working = true;
-        note(text('inlineLoading', 'Opening VaultPass…'));
-        const asked = field, askedKind = kind;
+        const settledAt = shownAt;
+        const quick = kind === 'login' && ui.menu.hidden && safe(event, true);
+        if (!quick) note(text('inlineLoading', 'Opening VaultPass…'));
+        const asked = field, askedKind = kind, revision = fieldRevision;
         try {
             const reply = await ask('open', {kind});
             // Another field took focus meanwhile: these rows were for the one asked about.
-            if (!field || field !== asked) return;
+            if (!field || field !== asked || revision !== fieldRevision) return;
             if (reply.status === 'ok' && Array.isArray(reply.items)) {
+                if (quick && reply.single === true && reply.items.length === 1 && reply.items[0].kind === 'login'
+                    && shownAt === settledAt && hasFocus(asked) && safe(event, true)) {
+                    working = false;
+                    return await choose(reply.items[0], false, true);
+                }
                 const rows = reply.items.map(row => {
                     const li = document.createElement('li');
                     const button = document.createElement('button');
@@ -513,14 +526,14 @@
         shownAt = performance.now();
     }
 
-    async function choose(row, confirmed = false) {
+    async function choose(row, confirmed = false, automatic = false) {
         if (working) return;
         working = true;
         const target = field;
         hide();
         try {
             const reply = await converse(await ask('fill', row.field ? {item: row.id, kind: row.kind, confirmed, field: row.field}
-                                                                      : {item: row.id, kind: row.kind, confirmed}));
+                                                                      : {item: row.id, kind: row.kind, confirmed, automatic}));
             // A card or ID number: VaultPass asks first, then the second tap confirms (`confirmChoice`).
             // Asked again too when a confirmation came too late (VaultPass forgets it after 30 s).
             // Only back on the field the user is still in: a menu for a field they left would

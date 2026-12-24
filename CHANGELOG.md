@@ -2,6 +2,7 @@
 
 ## 1.0.15
 
+- Compact Safari menus and fill a single eligible login directly when you tap the field icon. Keep the picker for multiple matches.
 - Make Trash notices easier to read and hide passkey actions on deleted items.
 - Show the website below the passkey setup button and skip imported UUIDs.
 - Animate custom field sections and respect Reduce Motion.

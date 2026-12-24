@@ -138,11 +138,14 @@ async function list(at, kind, extra = {}) {
     const items = reply.items
         .filter(row => row && row.matched === true && !row.refused && typeof row.id === 'string' && row.id.length <= 128)
         .map(row => ({id: row.id, kind, name: String(row.name ?? '').slice(0, 120), username: String(row.username ?? '').slice(0, 120)}));
-    return {status: 'ok', items};
+    // Count before filtering and truncation: a second, protected match still needs a choice.
+    const matches = kind === 'login' ? reply.items.filter(row => row?.matched === true) : [];
+    return {status: 'ok', items, single: matches.length === 1 && matches[0].autoSelectable === true && items.length === 1};
 }
 
 async function open(at, wanted) {
     const lists = [];
+    let single = false;
     let failure = null;
     for (const kind of LISTS[wanted]) {
         const emailOnly = wanted === 'email' && kind === 'identity';
@@ -151,6 +154,7 @@ async function open(at, wanted) {
         if (listed.status === 'empty') continue;
         if (listed.status !== 'ok') { failure = failure || listed; continue; }
         // An identity chosen in an e-mail box fills its e-mail address only.
+        if (wanted === 'login') single = listed.single;
         lists.push(emailOnly ? listed.items.map(item => ({...item, field: 'email'})) : listed.items);
     }
     if (!lists.some(items => items.length) && failure) return failure;
@@ -161,7 +165,7 @@ async function open(at, wanted) {
     const step = LISTS[wanted].includes('login') ? stepFor(at) : null;
     const chosen = step ? items.findIndex(item => item.kind === 'login' && item.id === step.item) : -1;
     if (chosen > 0) items.unshift(...items.splice(chosen, 1));
-    return {status: items.length ? 'ok' : 'empty', items};
+    return {status: items.length ? 'ok' : 'empty', items, single: single && (!step || chosen === 0)};
 }
 
 /** One question to the page for the content script that asked: kept for its single answer. */
@@ -289,7 +293,8 @@ async function handle(message, sender) {
         if (message.op === 'step') return await nextStep(at);
         if (message.op === 'fill' && typeof message.item === 'string' && message.item.length <= 128 && KINDS.has(message.kind)) {
             const field = message.field === 'email' && message.kind === 'identity' ? 'email' : undefined;
-            return await fill(at, message.item, message.kind, message.confirmed === true, field);
+            return await fill(at, message.item, message.kind, message.confirmed === true, field,
+                              message.kind === 'login' && message.automatic === true);
         }
         return {status: 'invalid'};
     } finally { busy.delete(at.tab); }

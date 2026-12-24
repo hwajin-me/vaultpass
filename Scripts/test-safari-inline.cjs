@@ -444,6 +444,16 @@ function fieldKinds() {
     assert.ok(!bg.sent.some(m => 'kind' in m && m.action !== 'inlineState'), 'logins keep the popup’s message shape');
     assert.equal(bg.sent.find(m => m.action === 'unlock').url, 'https://example.com/login', 'the address is Safari’s, not the page’s');
 
+    assert.equal(opened.single, false, 'a protected match still counts');
+    const one = {id: 'a', name: 'Shop', matched: true, autoSelectable: true};
+    for (const [items, single] of [[[one], true], [[{...one, autoSelectable: false}], false],
+                                  [[one, {...one, id: 'b'}], false], [[one, {...one, id: 'b', refused: 'reprompt'}], false]]) {
+        bg = load({items});
+        const reply = await bg.ask({type: 'vaultpass.inline', op: 'open', kind: 'login'}, top);
+        assert.equal(reply.single, single);
+        assert.ok(!bg.sent.some(m => m.action === 'fill'), 'listing alone cannot fill');
+    }
+
     // An e-mail box alone: logins, then identities, each asked by its own kind; a fill names its kind.
     bg = load({byKind: {
         login: [{id: 'a', name: 'Example', username: 'alice', matched: true, refused: ''}],

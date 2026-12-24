@@ -33,7 +33,7 @@
 }
 * { box-sizing: border-box; }
 html, body { background: var(--background); }
-body { margin: 0; padding: 0 16px calc(12px + env(safe-area-inset-bottom)); min-width: 280px; -webkit-text-size-adjust: 100%; }
+body { margin: 0; padding: 0 12px calc(8px + env(safe-area-inset-bottom)); min-width: min(256px, calc(100vw - 24px)); -webkit-text-size-adjust: 100%; }
 button, input { font: inherit; color: inherit; }
 button { border: 0; background: none; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 
@@ -60,11 +60,12 @@ h1 { flex: 1; margin: 0; font: 600 17px/1.2 -apple-system, sans-serif; }
 /* One inset-grouped list: rows separated by hairlines, the whole row fills. */
 ul { list-style: none; margin: 4px 0 0; padding: 0; background: var(--cell); border-radius: 10px; overflow: hidden; }
 ul:empty { display: none; }
-li { display: flex; align-items: center; min-height: 52px; position: relative; }
+#items { max-height: 240px; overflow-y: auto; }
+li { display: flex; align-items: center; min-height: 48px; position: relative; }
 li + li::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; border-top: .5px solid var(--separator); }
 .row {
     flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center;
-    align-self: stretch; padding: 8px 16px; text-align: left;
+    align-self: stretch; padding: 6px 12px; text-align: left;
 }
 button.row:active { background: var(--pressed); }
 .name, .detail { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

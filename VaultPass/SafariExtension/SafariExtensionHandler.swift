@@ -64,18 +64,19 @@ nonisolated final class SafariExtensionHandler: SFSafariExtensionHandler {
         Task { @MainActor in await SafariExtensionState.shared.updateBadge(in: window) }
     }
 
-    /// "Fill with VaultPass…" in the page's context menu opens the same popover as the toolbar
-    /// button (Info.plist `SFSafariContextMenu`). The page script is not involved.
+    /// The explicit Fill command follows the keyboard shortcut. The toolbar still browses.
     override func contextMenuItemSelected(withCommand command: String, in page: SFSafariPage, userInfo: [String: Any]? = nil) {
         guard command == Self.openCommand else { return }
-        page.getContainingTab { tab in
-            tab.getContainingWindow { window in
-                window?.getToolbarItem { item in
-                    // Safari hands the item over for this one call; it is not used here again.
-                    nonisolated(unsafe) let item = item
-                    DispatchQueue.main.async { item?.showPopover() }
-                }
-            }
+        Task { @MainActor in
+            let tab = await page.containingTab()
+            let state = SafariExtensionState.shared
+            let id = state.channel.id(for: tab)
+            guard await state.channel.activeTab() == id, let active = await tab.activePage(), active.isEqual(page) else { return }
+            let result = await state.model.shortcut(tab: id)
+            guard result["status"]?.string != "ok",
+                  let window = await tab.containingWindow(), let item = await window.toolbarItem(),
+                  await state.channel.activeTab() == id, let current = await tab.activePage(), current.isEqual(page) else { return }
+            item.showPopover()
         }
     }
 

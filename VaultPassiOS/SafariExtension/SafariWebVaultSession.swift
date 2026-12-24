@@ -240,7 +240,7 @@ nonisolated struct WebVaultRequest {
                     let matched = ranked.reason.match != nil
                     // `code`: the popup offers "Fill Code" only for logins that have one.
                     return ["id": item.id, "name": item.name, "username": login.username ?? "", "matched": matched,
-                            "code": item.hasTOTPSeed,
+                            "code": item.hasTOTPSeed, "autoSelectable": ranked.reason.isAutoSelectable && login.passkeys.isEmpty,
                             "refused": item.reprompt != 0 ? "reprompt" : item.hasUnreadableFields ? "unreadable" : ""]
                 }
                 return ["status": "unlocked", "items": rows]

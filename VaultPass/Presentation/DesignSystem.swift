@@ -296,8 +296,8 @@ enum ControlMetrics {
     static let detailTitleLongLength = 24
     /// Safari toolbar popover: room for a long login name and its address, and five or more
     /// rows before the list scrolls.
-    static var safariPopoverWidth: CGFloat { InterfaceAppearance.points(420) }
-    static var safariPopoverListHeight: CGFloat { InterfaceAppearance.points(440) }
+    static var safariPopoverWidth: CGFloat { InterfaceAppearance.points(360) }
+    static var safariPopoverListHeight: CGFloat { InterfaceAppearance.points(288) }
     /// Compact sheets and popovers (master password re-prompt, sync issues).
     static var compactSheetWidth: CGFloat { InterfaceAppearance.points(360) }
     /// Item editor sheet: wide enough for label + value rows, tall enough for a login.

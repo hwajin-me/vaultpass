@@ -882,6 +882,7 @@ final class SafariPopoverModelTests: XCTestCase {
         let model = makeModel()
         let answer = await inline(model, ["action": .string("list"), "kind": .string("login")])
         XCTAssertEqual(answer["status"]?.string, "ok")
+        XCTAssertEqual(answer["single"]?.bool, true)
         let items = answer["items"]?.array ?? []
         XCTAssertEqual(items.count, 1)
         XCTAssertEqual(Set(items.first?.object.map { Array($0.keys) } ?? []), ["ref", "title", "subtitle"], "Nothing else of the item reaches the page")

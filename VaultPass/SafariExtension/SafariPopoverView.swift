@@ -19,7 +19,7 @@ struct SafariPopoverView: View {
             Divider()
             content
         }
-        .padding(Spacing.pageMargin)
+        .padding(Spacing.rowHorizontal)
         .frame(width: ControlMetrics.safariPopoverWidth)
         .fixedSize(horizontal: true, vertical: true)
         // A solid surface under the rows: the popover's own glass let the page show through
@@ -374,7 +374,9 @@ struct SafariPopoverView: View {
                     }
                 }
             }
-            .frame(minHeight: ControlMetrics.listRowMinHeight, maxHeight: ControlMetrics.safariPopoverListHeight)
+            .frame(minHeight: ControlMetrics.listRowMinHeight,
+                   maxHeight: min(ControlMetrics.safariPopoverListHeight,
+                                  CGFloat(max(1, model.visibleRows.count)) * (ControlMetrics.listRowMinHeight + Spacing.pageTop)))
             .scrollBounceBehavior(.basedOnSize)
             .focusable()
             // The highlighted row already shows where the keys act; a ring around the whole

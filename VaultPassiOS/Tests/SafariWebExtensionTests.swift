@@ -564,12 +564,15 @@ extension SafariWebExtensionTests {
                                    totp: nil, notes: nil, customFields: [])
         let service = SafariWebVaultSession(vault: vault, now: { Date() })
         let sibling: [String: Any] = ["url": "https://blog.example.com", "tab": 1]
-        _ = await service.respond(sibling.merging(["action": "unlock"]) { _, b in b })
+        let listing = await service.respond(sibling.merging(["action": "unlock"]) { _, b in b })
+        XCTAssertEqual((listing["items"] as? [[String: Any]])?.first?["autoSelectable"] as? Bool, false)
         let tapped = await service.respond(sibling.merging(["action": "fill", "item": "item"]) { _, b in b })
         XCTAssertEqual(tapped["status"] as? String, "step", "a tap may choose it")
         let automatic = await service.respond(sibling.merging(["action": "fill", "item": "item", "automatic": true]) { _, b in b })
         XCTAssertEqual(automatic["status"] as? String, "refused")
         let own: [String: Any] = ["url": "https://shop.example.com", "tab": 1]
+        let ownList = await service.respond(own.merging(["action": "list"]) { _, b in b })
+        XCTAssertEqual((ownList["items"] as? [[String: Any]])?.first?["autoSelectable"] as? Bool, true)
         let same = await service.respond(own.merging(["action": "fill", "item": "item", "automatic": true]) { _, b in b })
         XCTAssertEqual(same["status"] as? String, "step")
         XCTAssertNil(WebVaultRequest(own.merging(["action": "list", "automatic": true]) { _, b in b }), "fills only")

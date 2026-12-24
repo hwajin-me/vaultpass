@@ -192,7 +192,7 @@ function scanPage(query, focusIndex) {
     }
     updatePanel();
 }
-/** Filling keeps the list on screen; only a listing or a lost session changes what is shown. */
+/** Only a listing or a lost session changes the rows on screen. */
 function show(reply) {
     if (reply.items) { limit = pageSize; previousQuery = ""; searchIndex = new WeakMap(); rows = reply.items; document.body.dataset.state = 'unlocked'; }
     else if (['locked', 'openApp'].includes(reply.status) || document.body.dataset.state === 'loading') { rows = []; document.body.dataset.state = 'locked'; }
@@ -261,6 +261,7 @@ async function run(action, item) {
                     const result = await toPage(tab, {name: 'vaultpass.fill', payload});
                     if (epoch !== lockEpoch) return;
                     status(result?.status === 'ok' ? 'ok' : 'expired');
+                    if (result?.status === 'ok') window.close();
                 } finally { for (const key of Object.keys(payload)) delete payload[key]; }
                 return;
             }

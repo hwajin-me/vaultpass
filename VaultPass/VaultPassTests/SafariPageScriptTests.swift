@@ -615,6 +615,25 @@ final class SafariPageScriptTests: XCTestCase {
         XCTAssertFalse(sent.contains("fill"))
     }
 
+    func testInlineSettledIconFillsSingleLoginWithoutAList() async throws {
+        try await load(Self.loginForm, onScreen: true)
+        try await focus("u")
+        try await answerInline("{status: 'ok', enabled: true}")
+        try await settle()
+        _ = try await webView.evaluateJavaScript("""
+            (() => {
+                const icon = globalThis.__vaultpassInlineTest.root.querySelector('.icon');
+                const box = icon.getBoundingClientRect();
+                icon.dispatchEvent(new MouseEvent('click', {clientX: box.left + box.width/2, clientY: box.top + box.height/2}));
+            })()
+            """, contentWorld: world)
+        try await answerInline("{status: 'ok', single: true, listing: 4, items: [{ref: 0, title: 'Shop'}]}")
+        let actions = try await inlineActions()
+        XCTAssertEqual(actions.suffix(2), ["list", "fill"])
+        let text = try await inlineText()
+        XCTAssertFalse(text.contains("Shop"))
+    }
+
     func testInlineMenuShowsNamesAndUserNamesButNoPassword() async throws {
         try await load(Self.loginForm, onScreen: true)
         try await focus("u")
@@ -624,7 +643,7 @@ final class SafariPageScriptTests: XCTestCase {
         let list = try XCTUnwrap(awaited3)
         XCTAssertEqual(list["action"] as? String, "list")
         XCTAssertEqual(list["kind"] as? String, "login")
-        try await answerInline("{status: 'ok', listing: 3, items: [{ref: 0, title: 'Shop', subtitle: 'ann@shop.test', password: 'hunter2'}]}")
+        try await answerInline("{status: 'ok', listing: 3, single: true, items: [{ref: 0, title: 'Shop', subtitle: 'ann@shop.test', password: 'hunter2'}]}")
         let shown = try await inlineText()
         XCTAssertTrue(shown.contains("Shop") && shown.contains("ann@shop.test"))
         XCTAssertFalse(shown.contains("hunter2"), "Only a name and a user name are ever shown")

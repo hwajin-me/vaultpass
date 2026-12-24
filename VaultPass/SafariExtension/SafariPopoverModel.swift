@@ -1388,6 +1388,11 @@ final class SafariPopoverModel {
             return .object(fields)
         }
         var answer: [String: SafariJSON] = ["status": .string("ok"), "listing": .number(Double(inlineListing)), "items": .array(items)]
+        // Decide before truncation. Never bypass a provider, sibling or passkey choice.
+        if kinds == [.login], listed.count == 1, let only = listed.first,
+           !only.sibling, only.signIn == nil, !only.passkey, !offersPasskey {
+            answer["single"] = .bool(true)
+        }
         if offersPasskey, let found = await inlinePasskeys(tab: tab, origin: origin, privateWindow: info.isPrivate) {
             // The top row; choosing it sends {action: "passkey", listing}.
             inlinePasskeyListing = inlineListing
