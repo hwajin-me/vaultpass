@@ -229,13 +229,13 @@ struct VaultPassApp: App {
                 .vaultpassWindowChrome()
             #endif
         }
-        rootVM.vaultBrowserVM.organizationWebVault = { [weak container] in
-            container?.authRepository.serverEnvironment?.webVaultURL
-        }
         .windowStyle(.hiddenTitleBar)
     }
 
     private func configureReopen() {
+        rootVM.vaultBrowserVM.organizationWebVault = { [weak container] in
+            container?.authRepository.serverEnvironment?.webVaultURL
+        }
         rootVM.vaultBrowserVM.syncAction = { try await container.syncUseCase.execute(progress: { _ in }) }
         rootVM.vaultBrowserVM.discardSyncIssueAction = { try await container.syncUseCase.discardPendingPasskeyChange($0) }
         lifetime.openMainWindow = { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
