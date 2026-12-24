@@ -1,5 +1,26 @@
 import SwiftUI
 
+/// Avoid invalidating the whole detail form for subpoint margin changes during live resize.
+nonisolated struct DetailPaneLayout: Equatable, Sendable {
+    let narrow: Bool
+    let compactHeight: Bool
+    let sideMargin: CGFloat
+
+    /// Capture appearance-dependent metrics once on the main actor.
+    @MainActor static func measure() -> @Sendable (CGSize) -> Self {
+        let narrowWidth = ControlMetrics.detailHeaderNarrowWidth
+        let compactHeight = ControlMetrics.mainWindowMinHeight
+        let margin = Spacing.pageMargin
+        let maximum = ControlMetrics.detailContentMax
+        return { size in
+            let inset = min(margin, size.width * 0.035)
+            let side = max(inset, (size.width - maximum) * 0.15, (size.width - maximum * 1.5) / 2)
+            return Self(narrow: size.width < narrowWidth, compactHeight: size.height < compactHeight,
+                        sideMargin: side.rounded())
+        }
+    }
+}
+
 // MARK: - ItemDetailView
 
 /// Detail pane: type-specific content, metadata footer, edit sheet.
@@ -106,17 +127,7 @@ struct ItemDetailView: View {
         return result
     }
 
-    @State private var paneSize: CGSize = .zero
-
-    private var sideMargin: CGFloat {
-        let width = paneSize.width
-        let inset = min(Spacing.pageMargin, width * 0.035)
-        // Let wide panes grow while keeping actions within reach on very large displays.
-        return max(inset, (width - ControlMetrics.detailContentMax) * 0.15,
-                   (width - ControlMetrics.detailContentMax * 1.5) / 2)
-    }
-
-    private var compactHeight: Bool { paneSize.height < ControlMetrics.mainWindowMinHeight }
+    @State private var layout = DetailPaneLayout(narrow: true, compactHeight: true, sideMargin: 0)
 
     @State private var arrangesLayout = false
     @Environment(\.isReviewDemo) private var isReviewDemo
@@ -168,7 +179,7 @@ struct ItemDetailView: View {
             .formStyle(.grouped)
             .detailSurface()
             #if os(macOS)
-            .contentMargins(.horizontal, sideMargin, for: .scrollContent)
+            .contentMargins(.horizontal, layout.sideMargin, for: .scrollContent)
             #else
             // Zero would remove the cards' own side margins on a phone.
             .contentMargins(.horizontal, Spacing.pageMargin, for: .scrollContent)
@@ -185,7 +196,9 @@ struct ItemDetailView: View {
             .listSectionSpacing(Spacing.pageMargin)
             .safeAreaPadding(.bottom)
             #endif
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { paneSize = $0 }
+            .onGeometryChange(for: DetailPaneLayout.self) { [measure = DetailPaneLayout.measure()] in
+                measure($0.size)
+            } action: { layout = $0 }
             .onChange(of: item.id) { _, _ in iconError = nil }
             .sheet(isPresented: $arrangesLayout) { DetailLayoutSheet(type: item.displayType) }
             .onDisappear {
@@ -290,7 +303,7 @@ struct ItemDetailView: View {
         #else
         // A narrow pane: the labels get the full width under the icon and title, instead of
         // wrapping into a thin column beside a tall icon.
-        let narrow = paneSize.width < ControlMetrics.detailHeaderNarrowWidth
+        let narrow = layout.narrow
         #endif
         let icon = ItemDetailIconControl(item: item, collections: collections, readOnly: readOnly || !access.edit,
                                          makeEditViewModel: makeEditViewModel) {
@@ -345,7 +358,7 @@ struct ItemDetailView: View {
         .textCase(nil)
         .foregroundStyle(.primary)
         .padding(.top, Spacing.none)
-        .padding(.bottom, compactHeight ? Spacing.small : Spacing.pageHeaderBottom)
+        .padding(.bottom, layout.compactHeight ? Spacing.small : Spacing.pageHeaderBottom)
     }
 
     /// Where the item lives. Labelled rows replace the old unlabelled Folder/Organization cards.

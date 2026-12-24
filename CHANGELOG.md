@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.16
+
+- Create organizations from the Mac sidebar and open the web vault’s deletion settings as an owner. Empty organizations no longer show a redundant collection row.
+- Find the add buttons beside their sidebar headings. Progress updates no longer move the sidebar.
+- See both actions in the empty Codes view, even in a narrow window.
+- Start VaultPass in the background at login and see a clearer account and server summary in Settings.
+- Resize large vaults more smoothly.
+
 ## 1.0.15
 
 - Press and hold the new two-key VaultPass icon on iPhone or iPad to create a password, search the vault or view verification codes.

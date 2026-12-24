@@ -1,5 +1,26 @@
 import SwiftUI
 
+/// These operations require the server's onboarding or owner confirmation flow.
+enum OrganizationWebAction {
+    case create
+    case delete(Organization)
+
+    func url(_ base: URL?) -> URL? {
+        guard let base, var parts = URLComponents(url: base, resolvingAgainstBaseURL: false),
+              ["https", "http"].contains(parts.scheme?.lowercased()), parts.host?.isEmpty == false,
+              parts.user == nil, parts.password == nil else { return nil }
+        parts.query = nil
+        switch self {
+        case .create:
+            parts.fragment = "/create-organization"
+        case .delete(let org):
+            guard org.role == .owner, UUID(uuidString: org.id) != nil else { return nil }
+            parts.fragment = "/organizations/\(org.id)/settings/account"
+        }
+        return parts.url
+    }
+}
+
 // MARK: - SidebarView
 
 /// Left-column sidebar with sections: Menu Items, Folders, Types, Trash.
@@ -7,6 +28,8 @@ import SwiftUI
 /// Each row displays a live item count sourced from `VaultBrowserViewModel.itemCounts`.
 /// The sidebar is always visible, even when a category is empty.
 struct SidebarView: View {
+    @Environment(\.openURL) private var openURL
+    @State private var webVaultUnavailable = false
     @Binding var selection: SidebarSelection?
     private static let sidebarSections: [SidebarSection] = [.menu, .types, .folders, .tags, .organizations, .send, .trash]
     let itemCounts: [SidebarSelection: Int]
@@ -74,7 +97,6 @@ struct SidebarView: View {
     var body: some View {
         List(selection: $selection) {
             ForEach(Self.sidebarSections, id: \.self) { section in
-                // Hide the organizations section when the user has no org memberships.
                 if !isShown(section) { EmptyView() }
                 else if section.isCollapsible {
                     // Native sidebar disclosure: the chevron appears on hover over the header and
@@ -93,6 +115,11 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        .contentMargins(.bottom, 0, for: .scrollContent)
+        .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+        .alert("Couldn’t open the web vault", isPresented: $webVaultUnavailable) {
+            Button("OK", role: .cancel) {}
+        }
         .environment(\.sidebarSelection, selection)
         .interfaceSidebar()
         .accessibilityLabel("Sidebar")
@@ -156,23 +183,13 @@ struct SidebarView: View {
         case .menu:
             EmptyView()
         case .folders:
-            HStack {
-                Text(section.title)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button(action: beginNewFolder) {
-                    Label("New Folder", systemImage: "plus")
-                        .labelStyle(.iconOnly)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("New Folder")
-                .help("New Folder (⇧⌘N)")
-                .vaultMutationControl()
-            }
+            SidebarSectionHeader(title: section.title, addLabel: "New Folder",
+                                 addHelp: "New Folder (⇧⌘N)", onAdd: beginNewFolder)
         case .trash:
             EmptyView()
         case .organizations:
-            Text(section.title).accessibilityAddTraits(.isHeader)
+            SidebarSectionHeader(title: section.title, addLabel: "New Organization",
+                                 addHelp: "New Organization in Web Vault…") { openOrganization(.create) }
         case .send:
             SidebarSectionHeader(title: section.title, addLabel: "New Send", addHelp: "New Send…", onAdd: onCreateSend)
                 .contextMenu {
@@ -250,9 +267,16 @@ struct SidebarView: View {
                 }
             }
         case .organizations:
+            if organizations.isEmpty {
+                Button("New Organization…") { openOrganization(.create) }
+                    .buttonStyle(.plain)
+                    .selectionDisabled()
+                    .vaultMutationControl()
+            }
             ForEach(organizations) { org in
                 OrgDisclosureRow(
                     org: org,
+                    onDeleteOrganization: { openOrganization(.delete(org)) },
                     collectionTree: sendViewModel.sidebarCollections[org.id] ?? [],
                     itemCounts: itemCounts,
                     isExpanded: Binding(
@@ -295,11 +319,21 @@ struct SidebarView: View {
         !HiddenSidebarCategories.isHidden(selection, in: inputs.hiddenCategories)
     }
 
-    /// Organizations need a membership, Tags a tagged item; Settings can hide Tags and every
+    private func openOrganization(_ action: OrganizationWebAction) {
+        guard !readOnly, let url = action.url(sendViewModel.organizationWebVault?()) else {
+            webVaultUnavailable = true
+            return
+        }
+        openURL(url) { accepted in
+            if !accepted { webVaultUnavailable = true }
+        }
+    }
+
+    /// Tags need a tagged item. Settings can hide Tags and every
     /// category, and a section with nothing left in it goes too.
     private func isShown(_ section: SidebarSection) -> Bool {
         switch section {
-        case .organizations: !organizations.isEmpty
+        case .organizations: !organizations.isEmpty || sendViewModel.organizationWebVault != nil
         case .tags: !inputs.tagTree.isEmpty && shows(.tag(""))
         case .types:
             ItemType.allCases.contains { shows(.type($0)) } || ItemTemplate.allCases.contains { shows(.template($0)) }
@@ -481,6 +515,7 @@ enum SidebarSection: String, CaseIterable {
 /// The header optionally shows a `+` button when the user can manage collections.
 private struct OrgDisclosureRow: View {
     let org: Organization
+    let onDeleteOrganization: () -> Void
     let collectionTree: [CollectionTreeNode]
     let itemCounts: [SidebarSelection: Int]
     @Binding var isExpanded: Bool
@@ -496,51 +531,62 @@ private struct OrgDisclosureRow: View {
     var onDeleteCollection: (OrgCollection) -> Void
 
     var body: some View {
-        DisclosureGroup(isExpanded: $isExpanded) {
-            // Inline new-collection TextField (matching folder create pattern)
-            if creatingCollectionInOrg == org.id {
-                TextField("Collection name", text: $newCollectionName, prompt: Text("Collection name"))
-                .accessibilityIdentifier("sidebar.newCollectionName")
-                .onSubmit(commitCreate)
-                .focused($isNewCollectionFocused)
-                .selectionDisabled()
-                .onExitCommand {
-                    creatingCollectionInOrg = nil
-                    newCollectionName = ""
-                }
-            }
+        if collectionTree.isEmpty && creatingCollectionInOrg != org.id {
+            organizationRow
+        } else {
+            DisclosureGroup(isExpanded: $isExpanded) {
+                collectionRows
+            } label: { organizationRow }
+        }
+    }
 
-            ForEach(collectionTree) { node in
-                CollectionTreeRow(
-                    node: node,
-                    org: org,
-                    itemCounts: itemCounts,
-                    onRenameCollection: onRenameCollection,
-                    onDeleteCollection: onDeleteCollection
-                )
+    @ViewBuilder private var collectionRows: some View {
+        // Inline new-collection TextField (matching folder create pattern)
+        if creatingCollectionInOrg == org.id {
+            TextField("Collection name", text: $newCollectionName, prompt: Text("Collection name"))
+            .accessibilityIdentifier("sidebar.newCollectionName")
+            .onSubmit(commitCreate)
+            .focused($isNewCollectionFocused)
+            .selectionDisabled()
+            .onExitCommand {
+                creatingCollectionInOrg = nil
+                newCollectionName = ""
             }
+        }
 
-            if collectionTree.isEmpty && creatingCollectionInOrg != org.id {
-                Text("No Collections")
-                    .foregroundStyle(.secondary)
-                    .selectionDisabled()
-            }
-        } label: {
-            if org.canCreateCollections {
-                SidebarActionRow(actionsLabel: "Actions for \(org.name)", selectionTag: .organization(org.id)) {
-                    orgHeader
-                } actions: {
-                    Button("New Collection…", systemImage: "plus") {
-                        newCollectionName = ""
-                        creatingCollectionInOrg = org.id
-                        isExpanded = true
-                        isNewCollectionFocused = true
-                    }
-                    .vaultMutationControl()
-                }
-            } else {
+        ForEach(collectionTree) { node in
+            CollectionTreeRow(
+                node: node,
+                org: org,
+                itemCounts: itemCounts,
+                onRenameCollection: onRenameCollection,
+                onDeleteCollection: onDeleteCollection
+            )
+        }
+
+    }
+
+    @ViewBuilder private var organizationRow: some View {
+        if org.canCreateCollections {
+            SidebarActionRow(actionsLabel: "Actions for \(org.name)", selectionTag: .organization(org.id)) {
                 orgHeader
+            } actions: {
+                Button("New Collection…", systemImage: "plus") {
+                    newCollectionName = ""
+                    creatingCollectionInOrg = org.id
+                    isExpanded = true
+                    isNewCollectionFocused = true
+                }
+                .vaultMutationControl()
+                if org.role == .owner {
+                    Divider()
+                    Button("Delete Organization in Web Vault…", systemImage: "arrow.up.right.square",
+                           action: onDeleteOrganization)
+                        .vaultMutationControl()
+                }
             }
+        } else {
+            orgHeader
         }
     }
 

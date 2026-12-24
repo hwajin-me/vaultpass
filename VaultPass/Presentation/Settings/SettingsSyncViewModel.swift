@@ -284,6 +284,33 @@ struct SettingsSyncSection: View {
         }
     }
 
+    private var serverSummary: some View {
+        let settings = viewModel.settings
+        let services = [("API", settings.apiURL), ("Identity", settings.identityURL), ("Icons", settings.iconsURL)]
+        let overrides = services.filter { !$0.1.isEmpty }
+        return VStack(alignment: .leading, spacing: Spacing.small) {
+            Label(settings.accountEmail.isEmpty ? "Account" : settings.accountEmail, systemImage: "person.crop.circle")
+                .font(.headline)
+            Label(settings.serverURL.isEmpty ? "Default server" : settings.serverURL, systemImage: "server.rack")
+                .foregroundStyle(.secondary)
+            Divider()
+            if overrides.isEmpty {
+                Label("API, Identity and Icons use server defaults", systemImage: "network")
+            } else {
+                ForEach(overrides, id: \.0) { service, url in
+                    LabeledContent(service, value: url)
+                }
+            }
+            Label("Sign out to change server settings.", systemImage: "lock")
+                .font(Typography.utility)
+                .foregroundStyle(.secondary)
+        }
+        .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, Spacing.small)
+    }
+
     var body: some View {
         Section("iCloud Settings") {
             Toggle("Sync non-secret settings between devices", isOn: Binding(
@@ -324,12 +351,7 @@ struct SettingsSyncSection: View {
                         .modifier(FloatingActionStyle(prominent: true))
                         .disabled(!serverEdited || savingServer)
                 } else {
-                    LabeledContent("Server", value: viewModel.settings.serverURL.isEmpty ? "Default" : viewModel.settings.serverURL)
-                    LabeledContent("Account", value: viewModel.settings.accountEmail)
-                    LabeledContent("API", value: viewModel.settings.apiURL.isEmpty ? "Server default" : viewModel.settings.apiURL)
-                    LabeledContent("Identity", value: viewModel.settings.identityURL.isEmpty ? "Server default" : viewModel.settings.identityURL)
-                    LabeledContent("Icons", value: viewModel.settings.iconsURL.isEmpty ? "Server default" : viewModel.settings.iconsURL)
-                    Text("Sign out to change server settings.").foregroundStyle(.secondary)
+                    serverSummary
                 }
             }
             if let error = viewModel.errorMessage {

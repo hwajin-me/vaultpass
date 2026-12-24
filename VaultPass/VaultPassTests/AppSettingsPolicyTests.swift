@@ -3,6 +3,38 @@ import AppKit
 @testable import VaultPass
 
 final class AppSettingsPolicyTests: XCTestCase {
+    @MainActor
+    func testOrganizationActionsUseActiveWebVaultAndRequireOwnership() throws {
+        let base = URL(string: "https://vault.example/team/")!
+        let id = UUID().uuidString
+        let owner = Organization(id: id, name: "Example", role: .owner)
+        let admin = Organization(id: id, name: "Example", role: .admin)
+        XCTAssertEqual(OrganizationWebAction.create.url(base)?.absoluteString, "https://vault.example/team/#/create-organization")
+        XCTAssertEqual(OrganizationWebAction.delete(owner).url(base)?.fragment, "/organizations/\(id)/settings/account")
+        XCTAssertNil(OrganizationWebAction.delete(admin).url(base))
+        XCTAssertNil(OrganizationWebAction.create.url(URL(string: "file:///tmp")))
+        XCTAssertNil(OrganizationWebAction.create.url(nil))
+    }
+
+    @MainActor
+    func testOrdinaryLaunchOpensOnceAndLoginStaysHidden() {
+        for login in [true, false] {
+            let controller = AppVisibilityController()
+            var opens = 0
+            controller.openMainWindow = { opens += 1 }
+            controller.loginEventReader = { login }
+            controller.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+            XCTAssertEqual(opens, login ? 0 : 1)
+        }
+    }
+
+    @MainActor
+    func testDetailResizeOnlyUpdatesWhenLayoutChanges() {
+        let measure = DetailPaneLayout.measure()
+        XCTAssertEqual(measure(CGSize(width: 501, height: 800)), measure(CGSize(width: 502, height: 801)))
+        XCTAssertNotEqual(measure(CGSize(width: 300, height: 800)), measure(CGSize(width: 800, height: 800)))
+    }
+
     func testPendingImportExpiresAtFiveMinutes() {
         let start = Date(timeIntervalSince1970: 1000)
         let token = UUID()

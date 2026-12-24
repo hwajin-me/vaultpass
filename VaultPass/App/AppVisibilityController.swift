@@ -26,7 +26,9 @@ final class AppVisibilityController: NSObject, NSApplicationDelegate, Observable
         observeWindows()
         stayResponsiveInBackground()
         if let settings = settingsProvider?() { Self.apply(settings) }
-        if isLoginLaunch {
+        if !isLoginLaunch {
+            openMainWindow?()
+        } else {
             // SwiftUI may already have created its default window before this event. Close it
             // (not just order it out) so reopening creates one window, not a second.
             // It may not be visible yet, so this does not use `appWindows`.
@@ -53,7 +55,7 @@ final class AppVisibilityController: NSObject, NSApplicationDelegate, Observable
     private var capturedLaunch = false
     var loginEventReader: () -> Bool = {
         let event = NSAppleEventManager.shared().currentAppleEvent
-        return event?.paramDescriptor(forKeyword: keyAELaunchedAsLogInItem)?.booleanValue == true
+        return event?.paramDescriptor(forKeyword: keyAELaunchedAsLogInItem) != nil
             || (event?.eventID == kAEOpenApplication && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem)
             || ProcessInfo.processInfo.arguments.contains("--background")
     }

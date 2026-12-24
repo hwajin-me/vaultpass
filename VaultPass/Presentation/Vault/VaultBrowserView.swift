@@ -517,6 +517,13 @@ struct VaultBrowserView: View {
             },
             detail: {
                 itemDetail
+                // Progress changes must not resize the sidebar or the item list.
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if let work = viewModel.itemWork { ItemWorkHUD(work: work) }
+                    else if let progress = viewModel.peerProgress {
+                        Label(progress, systemImage: "lock.icloud").font(Typography.utility).padding(Spacing.headerGap)
+                    }
+                }
                 .environment(\.vaultReadOnly, viewModel.isReadOnly || viewModel.itemSelection.map { viewModel.busy($0.id) } == true)
                 .overlay(alignment: .bottom) {
                     // Undo above "Copied", so a copy right after a delete never covers Undo.
@@ -531,12 +538,6 @@ struct VaultBrowserView: View {
             }
         )
         .navigationSplitViewStyle(.balanced)
-        .safeAreaInset(edge: .top) {
-            if let work = viewModel.itemWork { ItemWorkHUD(work: work) }
-            else if let progress = viewModel.peerProgress {
-                Label(progress, systemImage: "lock.icloud").font(Typography.utility).padding(Spacing.headerGap)
-            }
-        }
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
         .scrollEdgeEffectStyle(.soft, for: .top)

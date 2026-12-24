@@ -106,7 +106,9 @@ struct VaultPassApp: App {
                 .environment(\.itemFaviconLoader, container.faviconLoader)
                 .preferredColorScheme(container.settingsSyncViewModel.colorScheme)
         }
-        .defaultLaunchBehavior(appDelegate.isLoginLaunch ? .suppressed : .presented)
+        // Wait for the launch Apple event before presenting a window.
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 1100, height: 700)
@@ -226,6 +228,9 @@ struct VaultPassApp: App {
                 .preferredColorScheme(container.settingsSyncViewModel.colorScheme)
                 .vaultpassWindowChrome()
             #endif
+        }
+        rootVM.vaultBrowserVM.organizationWebVault = { [weak container] in
+            container?.authRepository.serverEnvironment?.webVaultURL
         }
         .windowStyle(.hiddenTitleBar)
     }

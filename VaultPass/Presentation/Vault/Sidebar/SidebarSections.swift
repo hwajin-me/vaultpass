@@ -156,35 +156,24 @@ enum SidebarTemplateTitle {
 
 // MARK: - Section header with an add button
 
-/// A section title with a "+" that shows while the pointer is over the header or the button has
-/// keyboard focus, like Finder's sidebar. Invisible, it stays in the accessibility tree and
-/// clickable (clear, not removed), so VoiceOver and keyboard users always reach it.
+/// Keep the add action beside its title, clear of the native disclosure control.
 struct SidebarSectionHeader: View {
     let title: String
     let addLabel: String
     var addHelp: String? = nil
     let onAdd: () -> Void
 
-    @State private var isHovered = false
-    @FocusState private var addFocused: Bool
-
     var body: some View {
-        HStack {
+        HStack(spacing: Spacing.headerGap) {
             Text(title).accessibilityAddTraits(.isHeader)
-            Spacer()
             Button(action: onAdd) {
-                Label(addLabel, systemImage: "plus")
-                    .labelStyle(.iconOnly)
-                    .foregroundStyle(isHovered || addFocused ? AnyShapeStyle(HierarchicalShapeStyle.secondary) : AnyShapeStyle(Color.clear))
+                Image(systemName: "plus").frame(width: 18, height: 18)
             }
             .buttonStyle(.borderless)
-            .focused($addFocused)
             .accessibilityLabel(addLabel)
             .help(addHelp ?? addLabel)
             .vaultMutationControl()
         }
-        .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
     }
 }
 

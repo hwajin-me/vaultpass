@@ -115,7 +115,7 @@ struct ItemListView: View {
                 emptyState
                     .accessibilityIdentifier(AccessibilityID.ItemList.emptyState)
             } else {
-                list
+                list.modifier(ListResizeLayout(enabled: rowsByID.count >= 500))
             }
         }
         // safeAreaBar (not safeAreaInset + .background(.bar)): the system fades the list under
@@ -348,5 +348,30 @@ extension ItemListView: Equatable {
                 && (lhs.onMenuAction == nil) == (rhs.onMenuAction == nil)
                 && lhs.faviconLoader === rhs.faviconLoader
         }
+    }
+}
+
+
+/// Keep the same native List and selection while the split divider moves. Relayout of
+/// thousands of rows can take longer than a frame, so coalesce rapid width changes.
+private struct ListResizeLayout: ViewModifier {
+    let enabled: Bool
+    @State private var settledWidth: CGFloat?
+
+    func body(content: Content) -> some View {
+        GeometryReader { viewport in
+            let width = viewport.size.width
+            content
+                .frame(width: enabled ? settledWidth ?? width : width, height: viewport.size.height)
+                .task(id: width) {
+                    guard enabled, width > 0 else { return }
+                    if settledWidth != nil {
+                        do { try await Task.sleep(for: .milliseconds(100)) }
+                        catch { return }
+                    }
+                    settledWidth = width
+                }
+        }
+        .clipped()
     }
 }

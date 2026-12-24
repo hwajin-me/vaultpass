@@ -56,26 +56,34 @@ struct VerificationCodesListView: View {
     var body: some View {
         Group {
             if list.items.isEmpty {
-                ContentUnavailableView {
-                    Label(searchQuery == nil ? "No Codes" : "No Results",
-                          systemImage: searchQuery == nil ? "clock" : "magnifyingglass")
-                } description: {
-                    Text(searchQuery == nil
-                        ? "Logins with a one-time code setup key appear here. Scan a setup QR code in a login's editor."
-                        : "No codes match your search.")
-                } actions: {
-                    // The Codes pane has no toolbar of its own (the window toolbar is already
-                    // glass), so its controls are these: creating is the primary path, importing
-                    // the secondary one.
-                    if searchQuery == nil, let onCreateLogin {
-                        Button("New Login…", action: onCreateLogin)
-                            .modifier(FloatingActionStyle(prominent: true))
+                ScrollView {
+                    VStack(spacing: Spacing.pageHeaderBottom) {
+                        Image(systemName: searchQuery == nil ? "clock" : "magnifyingglass")
+                            .font(.largeTitle)
+                            .accessibilityHidden(true)
+                        Text(searchQuery == nil ? "No Codes" : "No Results")
+                            .font(.headline)
+                            .accessibilityAddTraits(.isHeader)
+                        Text(searchQuery == nil
+                            ? "Scan a QR code or enter a setup key when editing a login."
+                            : "No codes match your search.")
+                            .fixedSize(horizontal: false, vertical: true)
+                        if searchQuery == nil {
+                            if let onCreateLogin {
+                                Button("New Login…", action: onCreateLogin)
+                                    .modifier(FloatingActionStyle(prominent: true))
+                            }
+                            if let onImport {
+                                Button("Import from Google Authenticator…", action: onImport)
+                                    .modifier(FloatingActionStyle())
+                            }
+                        }
                     }
-                    if searchQuery == nil, let onImport {
-                        Button("Import from Google Authenticator…", action: onImport)
-                            .modifier(FloatingActionStyle())
-                    }
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(Spacing.pageMargin)
                 }
+                .defaultScrollAnchor(.center, for: .alignment)
                 .accessibilityIdentifier(AccessibilityID.VerificationCodes.emptyState)
             } else {
                 // Clicking a row opens the item in the detail pane (countdown included); the hover

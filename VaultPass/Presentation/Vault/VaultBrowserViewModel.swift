@@ -26,6 +26,7 @@ final class VaultBrowserViewModel: ObservableObject {
 
     weak var demoStore: ReviewDemoStore?
     var onSessionRevoked: (() -> Void)?
+    var organizationWebVault: (() -> URL?)?
     var syncAction: (() async throws -> SyncResult)?
     @Published private(set) var isSyncing = false
     var canSync: Bool { !isSyncing && itemJobs.isEmpty && syncAction != nil }

@@ -33,18 +33,18 @@ struct ItemRowView: View {
             VaultItemIcon(row: row, faviconLoader: faviconLoader, size: Spacing.itemRowIconSize)
 
             VStack(alignment: .leading, spacing: Spacing.itemRowTextGap) {
-                Text(styled(row.name.isEmpty ? "Untitled" : row.name, words: words))
+                styled(row.name.isEmpty ? "Untitled" : row.name, words: words)
                     .font(Typography.listTitle)
                     .lineLimit(1)
                 if let subtitle = displayedSubtitle {
-                    Text(styled(subtitle, words: words))
+                    styled(subtitle, words: words)
                         .font(Typography.listSubtitle)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
-            Spacer(minLength: Spacing.small)
-            statusSymbols
+            .frame(maxWidth: .infinity, alignment: .leading)
+            statusSymbols.fixedSize()
         }
         .padding(.vertical, Spacing.listRowVertical)
         // One VoiceOver element: "Alpha Bank, user-alpha, Favorite, Shared".
@@ -83,9 +83,9 @@ struct ItemRowView: View {
         return parts.joined(separator: ", ")
     }
 
-    private func styled(_ text: String, words: [String]?) -> AttributedString {
-        guard let words else { return AttributedString(text) }
-        return Self.highlightedText(text, words: words)
+    private func styled(_ text: String, words: [String]?) -> Text {
+        guard let words, !words.isEmpty else { return Text(verbatim: text) }
+        return Text(Self.highlightedText(text, words: words))
     }
 
     /// Returns an `AttributedString` with the first case-insensitive match of `query` rendered in bold.
