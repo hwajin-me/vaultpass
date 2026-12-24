@@ -129,6 +129,44 @@ final class VaultCoordinatorTests: XCTestCase {
         return VaultCoordinator(container: container, vault: container.makeVaultBrowserViewModel())
     }
 
+    func testShortcutRegistrationAndDelivery() throws {
+        let entries = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UIApplicationShortcutItems") as? [[String: String]])
+        XCTAssertEqual(entries.compactMap { $0["UIApplicationShortcutItemType"] }, VaultShortcut.allCases.map(\.rawValue))
+        let inbox = VaultShortcuts()
+        XCTAssertFalse(inbox.receive(UIApplicationShortcutItem(type: "unknown", localizedTitle: "Unknown")))
+        for entry in entries {
+            let symbol = try XCTUnwrap(entry["UIApplicationShortcutItemIconSymbolName"])
+            XCTAssertNotNil(UIImage(systemName: symbol), symbol)
+            let type = try XCTUnwrap(entry["UIApplicationShortcutItemType"])
+            XCTAssertTrue(inbox.receive(UIApplicationShortcutItem(type: type, localizedTitle: type)))
+            let pending = try XCTUnwrap(inbox.pending)
+            XCTAssertEqual(pending.action.rawValue, type)
+            XCTAssertTrue(inbox.consume(pending))
+            XCTAssertFalse(inbox.consume(pending))
+        }
+    }
+
+    func testShortcutDestinationsAndDraftPreservation() throws {
+        let coordinator = makeCoordinator()
+        coordinator.paths[.search] = [.item("old")]
+        coordinator.performShortcut(.search)
+        XCTAssertEqual(coordinator.tab, .search)
+        XCTAssertEqual(coordinator.paths[.search], [])
+        XCTAssertTrue(coordinator.focusSearch)
+        coordinator.performShortcut(.codes)
+        XCTAssertEqual(coordinator.tab, .home)
+        XCTAssertEqual(coordinator.paths[.home], [.list(.verificationCodes)])
+        coordinator.vault.isReadOnly = true
+        coordinator.performShortcut(.newPassword)
+        XCTAssertNil(coordinator.createModel)
+        coordinator.vault.isReadOnly = false
+        coordinator.performShortcut(.newPassword)
+        let draft = try XCTUnwrap(coordinator.createModel)
+        XCTAssertEqual(coordinator.vault.createItemType, .login)
+        coordinator.performShortcut(.newPassword)
+        XCTAssertTrue(coordinator.createModel === draft)
+    }
+
     func testVerificationEndsAfterTheAppWasAwayLongerThanTheRevealTimeout() {
         let coordinator = makeCoordinator(), start = Date()
         for (away, stays) in [(29.0, true), (30.0, false), (-5.0, false)] {

@@ -64,6 +64,33 @@
 	<array>
 		<string>ASCredentialExchangeActivity</string>
 	</array>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>us.myong.vaultpass.newPassword</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>New Password</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>plus</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>us.myong.vaultpass.search</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Search</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>magnifyingglass</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>us.myong.vaultpass.codes</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Verification Codes</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>lock.badge.clock</string>
+		</dict>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

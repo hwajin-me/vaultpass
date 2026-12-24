@@ -5,6 +5,8 @@ struct VaultTabs: View {
     @ObservedObject private var vault: VaultBrowserViewModel
     @ObservedObject private var settings: SettingsSyncViewModel
     @State private var coordinator: VaultCoordinator
+    @ObservedObject private var shortcuts = VaultShortcuts.shared
+    @State private var accessChecked = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.isReviewDemo) private var isReviewDemo
     @Preference("secretRevealTimeoutSeconds") private var verificationTimeout = SecretDisplay.revealTimeoutSeconds
@@ -28,6 +30,11 @@ struct VaultTabs: View {
             .task {
                 vault.observeSyncSources(settings: settings)
                 await vault.refreshAccessMode()
+                if !Task.isCancelled { accessChecked = true }
+            }
+            .onChange(of: phase == .active && accessChecked ? shortcuts.pending : nil, initial: true) { _, request in
+                guard let request, !isReviewDemo, shortcuts.consume(request) else { return }
+                coordinator.performShortcut(request.action)
             }
             // Icons load in the background after unlock and each sync (from the encrypted disk
             // copy when there is one), so list rows show them in their first frame instead of a

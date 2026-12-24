@@ -5,6 +5,7 @@ struct SearchScreen: View {
     @ObservedObject var vault: VaultBrowserViewModel
     @Environment(VaultCoordinator.self) private var coordinator
     @State private var query = ""
+    @FocusState private var searchFocused: Bool
     @State private var excludeQueryFromHistory = false
     @State private var confirmsClearHistory = false
     @State private var showPlaceholders = false
@@ -125,6 +126,12 @@ struct SearchScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         // The adaptive tab bar can collapse automatic search into a second tap.
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search vault")
+        .searchFocused($searchFocused)
+        .onChange(of: coordinator.focusSearch, initial: true) { _, requested in
+            guard requested else { return }
+            coordinator.focusSearch = false
+            searchFocused = true
+        }
         .searchPresentationToolbarBehavior(.avoidHidingContent)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()

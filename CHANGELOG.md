@@ -2,6 +2,7 @@
 
 ## 1.0.15
 
+- Press and hold the new two-key VaultPass icon on iPhone or iPad to create a password, search the vault or view verification codes.
 - Compact Safari menus and fill a single eligible login directly when you tap the field icon. Keep the picker for multiple matches.
 - Make Trash notices easier to read and hide passkey actions on deleted items.
 - Show the website below the passkey setup button and skip imported UUIDs.

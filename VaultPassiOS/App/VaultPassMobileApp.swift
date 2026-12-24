@@ -72,6 +72,43 @@ enum PushPolicy {
     }
 }
 
+enum VaultShortcut: String, CaseIterable {
+    case newPassword = "us.myong.vaultpass.newPassword"
+    case search = "us.myong.vaultpass.search"
+    case codes = "us.myong.vaultpass.codes"
+}
+
+/// One scene, with a pending destination while the vault is locked. No item data is stored.
+@MainActor
+final class VaultShortcuts: ObservableObject {
+    static let shared = VaultShortcuts()
+    struct Request: Equatable {
+        let id = UUID()
+        let action: VaultShortcut
+    }
+    @Published private(set) var pending: Request?
+
+    func receive(_ item: UIApplicationShortcutItem) -> Bool {
+        guard let action = VaultShortcut(rawValue: item.type) else { return false }
+        pending = Request(action: action)
+        return true
+    }
+
+    func consume(_ request: Request) -> Bool {
+        guard pending == request else { return false }
+        pending = nil
+        return true
+    }
+}
+
+@MainActor
+final class VaultShortcutSceneDelegate: NSObject, UIWindowSceneDelegate {
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(VaultShortcuts.shared.receive(shortcutItem))
+    }
+}
+
 @MainActor
 final class PushDelegate: NSObject, UIApplicationDelegate, ObservableObject, UNUserNotificationCenterDelegate {
     private static let preference = "pushNotificationsEnabled"
@@ -86,6 +123,14 @@ final class PushDelegate: NSObject, UIApplicationDelegate, ObservableObject, UNU
         if Self.available { UNUserNotificationCenter.current().delegate = self }
         refresh()
         return true
+    }
+
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        if let shortcut = options.shortcutItem { _ = VaultShortcuts.shared.receive(shortcut) }
+        let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
+        configuration.delegateClass = VaultShortcutSceneDelegate.self
+        return configuration
     }
 
     func setEnabled(_ value: Bool) {

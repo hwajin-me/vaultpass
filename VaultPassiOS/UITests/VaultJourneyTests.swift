@@ -27,6 +27,35 @@ final class VaultJourneyTests: XCTestCase {
         XCTAssertTrue(element.waitForExistence(timeout: 10), "\(what) is missing")
     }
 
+    func testHomeScreenQuickActions() throws {
+        launch("--ui-test-vault")
+        expect(app.staticTexts["All Items"].firstMatch, "Unlocked test vault")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for (action, destination) in [("Search", app.searchFields.firstMatch),
+                                      ("Verification Codes", app.staticTexts["Beta Mail"].firstMatch),
+                                      ("New Password", app.textFields["Name"].firstMatch)] {
+            XCUIDevice.shared.press(.home)
+            let icon = springboard.icons["VaultPass"].firstMatch
+            for _ in 0..<3 {
+                if icon.waitForExistence(timeout: 1), icon.isHittable { break }
+                springboard.swipeLeft()
+            }
+            try XCTSkipUnless(icon.exists && icon.isHittable, "VaultPass is not on a visible Home Screen page")
+            icon.press(forDuration: 1)
+            let menu = springboard.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@ AND identifier != %@", action, "spotlight-pill"))
+            expect(menu.firstMatch, action)
+            let bounds = springboard.frame
+            let targets = menu.allElementsBoundByIndex.map(\.frame).filter {
+                !$0.isEmpty && bounds.contains($0) && $0.width > $0.height
+            }
+            let row = try XCTUnwrap(targets.max { $0.width < $1.width }, "Menu row for \(action)")
+            springboard.coordinate(withNormalizedOffset: CGVector(dx: row.midX / bounds.width, dy: row.midY / bounds.height)).tap()
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 8))
+            expect(destination, action)
+        }
+    }
+
     func testBrowseOpenEditAndCancel() {
         launch("--ui-test-vault")
         let items = app.tabBars.buttons["Items"]

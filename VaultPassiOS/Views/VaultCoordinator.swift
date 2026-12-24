@@ -113,7 +113,33 @@ final class VaultCoordinator {
         tab = .home
     }
 
+    var focusSearch = false
+
+    func performShortcut(_ action: VaultShortcut) {
+        // Never replace an editor or interrupt a confirmation in an existing session.
+        guard createModel == nil, !vault.editSheetOpen, sharingItem == nil, setupCodes == nil,
+              !choosesNewItem, !showsCreateSend, vault.verificationItem == nil,
+              trashPending.isEmpty, deletionPending == nil else { return }
+        switch action {
+        case .newPassword:
+            guard !vault.isReadOnly else {
+                vault.actionError = "Unlock a writable vault to create a password."
+                return
+            }
+            showHome()
+            create(.login)
+        case .search:
+            paths[.search] = []
+            tab = .search
+            focusSearch = true
+        case .codes:
+            paths[.home] = [.list(.verificationCodes)]
+            tab = .home
+        }
+    }
+
     func vaultClosed() {
+        focusSearch = false
         codeTask?.cancel()
         afterVerification = nil
         createModel = nil
