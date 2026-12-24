@@ -136,7 +136,9 @@ enum UITestFixtures {
             creationDate: Date(timeIntervalSince1970: 1_700_000_000),
             revisionDate: Date(timeIntervalSince1970: 1_700_000_000),
             content: .login(LoginContent(
-                username: "user-\(id)", password: "pw-\(id)", uris: [], totp: totp, notes: nil,
+                username: "user-\(id)", password: "pw-\(id)",
+                uris: id == "zeta" ? [LoginURI(uri: "https://example.org", matchType: nil)] : [],
+                totp: totp, notes: nil,
                 customFields: [CustomField(name: "Tags", value: id == "alpha" ? "Finance, Work/Clients" : "Work", type: .text, linkedId: nil)]
                     + (hasSignInLink && id == "gamma" ? [CustomField(name: "vaultpass:sign-in-with", value: "item:alpha", type: .text, linkedId: nil)] : [])
             ))

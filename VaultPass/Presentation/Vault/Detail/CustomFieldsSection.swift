@@ -217,9 +217,13 @@ struct CustomFieldGroupSections: View {
     @State private var collapsed: Set<String> = []
     @Environment(\.demoPreferences) private var demoPreferences
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     /// Collapses or expands a section, from its chevron or its title; remembered per item.
     private func toggle(_ id: String) {
-        if collapsed.contains(id) { collapsed.remove(id) } else { collapsed.insert(id) }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+            if collapsed.contains(id) { collapsed.remove(id) } else { collapsed.insert(id) }
+        }
         (demoPreferences ?? AppDefaults.store).set(Array(collapsed), forKey: "customFieldSections.collapsed." + itemId)
     }
     @Environment(\.secretGate) private var sectionGate
@@ -232,7 +236,8 @@ struct CustomFieldGroupSections: View {
                     Button {
                         toggle(group.id)
                     } label: {
-                        Image(systemName: collapsed.contains(group.id) ? "chevron.right" : "chevron.down")
+                        Image(systemName: "chevron.right")
+                            .rotationEffect(.degrees(collapsed.contains(group.id) ? 0 : 90))
                             .headerActionTarget()
                     }
                     .labelStyle(.iconOnly)

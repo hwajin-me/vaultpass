@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.15
+
+- Make Trash notices easier to read and hide passkey actions on deleted items.
+- Show the website below the passkey setup button and skip imported UUIDs.
+- Animate custom field sections and respect Reduce Motion.
+
 ## 1.0.14
 
 - Rename folders and collections from the actions menu on iPhone and iPad. Collection deletion asks for confirmation.

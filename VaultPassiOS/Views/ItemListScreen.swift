@@ -89,7 +89,11 @@ struct ItemListScreen: View {
         } else {
             List(selection: editMode.isEditing ? $selected : nil) {
                 if isTrash {
-                    Section {} footer: { Text("Items in Trash can be restored until they are deleted permanently.") }
+                    TrashNotice(message: "Items in Trash can be restored until they are deleted permanently.")
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .selectionDisabled()
+                        .deleteDisabled(true)
                 }
                 ForEach(vault.list.sections) { section in
                     Section {

@@ -3,6 +3,14 @@ import XCTest
 
 /// "Set Up Passkey…": offered on every website, not only on sites known to support passkeys.
 final class PasskeySetupOfferTests: XCTestCase {
+    func testImportedIdentifierIsNotAWebsite() {
+        let identifier = UUID().uuidString
+        XCTAssertEqual(LoginLink.classify(identifier), .rejected)
+        XCTAssertNil(PasskeySetupOffer.website(for: login([identifier])))
+        XCTAssertNil(PasskeySetupOffer.website(for: login(["https://" + identifier])))
+        XCTAssertEqual(PasskeySetupOffer.website(for: login([identifier, "example.org"])), "example.org")
+    }
+
     private func login(_ uris: [String], passkey: Bool = false) -> LoginContent {
         LoginContent(username: "ann", password: "p", uris: uris.map { LoginURI(uri: $0, matchType: nil) },
                      totp: nil, notes: nil, customFields: [],

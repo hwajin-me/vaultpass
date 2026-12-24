@@ -15,6 +15,28 @@ struct InlineNotice: View {
     }
 }
 
+struct TrashNotice: View {
+    let message: LocalizedStringKey
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.rowHorizontal) {
+            Image(systemName: "trash.fill")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            Text(message)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(Typography.fieldValue)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Spacing.rowHorizontal)
+        .background(Color.orange.opacity(Opacity.trashBanner(contrast)),
+                    in: RoundedRectangle(cornerRadius: ControlMetrics.cardCornerRadius))
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// Removable tag uses a real button for keyboard and VoiceOver access.
 /// Removable token in editors (linked items). Same capsule metrics and quiet fill as the
 /// read-only `ItemLabel`, so tags look alike in the editor and the detail pane.

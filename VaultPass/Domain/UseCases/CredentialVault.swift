@@ -417,7 +417,9 @@ nonisolated enum LoginLink: Equatable {
             guard candidate.range(of: "^[A-Za-z][A-Za-z0-9+.-]*$", options: .regularExpression) != nil else { return .rejected }
             scheme = candidate.lowercased()
         } else {
-            guard let url = URL(string: "https://" + value), url.host?.isEmpty == false else { return .rejected }
+            // Imported app identifiers may look like a single-label web host.
+            guard UUID(uuidString: value) == nil,
+                  let url = URL(string: "https://" + value), url.host?.isEmpty == false else { return .rejected }
             return .web
         }
         guard URL(string: value) != nil else { return .rejected }
@@ -468,6 +470,7 @@ nonisolated enum PasskeySetupOffer {
         return login.uris.lazy.map(\.uri).first { uri in
             guard LoginLink.classify(uri) == .web else { return false }
             let scheme = uri.range(of: "://").map { uri[..<$0.lowerBound].lowercased() }
+            guard let host = host(of: uri), !host.isEmpty, UUID(uuidString: host) == nil else { return false }
             return scheme == nil || scheme == "https"
         }
     }

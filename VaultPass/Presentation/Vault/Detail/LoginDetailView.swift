@@ -180,7 +180,7 @@ struct LoginDetailView: View {
         } message: { Text("A display name for your devices. Leave empty to use the website name.") }
         .confirmationDialog("Remove this passkey?", isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } })) {
             Button("Remove Passkey", role: .destructive) {
-                guard let id = pendingRemoval, !readOnly, !gate.isLocked, editBlockedReason == nil else { return }
+                guard let id = pendingRemoval, !item.isDeleted, !readOnly, !gate.isLocked, editBlockedReason == nil else { return }
                 pendingRemoval = nil
                 removing = true
                 Task { @MainActor in
@@ -214,7 +214,7 @@ struct LoginDetailView: View {
             }
             Spacer(minLength: Spacing.headerGap)
             if removing { ProgressView().controlSize(.small) }
-            if let credentialID = passkey.credentialId {
+            if !item.isDeleted, let credentialID = passkey.credentialId {
                 Menu {
                     Button("Rename…", systemImage: "pencil") {
                         aliasText = passkeyAlias(credentialID) ?? ""
@@ -251,9 +251,19 @@ struct LoginDetailView: View {
                 Task { await setUpPasskey() }
             } label: {
                 // Names the site: an edited item could point a trusted-looking button elsewhere.
-                Label(passkeySetupHost.map { "Set Up Passkey on \($0)…" } ?? "Set Up Passkey…",
-                      systemImage: "person.badge.key")
-                    .detailActionTarget()
+                Label {
+                    VStack(alignment: .leading, spacing: Spacing.fieldLabelGap) {
+                        Text("Set Up Passkey…")
+                        if let host = passkeySetupHost {
+                            Text(verbatim: host).font(Typography.listSubtitle).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .multilineTextAlignment(.leading)
+                } icon: {
+                    Image(systemName: "person.badge.key")
+                }
+                .detailActionTarget()
             }
             // A row action inside a content card: an accent row, like Settings, not a glass
             // control (glass is for the layer floating above content, and grey glass read as disabled).
@@ -262,6 +272,7 @@ struct LoginDetailView: View {
             .help("Opens the website to create a passkey there; VaultPass saves it. Turns on VaultPass in AutoFill & Passwords first if needed.")
             // The visible name first, so Voice Control's "Tap Set Up Passkey" finds it.
             .accessibilityLabel("Set Up Passkey on the website")
+            .accessibilityValue(Text(verbatim: passkeySetupHost ?? ""))
             .font(Typography.fieldValue)
             if let passkeySetupNote {
                 Text(passkeySetupNote)

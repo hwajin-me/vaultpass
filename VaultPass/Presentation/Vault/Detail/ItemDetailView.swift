@@ -129,8 +129,9 @@ struct ItemDetailView: View {
             Form {
                 Group {
                     VStack(alignment: .leading, spacing: Spacing.rowHorizontal) {
-                        if item.isDeleted { trashBanner }
-                        else if item.isArchived { archiveBanner(for: item) }
+                        if item.isDeleted {
+                            trashBanner.padding(.top, Spacing.headerGap)
+                        } else if item.isArchived { archiveBanner(for: item) }
                         itemHeader(for: item, access: access)
                     }
                     .listRowInsets(EdgeInsets())
@@ -403,17 +404,8 @@ struct ItemDetailView: View {
     }
 
     private var trashBanner: some View {
-        HStack(spacing: Spacing.headerGap) {
-            Image(systemName: "trash").foregroundStyle(.secondary).accessibilityHidden(true)
-            Text("This item is in Trash.").font(Typography.bannerText).foregroundStyle(.secondary)
-            Spacer()
-        }
-        .padding(.vertical, Spacing.headerGap)
-        .padding(.horizontal, Spacing.rowHorizontal)
-        .background(Color.secondary.opacity(Opacity.trashBanner(contrast)),
-                    in: RoundedRectangle(cornerRadius: ControlMetrics.cardCornerRadius))
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier(AccessibilityID.Trash.statusBanner)
+        TrashNotice(message: "This item is in Trash.")
+            .accessibilityIdentifier(AccessibilityID.Trash.statusBanner)
     }
 
     /// Says why the item is missing from All Items, search and AutoFill, with the way back.
@@ -698,7 +690,8 @@ struct ItemDetailView: View {
             onAttachmentsChanged?()
         }, faviconLoader: faviconLoader, signInRow: part == .main ? signInRow(for: item) : nil,
             signInTargets: { signInTargets(provider: $0, account: $1, for: item) }, openItem: onSelectRelated,
-            offersPasskeySetup: part == .main && !isReviewDemo && !isItemPreview && PasskeySetupOffer.website(for: l) != nil,
+            offersPasskeySetup: part == .main && !item.isDeleted && !readOnly && permissions(for: item).edit
+                && !isReviewDemo && !isItemPreview && PasskeySetupOffer.website(for: l) != nil,
             parts: [part])
         case .card(let c):       CardDetailView(item: item, card: c, onCopy: onCopy, parts: [part])
         case .identity(let i):   IdentityDetailView(item: item, identity: i, onCopy: onCopy, parts: [part])
