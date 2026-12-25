@@ -308,7 +308,7 @@ final class AppLifetimeController: ObservableObject {
     }
 
     private func scheduleSync(_ interval: Double) {
-        nextSync = interval > 0 ? Date().addingTimeInterval(interval * Double.random(in: 0.9...1.1)) : .distantFuture
+        nextSync = interval > 0 ? Date().addingTimeInterval(interval <= 10 ? interval : interval * Double.random(in: 0.9...1.1)) : .distantFuture
     }
 
     private func tick(_ now: Date) {
@@ -344,6 +344,7 @@ final class AppLifetimeController: ObservableObject {
                 self.nextSync = Date().addingTimeInterval(delay * Double.random(in: 0.9...1.1))
             } else {
                 self.failures = 0
+                self.scheduleSync(interval)
                 self.resumeImport()
                 await self.container.credentialExchange.appleSync?.refresh()
             }

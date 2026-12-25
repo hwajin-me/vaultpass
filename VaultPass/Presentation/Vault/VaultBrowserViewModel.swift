@@ -27,6 +27,7 @@ final class VaultBrowserViewModel: ObservableObject {
     weak var demoStore: ReviewDemoStore?
     var onSessionRevoked: (() -> Void)?
     var organizationWebVault: (() -> URL?)?
+    var manualSyncAction: (() async throws -> SyncResult)?
     var syncAction: (() async throws -> SyncResult)?
     @Published private(set) var isSyncing = false
     var canSync: Bool { !isSyncing && itemJobs.isEmpty && syncAction != nil }
@@ -60,8 +61,11 @@ final class VaultBrowserViewModel: ObservableObject {
     /// - Returns: `true` when the sync completed online; `false` on failure, offline or when
     ///   superseded. Used by the periodic scheduler for back-off.
     @discardableResult
-    func syncNow() async -> Bool {
-        guard canSync, let syncAction else { return false }
+    func syncNow() async -> Bool { await syncNow(manual: false) }
+
+    @discardableResult
+    func syncNow(manual: Bool) async -> Bool {
+        guard !Task.isCancelled, canSync, let syncAction = (manual ? manualSyncAction : nil) ?? syncAction else { return false }
         isSyncing = true
         let generation = syncGeneration
         let task = Task { try await syncAction() }
@@ -994,5 +998,32 @@ struct ItemWorkHUD: View {
         .glassEffect(.regular, in: .rect(cornerRadius: Spacing.authCardCornerRadius))
         .padding()
         .accessibilityIdentifier("vault.itemProgress")
+    }
+}
+
+import AppIntents
+
+struct SyncVaultIntent: AppIntent {
+    static let title: LocalizedStringResource = "Sync Vault"
+    static var supportedModes: IntentModes { .foreground }
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+    @MainActor static weak var root: RootViewModel?
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let root = Self.root, root.isVaultUnlocked else {
+            return .result(dialog: "Open VaultPass and unlock your vault first.")
+        }
+        guard await root.vaultBrowserVM.syncNow() else {
+            return .result(dialog: "Sync could not complete. Check VaultPass.")
+        }
+        return .result(dialog: "Vault synced.")
+    }
+}
+
+struct VaultSyncShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: SyncVaultIntent(), phrases: ["Sync \(.applicationName)"],
+                    shortTitle: "Sync Vault", systemImageName: "arrow.triangle.2.circlepath")
     }
 }

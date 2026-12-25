@@ -1,3 +1,4 @@
+import BackgroundTasks
 import Combine
 import Network
 import SwiftUI
@@ -141,8 +142,10 @@ final class MobileLifetime: ObservableObject {
             // Running again: back to the short, renewed lifetime; the app locks on time itself.
             Task { await container.authRepository.refreshAutoFillGrant(expires: nil) }
         case .background:
-            timer?.invalidate()
             beginBackgroundTask()
+            if backgroundTask == .invalid && !root.vaultBrowserVM.isSyncing { timer?.invalidate() }
+            scheduleRefresh()
+            if backgroundTask != .invalid { syncIfDue() }
             // Suspended, the app cannot lock on time; AutoFill without verification ends when
             // it would have (`SilentAutoFillGrant.expires`).
             if root.isVaultUnlocked {
@@ -167,13 +170,23 @@ final class MobileLifetime: ObservableObject {
 
     private func startTimer() {
         timer?.invalidate()
-        let timer = Timer(timeInterval: 15, repeats: true) { [weak self] _ in
+        let interval = VaultSyncPeriod.mobile(container.settingsSyncViewModel.settings.syncInterval)
+        let remaining = interval - Date().timeIntervalSince(lastSyncAttempt)
+        let delay = remaining > 0 && failures == 0 ? min(15, remaining) : 15
+        let timer = Timer(timeInterval: max(0.1, delay), repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.root.isVaultUnlocked, !self.lockIfDue() else { return }
+                guard let self, self.root.isVaultUnlocked, !self.lockForDeviceIfNeeded(), !self.lockIfDue() else { return }
+                // Continued processing can outlive the short auto-lock grant.
+                // Keep enforcing lock deadlines without starting another request.
+                if UIApplication.shared.applicationState == .background && self.backgroundTask == .invalid {
+                    if self.root.vaultBrowserVM.isSyncing { self.startTimer() }
+                    return
+                }
                 self.syncIfDue()
+                if self.root.isVaultUnlocked { self.startTimer() }
             }
         }
-        timer.tolerance = 2
+        timer.tolerance = min(1, delay / 10)
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -197,7 +210,9 @@ final class MobileLifetime: ObservableObject {
     // MARK: - Sync
 
     private func syncIfDue() {
-        let interval = container.settingsSyncViewModel.settings.syncInterval
+        guard root.isVaultUnlocked, !lockForDeviceIfNeeded(), !lockIfDue(),
+              UIApplication.shared.isProtectedDataAvailable else { return }
+        let interval = VaultSyncPeriod.mobile(container.settingsSyncViewModel.settings.syncInterval)
         guard interval > 0 else { return }
         // Consumed only when a sync can start, so an edit made during one still gets its own.
         if online, syncTask == nil, !root.vaultBrowserVM.isSyncing, root.vaultBrowserVM.canSync,
@@ -207,17 +222,48 @@ final class MobileLifetime: ObservableObject {
     }
 
     private func sync() {
-        guard online, syncTask == nil, !root.vaultBrowserVM.isSyncing else { return }
+        guard online, syncTask == nil, root.vaultBrowserVM.canSync,
+              root.isVaultUnlocked, !lockForDeviceIfNeeded(), !lockIfDue(),
+              UIApplication.shared.isProtectedDataAvailable else { return }
         lastSyncAttempt = Date()
         syncTask = Task { [weak self, weak browser = root.vaultBrowserVM] in
             let succeeded = await browser?.syncNow() ?? false
-            guard let self, !Task.isCancelled else { return }
+            guard let self else { return }
+            if Task.isCancelled {
+                if syncTask?.isCancelled == true { syncTask = nil }
+                return
+            }
             syncTask = nil
+            lastSyncAttempt = Date()
             failures = succeeded ? 0 : min(failures + 1, 6)
         }
     }
 
     // MARK: - Background
+
+    static let refreshID = (Bundle.main.bundleIdentifier ?? "com.vaultpass") + ".sync"
+
+    private func scheduleRefresh() {
+        let interval = VaultSyncPeriod.mobile(container.settingsSyncViewModel.settings.syncInterval)
+        guard root.isVaultUnlocked, interval > 0 else {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshID)
+            return
+        }
+        let request = BGAppRefreshTaskRequest(identifier: Self.refreshID)
+        request.earliestBeginDate = Date().addingTimeInterval(interval)
+        do { try BGTaskScheduler.shared.submit(request) }
+        catch { logger.info("Background refresh unavailable: \(error.localizedDescription, privacy: .private)") }
+    }
+
+    func refreshInBackground() async {
+        guard !Task.isCancelled, root.isVaultUnlocked, !lockForDeviceIfNeeded(), !lockIfDue() else { return }
+        scheduleRefresh()
+        guard syncTask == nil else { return }
+        syncIfDue()
+        guard let refresh = syncTask else { return }
+        await withTaskCancellationHandler { await refresh.value } onCancel: { refresh.cancel() }
+    }
+
 
     /// Keeps the app running for the few seconds iOS allows, so it still hears that the device
     /// locked (`protectedDataWillBecomeUnavailable`) and can clear the vault at once.
@@ -230,6 +276,7 @@ final class MobileLifetime: ObservableObject {
 
     // Suspension alone says nothing about whether the user locked the device.
     private func backgroundTimeEnded() {
+        if !root.vaultBrowserVM.isSyncing { timer?.invalidate() }
         defer { endBackgroundTask() }
         guard root.isVaultUnlocked, !lockForDeviceIfNeeded() else { return }
         _ = lockIfDue()

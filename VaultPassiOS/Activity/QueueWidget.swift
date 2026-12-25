@@ -4,6 +4,13 @@ import WidgetKit
 import AppIntents
 
 @main
+struct VaultPassActivities: WidgetBundle {
+    var body: some Widget {
+        QueueWidget()
+        ManualSyncWidget()
+    }
+}
+
 struct QueueWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: QueueAttributes.self) { context in
@@ -45,5 +52,111 @@ private struct QueuePanel: View {
             }
         }
         .buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.large)
+    }
+}
+
+private struct ManualSyncWidget: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: ManualSyncAttributes.self) { context in
+            SyncPanel(context: context)
+                .activitySystemActionForegroundColor(.primary)
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    HStack(spacing: 6) {
+                        SyncMark(context: context).accessibilityHidden(true)
+                        Text("VaultPass").font(.headline)
+                    }
+                }
+                DynamicIslandExpandedRegion(.trailing) { SyncStep(context: context) }
+                DynamicIslandExpandedRegion(.bottom) {
+                    SyncPanel(context: context, island: true)
+                }
+            } compactLeading: {
+                SyncMark(context: context)
+            } compactTrailing: {
+                SyncStep(context: context)
+            } minimal: {
+                SyncMark(context: context)
+            }
+            .keylineTint(.cyan)
+        }
+        .supplementalActivityFamilies([.small])
+    }
+}
+
+private struct SyncMark: View {
+    let context: ActivityViewContext<ManualSyncAttributes>
+    var body: some View {
+        Image(systemName: context.isStale ? "clock.fill" : context.state.symbol)
+            .fontWeight(.semibold)
+            .foregroundStyle(context.isStale ? Color.orange : .cyan)
+            .contentTransition(.symbolEffect(.replace))
+            .accessibilityLabel(context.isStale ? context.state.staleLabel : "VaultPass · \(context.state.label)")
+    }
+}
+
+private struct SyncStep: View {
+    let context: ActivityViewContext<ManualSyncAttributes>
+    var body: some View {
+        if context.isStale {
+            Text("–").foregroundStyle(.secondary).accessibilityHidden(true)
+        } else {
+            Text("\(context.state.rawValue)/3")
+                .font(.caption.weight(.semibold)).monospacedDigit()
+                .contentTransition(.numericText())
+                .accessibilityLabel(context.state.stepLabel)
+        }
+    }
+}
+
+private struct SyncPanel: View {
+    let context: ActivityViewContext<ManualSyncAttributes>
+    var island = false
+    @Environment(\.activityFamily) private var family
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let small = family == .small || typeSize.isAccessibilitySize
+        HStack(spacing: 14) {
+            if !small && !island {
+                ZStack {
+                    let accent: Color = context.isStale ? .orange : .blue
+                    Circle().fill(accent.opacity(0.13))
+                    Image(systemName: context.isStale ? "clock.fill" : context.state.symbol)
+                        .font(.title2).foregroundStyle(accent.gradient)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .frame(width: 46, height: 46)
+                .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                if !island {
+                    HStack {
+                        if small { SyncMark(context: context).accessibilityHidden(true) }
+                        Text("VaultPass").font(.headline).lineLimit(1).minimumScaleFactor(0.8)
+                        Spacer(minLength: 4)
+                        if !small && !context.isStale { SyncStep(context: context) }
+                    }
+                }
+                Text(context.isStale ? context.state.staleLabel : context.state.label)
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .lineLimit(2).minimumScaleFactor(0.85)
+                if !context.isStale {
+                    HStack(spacing: 4) {
+                        ForEach(1...3, id: \.self) { step in
+                            let accent: Color = island ? .cyan : .blue
+                            Capsule().fill(step < context.state.rawValue ? accent :
+                                step == context.state.rawValue ? accent.opacity(0.55) : Color.secondary.opacity(0.22))
+                                .frame(height: 4)
+                        }
+                    }
+                    .accessibilityHidden(true)
+                }
+            }
+        }
+        .padding(island ? 4 : small ? 8 : 14)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(small && !island && !context.isStale ? context.state.stepLabel : "")
     }
 }

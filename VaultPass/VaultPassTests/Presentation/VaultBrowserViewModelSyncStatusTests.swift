@@ -113,6 +113,36 @@ final class VaultBrowserViewModelSyncStatusTests: XCTestCase {
         XCTAssertNil(sut.removalUndo.pending)
     }
 
+    func testOnlyExplicitSyncUsesManualAction() async {
+        var calls = [String]()
+        let result = SyncResult(syncedAt: .now, totalCiphers: 0, failedDecryptionCount: 0)
+        sut.syncAction = { calls.append("automatic"); return result }
+        sut.manualSyncAction = { calls.append("manual"); return result }
+        await sut.syncNow()
+        await sut.syncNow(manual: true)
+        sut.manualSyncAction = nil
+        await sut.syncNow(manual: true)
+        XCTAssertEqual(calls, ["automatic", "manual", "automatic"])
+    }
+
+    func testManualSyncCannotOverlapOrPublishAfterLock() async {
+        var pending: CheckedContinuation<SyncResult, Never>?
+        sut.syncAction = { throw SyncError.networkUnavailable }
+        sut.manualSyncAction = { await withCheckedContinuation { pending = $0 } }
+        let run = Task { await self.sut.syncNow(manual: true) }
+        for _ in 0..<300 where pending == nil { await Task.yield() }
+        guard let pending else { run.cancel(); return XCTFail("Manual action did not start") }
+        XCTAssertFalse(sut.canSync)
+        let second = await sut.syncNow(manual: true)
+        XCTAssertFalse(second)
+        sut.cancelSync()
+        pending.resume(returning: SyncResult(syncedAt: .now, totalCiphers: 0, failedDecryptionCount: 0))
+        let completed = await run.value
+        XCTAssertFalse(completed)
+        XCTAssertNil(sut.lastSyncedAt)
+        XCTAssertFalse(sut.isSyncing)
+    }
+
     func testLockIgnoresLateSuccessfulSync() async {
         var continuation: CheckedContinuation<SyncResult, Never>?
         sut.syncAction = { await withCheckedContinuation { continuation = $0 } }
@@ -159,6 +189,26 @@ final class VaultBrowserViewModelSyncStatusTests: XCTestCase {
         XCTAssertEqual(VaultBrowserViewModel.verificationMessage(for: AuthError.verificationUnavailable),
                        AuthError.verificationUnavailable.errorDescription)
         XCTAssertNotEqual(AuthError.verificationRateLimited.errorDescription, AuthError.verificationUnavailable.errorDescription)
+    }
+
+    func testCancellingManualSyncPropagatesAndAllowsRetry() async throws {
+        var started = false
+        var cancelled = false
+        sut.syncAction = { throw SyncError.networkUnavailable }
+        sut.manualSyncAction = {
+            started = true
+            do { try await Task.sleep(for: .seconds(3)) }
+            catch { cancelled = Task.isCancelled; throw error }
+            throw SyncError.networkUnavailable
+        }
+        let running = Task { await self.sut.syncNow(manual: true) }
+        for _ in 0..<100 where !started { try await Task.sleep(for: .milliseconds(5)) }
+        running.cancel()
+        let success = await running.value
+        XCTAssertFalse(success)
+        XCTAssertTrue(cancelled)
+        XCTAssertTrue(sut.canSync)
+        XCTAssertNil(sut.syncErrorMessage)
     }
 
     func testCancellationDoesNotPresentSyncError() async {

@@ -401,11 +401,17 @@ private struct SyncSettings: View {
             SyncAlertsSection(vault: vault, settings: settings, openItem: { openedItem = $0.id })
             Section("Vault") {
                 SyncStatusView(viewModel: vault)
-                Button("Sync Now") { Task { await vault.syncNow() } }.disabled(!vault.canSync)
-                Picker("Automatic sync", selection: settings.binding(\.syncInterval)) {
+                Button("Sync Now") { Task { await vault.syncNow(manual: true) } }.disabled(!vault.canSync)
+                Picker("Automatic sync", selection: Binding(
+                    get: { VaultSyncPeriod.mobile(settings.settings.syncInterval) },
+                    set: { value in settings.edit { $0.syncInterval = value } })) {
                     Text("Manual").tag(0.0)
+                    Text("30 seconds").tag(30.0)
+                    Text("1 minute").tag(60.0)
                     ForEach([5, 15, 30, 60], id: \.self) { Text("\($0) minutes").tag(Double($0 * 60)) }
                 }
+                Text("While unlocked, VaultPass syncs at the selected interval. iOS decides when background refresh can run.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             SettingsSyncSection(viewModel: settings)
         }

@@ -162,7 +162,7 @@ struct SoftwareUpdatePane: View {
     static let saveFooter = "Choose a folder such as Downloads; VaultPass then shows the new copy next to the installed one in Finder. Choosing an older copy that isn’t running replaces it, and it is put back if anything fails."
 
     static let installSteps = """
-        1. Choose Quit VaultPass Completely (⌥⌘Q).
+        1. Choose Quit Completely from the VaultPass menu bar icon. If the icon is hidden, press ⌘Q and choose Quit Completely.
         2. Drag the new VaultPass into the Applications folder and choose Replace.
         3. Open VaultPass from the Applications folder and confirm that you want to open it.
         """

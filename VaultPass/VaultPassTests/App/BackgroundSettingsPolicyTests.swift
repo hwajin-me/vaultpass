@@ -8,6 +8,27 @@ import XCTest
 @MainActor
 final class BackgroundSettingsPolicyTests: XCTestCase {
 
+    func testCommandQDefaultsToBackgroundWithoutPrompting() {
+        let controller = AppVisibilityController()
+        controller.settingsProvider = { AppSettings() }
+        XCTAssertEqual(controller.commandQAction {
+            XCTFail("The menu bar already offers Quit Completely")
+            return .cancel
+        }, .background)
+    }
+
+    func testCommandQChecksCurrentMenuBarVisibilityOnEveryPress() {
+        let controller = AppVisibilityController()
+        var settings = AppSettings()
+        controller.settingsProvider = { settings }
+        settings.hideMenuBarIcon = true
+        XCTAssertEqual(controller.commandQAction { .background }, .background)
+        XCTAssertEqual(controller.commandQAction { .quit }, .quit)
+        XCTAssertEqual(controller.commandQAction { .cancel }, .cancel)
+        settings.hideMenuBarIcon = false
+        XCTAssertEqual(controller.commandQAction { .quit }, .background)
+    }
+
     // MARK: Auto-lock
 
     func testAutoLockOffersExactlyTheAgreedDurations() {

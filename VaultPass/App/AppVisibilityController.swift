@@ -7,10 +7,8 @@ import os.log
 /// AppKit is required for activation policy, application reopen events and the
 /// close-to-background behaviour of ⌘Q.
 ///
-/// Termination: VaultPass never cancels or delays `terminate`. ⌘Q is remapped to
-/// `closeToBackground()`, so every remaining `terminate` is deliberate: Quit VaultPass
-/// Completely (after its own confirmation), the Dock's Quit, or a quit Apple event sent by
-/// logout, restart, shutdown (`kAEQuitReason`) or an installer. Implementing
+/// Handle ⌘Q in the app menu, before termination. Leave the Dock's Quit and events from
+/// logout, restart, shutdown (`kAEQuitReason`) or an installer alone. Implementing
 /// `applicationShouldTerminate` to ask about unsaved edits would block those system quits,
 /// so the question is asked before calling `terminate` instead.
 @MainActor
@@ -125,7 +123,36 @@ final class AppVisibilityController: NSObject, NSApplicationDelegate, Observable
         Task { @MainActor in refreshActivationPolicy() }
     }
 
-    /// ⌘Q: closes VaultPass's windows and keeps it running in the background (auto-lock,
+    enum CommandQAction { case background, quit, cancel }
+
+    func commandQAction(choose: () -> CommandQAction) -> CommandQAction {
+        guard (settingsProvider?() ?? Self.lastSettings)?.hideMenuBarIcon == true else { return .background }
+        return choose()
+    }
+
+    func handleCommandQ() {
+        switch commandQAction(choose: askHowToClose) {
+        case .background: closeToBackground()
+        case .quit: quitCompletely()
+        case .cancel: break
+        }
+    }
+
+    private func askHowToClose() -> CommandQAction {
+        let alert = NSAlert()
+        alert.messageText = "Keep VaultPass running in the background?"
+        alert.informativeText = "Quick Access and sync stay available. Reopen VaultPass from Finder or Spotlight."
+        alert.addButton(withTitle: "Keep Running in Background").keyEquivalent = "\r"
+        alert.addButton(withTitle: "Quit Completely")
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .background
+        case .alertSecondButtonReturn: return .quit
+        default: return .cancel
+        }
+    }
+
+    /// Closes VaultPass's windows and keeps it running in the background (auto-lock,
     /// sync, Quick Access). Asks first when that would discard an open sheet or edit.
     func closeToBackground() {
         guard confirmDiscardingEdits(actionTitle: "Close Windows") else { return }
@@ -133,7 +160,7 @@ final class AppVisibilityController: NSObject, NSApplicationDelegate, Observable
         Self.scheduleActivationPolicyRefresh()
     }
 
-    /// ⌥⌘Q and the menu bar menu: ends the process after the same confirmation.
+    /// Menu bar Quit or an explicit choice when the icon is hidden.
     func quitCompletely() {
         guard confirmDiscardingEdits(actionTitle: "Quit") else { return }
         NSApp.terminate(nil)

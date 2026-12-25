@@ -1,4 +1,5 @@
 import ActivityKit
+import os
 import BackgroundTasks
 import Combine
 import Foundation
@@ -105,6 +106,10 @@ final class AppContainer: ObservableObject {
         // touches the real keychain, so it has nothing to clean up.
         if !Self.isRunningTests && !isolated {
             FreshInstallCleanup.run()
+            for stale in Activity<ManualSyncAttributes>.activities {
+                let staleID = stale.id
+                Task { await ManualSyncSession.send(staleID) }
+            }
             for activity in Activity<QueueAttributes>.activities {
                 let staleID = activity.id
                 Task {
@@ -413,6 +418,11 @@ extension AppContainer: RootViewModelDependencies {
         Task { [apiClient] in
             await apiClient.setSessionExpiredHandler { [weak model] in model?.onSessionRevoked?() }
         }
+        if !Self.isRunningTests && !isIsolated {
+            model.manualSyncAction = { [syncUseCase] in
+                try await ManualSyncSession().run(syncUseCase)
+            }
+        }
         if !Self.isRunningTests && !FixtureIsolation.isActive {
             let relay = ItemWorkRelay()
             model.openRelay = { [weak model, crypto, vaultStore, settingsSyncViewModel] account in
@@ -579,5 +589,171 @@ private final class MobileItemActivity {
         guard let task else { return }
         task.progress.completedUnitCount = Int64(count)
         task.updateTitle(work.paused ? "Paused" : "Updating vault", subtitle: "\(count) / \(work.total)")
+    }
+}
+
+/// One owner per explicit button press. Continued processing already provides a
+/// cancellable system Live Activity. Only use our own presentation on refusal.
+@MainActor
+private final class ManualSyncSession {
+    private typealias Phase = ManualSyncAttributes.ContentState
+    private static let id = (Bundle.main.bundleIdentifier ?? "us.myong.vaultpass") + ".manualsync.vault"
+    private static weak var current: ManualSyncSession?
+    private var dismissal: Task<Void, Never>?
+    private let logger = Logger(subsystem: "com.vaultpass", category: "ManualSync")
+    private var phase = Phase.downloading
+    private var continued: BGContinuedProcessingTask?
+    private var fallbackID: String?
+    private var grace = UIBackgroundTaskIdentifier.invalid
+    private var submitted = false
+    private var finished = false
+    private var operation: Task<SyncResult, Error>?
+    private var update: Task<Void, Never>?
+
+    func run(_ useCase: SyncUseCaseImpl) async throws -> SyncResult {
+        try Task.checkCancellation()
+        let work = Task { [weak self] in
+            try Task.checkCancellation()
+            return try await useCase.execute { [weak self] message in
+                // Convert to a closed set before crossing into presentation.
+                let step: Phase
+                if message == "Updating vault…" { step = .saving }
+                else if message.hasPrefix("Decrypting ") { step = .processing }
+                else { return }
+                Task { @MainActor [weak self] in self?.advance(step) }
+            }
+        }
+        operation = work
+        start()
+        return try await withTaskCancellationHandler {
+            do {
+                let result = try await work.value
+                try Task.checkCancellation()
+                guard !finished else { throw CancellationError() }
+                finish(result.accessMode == .online)
+                await dismissal?.value
+                return result
+            } catch {
+                let interrupted = finished || Task.isCancelled || work.isCancelled
+                finish(false)
+                await dismissal?.value
+                if interrupted { throw CancellationError() }
+                throw error
+            }
+        } onCancel: {
+            // Keep the grant through cancellation cleanup. An OS expiration
+            // still completes immediately via its own handler.
+            work.cancel()
+        }
+    }
+
+    // Registration lives for the process. Reuse the single manual-sync slot.
+    private static let registered = registerHandler()
+
+    private static func registerHandler() -> Bool {
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: id, using: .main
+        ) { task in
+            MainActor.assumeIsolated {
+                guard let session = current, session.submitted, !session.finished,
+                      session.continued == nil, let job = task as? BGContinuedProcessingTask else {
+                    task.setTaskCompleted(success: false)
+                    return
+                }
+                session.continued = job
+                job.expirationHandler = { [weak session] in
+                    Task { @MainActor in session?.finish(false) }
+                }
+                job.progress.totalUnitCount = 3
+                session.publish()
+                session.endGrace()
+            }
+        }
+    }
+
+    private func start() {
+        grace = UIApplication.shared.beginBackgroundTask(withName: "Vault sync") { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.grace != .invalid else { return }
+                self.finish(false)
+                self.endGrace()
+            }
+        }
+        if Self.current == nil, Self.registered {
+            let request = BGContinuedProcessingTaskRequest(identifier: Self.id, title: phase.title, subtitle: phase.subtitle)
+            request.strategy = .fail
+            do {
+                Self.current = self
+                submitted = true
+                try BGTaskScheduler.shared.submit(request)
+                return
+            } catch {
+                submitted = false
+                Self.current = nil
+                logger.info("Continued processing unavailable, using limited background time")
+            }
+        }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        do {
+            fallbackID = try Activity.request(attributes: ManualSyncAttributes(), content: content, pushType: nil).id
+        } catch { logger.info("Manual sync Live Activity unavailable") }
+    }
+
+    private var content: ActivityContent<Phase> {
+        ActivityContent(state: phase, staleDate: Date().addingTimeInterval(300))
+    }
+
+    private func advance(_ next: Phase) {
+        guard !finished, next.rawValue > phase.rawValue else { return }
+        phase = next
+        publish()
+    }
+
+    @concurrent nonisolated static func send(_ id: String, _ value: ActivityContent<ManualSyncAttributes.ContentState>? = nil) async {
+        guard let live = Activity<ManualSyncAttributes>.activities.first(where: { $0.id == id }) else { return }
+        if let value { await live.update(value) }
+        else { await live.end(nil, dismissalPolicy: .immediate) }
+    }
+
+    private func publish() {
+        continued?.progress.completedUnitCount = Int64(phase.rawValue - 1)
+        continued?.updateTitle(phase.title, subtitle: phase.subtitle)
+        if let fallbackID {
+            update = Task { [update, content] in
+                await update?.value
+                guard !Task.isCancelled else { return }
+                await Self.send(fallbackID, content)
+            }
+        }
+    }
+
+    private func finish(_ success: Bool) {
+        guard !finished else { return }
+        finished = true
+        if !success { operation?.cancel() }
+        operation = nil
+        if let continued {
+            continued.expirationHandler = nil
+            if success { continued.progress.completedUnitCount = 3 }
+            continued.setTaskCompleted(success: success)
+            self.continued = nil
+        } else if submitted {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.id)
+        }
+        if Self.current === self { Self.current = nil }
+        if let fallbackID {
+            update?.cancel()
+            dismissal = Task { [self] in
+                await Self.send(fallbackID)
+                endGrace()
+            }
+        } else { endGrace() }
+    }
+
+    private func endGrace() {
+        if grace != .invalid {
+            UIApplication.shared.endBackgroundTask(grace)
+            grace = .invalid
+        }
     }
 }

@@ -18,11 +18,15 @@ struct VaultPassMobileApp: App {
         #endif
         let container = AppContainer()
         let root = RootViewModel(container: container)
+        SyncVaultIntent.root = root
         container.credentialExchange.onImportCompleted = { [weak browser = root.vaultBrowserVM] in
             browser?.refreshItems()
             browser?.refreshCounts()
         }
         let browser = root.vaultBrowserVM
+        browser.organizationWebVault = { [weak container] in
+            container?.authRepository.serverEnvironment?.webVaultURL
+        }
         container.credentialExchange.previewServices = .init(faviconLoader: container.faviconLoader,
             loadMetadataIcon: { [loader = container.metadataIconLoader] in await loader.load($0) },
             makeEditViewModel: { [unowned container] in container.makeItemEditViewModel(for: $0, browser: browser) },
@@ -58,6 +62,9 @@ struct VaultPassMobileApp: App {
                                                                   set: { if !$0 { lifetime.importNotice = nil } })) {
                     Button("OK") { lifetime.importNotice = nil }
                 } message: { Text(lifetime.importNotice ?? "") }
+        }
+        .backgroundTask(.appRefresh(MobileLifetime.refreshID)) { [lifetime] in
+            await lifetime.refreshInBackground()
         }
         .onChange(of: phase) { _, phase in
             lifetime.sceneChanged(to: phase)

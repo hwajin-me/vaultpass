@@ -441,3 +441,10 @@ nonisolated struct LockTriggers: Equatable, Sendable {
         }
     }
 }
+
+nonisolated enum VaultSyncPeriod {
+    // Preferences may arrive from a Mac with sub-30-second polling.
+    static func mobile(_ seconds: Double) -> Double {
+        seconds > 0 ? max(30, seconds) : 0
+    }
+}

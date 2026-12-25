@@ -447,6 +447,7 @@ actor SyncRepositoryImpl: SyncRepository {
         try await requireCurrentSession(cryptoGeneration: cryptoGeneration, vaultGeneration: vaultGeneration)
 
         // Phase 3: Populate the in-memory vault store.
+        progress("Updating vault…")
         if let accountIDProvider, try await accountIDProvider() != accountID {
             throw SyncError.sessionChanged
         }

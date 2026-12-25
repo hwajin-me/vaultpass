@@ -32,6 +32,7 @@ struct VaultPassApp: App {
         let c = AppContainer()
         _container = StateObject(wrappedValue: c)
         let root = RootViewModel(container: c)
+        SyncVaultIntent.root = root
         _rootVM = StateObject(wrappedValue: root)
         SafariAppBridge.start(root: root, vault: c.vaultStore, saves: c.safariSaves, favicons: c.faviconLoader,
                               activeAccountID: { c.accountDirectory?.activeAccountID })
@@ -128,13 +129,9 @@ struct VaultPassApp: App {
                 #endif
             }
 
-            // ⌘Q keeps VaultPass running in the background (auto-lock, sync, Quick Access);
-            // ⌥⌘Q ends it. See AppVisibilityController for why termination is never delayed.
             CommandGroup(replacing: .appTermination) {
-                Button("Close VaultPass Windows") { appDelegate.closeToBackground() }
+                Button("Close VaultPass Windows") { appDelegate.handleCommandQ() }
                     .keyboardShortcut("q", modifiers: .command)
-                Button("Quit VaultPass Completely") { appDelegate.quitCompletely() }
-                    .keyboardShortcut("q", modifiers: [.command, .option])
             }
 
             // VaultPass has one main window ("Open VaultPass" shows it), so the default

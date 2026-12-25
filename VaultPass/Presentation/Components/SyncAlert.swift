@@ -286,7 +286,7 @@ struct SyncAlertsSection: View {
     }
 
     private func syncButton(_ title: String) -> some View {
-        Button(title) { Task { await vault.syncNow() } }.modifier(AlertActionStyle()).disabled(!vault.canSync)
+        Button(title) { Task { await vault.syncNow(manual: true) } }.modifier(AlertActionStyle()).disabled(!vault.canSync)
     }
 
     private func failures(for alert: SyncAlert) -> [CipherDecryptionFailure] {

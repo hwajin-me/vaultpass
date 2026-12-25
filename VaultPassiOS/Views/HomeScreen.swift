@@ -149,7 +149,7 @@ struct HomeScreen: View {
     }
 
     private func collections(of organization: Organization) -> some View {
-        Section(organization.name) {
+        Section {
             CategoryRow(title: "All of \(organization.name)", symbol: "building.2", selection: .organization(organization.id),
                         count: count(.organization(organization.id)))
             ForEach(vault.homeCollections[organization.id] ?? []) { collection in
@@ -162,6 +162,21 @@ struct HomeScreen: View {
             }
             if organization.canCreateCollections {
                 Button("New Collection", systemImage: "plus") { ask(.newCollection(organization)) }.disabled(vault.isReadOnly)
+            }
+        } header: {
+            HStack {
+                Text(organization.name)
+                Spacer()
+                if organization.role == .owner, !vault.isReadOnly,
+                   let url = OrganizationWebAction.edit(organization).url(vault.organizationWebVault?()) {
+                    Menu {
+                        Link("Edit Organization in Web Vault…", destination: url)
+                        Link("Delete Organization in Web Vault…", destination: url)
+                    } label: {
+                        Label("Manage Organization", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                }
             }
         }
     }

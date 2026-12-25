@@ -62,7 +62,7 @@ struct SyncStatusView: View {
         status = SyncStatus.make(isSyncing: viewModel.isSyncing, errorMessage: viewModel.syncErrorMessage,
                                  lastSyncedAt: viewModel.lastSyncedAt, accessMode: viewModel.accessMode,
                                  statusLabel: viewModel.accessStatusLabel)
-        onRetry = viewModel.canSync ? { Task { await viewModel.syncNow() } } : nil
+        onRetry = viewModel.canSync ? { Task { await viewModel.syncNow(manual: true) } } : nil
     }
 
     /// For a screen that does not itself observe the vault browser.

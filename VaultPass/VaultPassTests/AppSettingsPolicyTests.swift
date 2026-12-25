@@ -12,8 +12,20 @@ final class AppSettingsPolicyTests: XCTestCase {
         XCTAssertEqual(OrganizationWebAction.create.url(base)?.absoluteString, "https://vault.example/team/#/create-organization")
         XCTAssertEqual(OrganizationWebAction.delete(owner).url(base)?.fragment, "/organizations/\(id)/settings/account")
         XCTAssertNil(OrganizationWebAction.delete(admin).url(base))
+        XCTAssertEqual(OrganizationWebAction.edit(owner).url(base), OrganizationWebAction.delete(owner).url(base))
+        XCTAssertNil(OrganizationWebAction.edit(admin).url(base))
         XCTAssertNil(OrganizationWebAction.create.url(URL(string: "file:///tmp")))
         XCTAssertNil(OrganizationWebAction.create.url(nil))
+    }
+
+    func testShortSyncPeriods() {
+        for seconds in [1.0, 3, 10] {
+            XCTAssertEqual(AppVisibilityPolicy.nextCheck(untilLock: .infinity, untilSync: seconds), seconds)
+            XCTAssertEqual(VaultSyncPeriod.mobile(seconds), 30)
+        }
+        XCTAssertEqual(VaultSyncPeriod.mobile(30), 30)
+        XCTAssertEqual(VaultSyncPeriod.mobile(0), 0)
+        XCTAssertEqual(VaultSyncPeriod.mobile(60), 60)
     }
 
     @MainActor

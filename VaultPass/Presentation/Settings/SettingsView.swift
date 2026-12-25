@@ -227,7 +227,14 @@ private struct SettingsSplitView: View {
                         if let vault { SyncStatusView.following(vault) }
                         Picker("Automatic vault sync", selection: Binding(get: { settingsSync.settings.syncInterval }, set: { value in settingsSync.edit { $0.syncInterval = value } })) {
                             Text("Manual").tag(0.0)
+                            Text("1 second").tag(1.0)
+                            ForEach([3, 10, 30], id: \.self) { Text("\($0) seconds").tag(Double($0)) }
+                            Text("1 minute").tag(60.0)
                             ForEach([5, 15, 30, 60], id: \.self) { Text("\($0) minutes").tag(Double($0 * 60)) }
+                        }
+                        if (1...10).contains(settingsSync.settings.syncInterval) {
+                            Text("Each sync downloads the full vault. Short intervals increase network traffic, server load and energy use.")
+                                .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                     SettingsSyncSection(viewModel: settingsSync)
@@ -630,8 +637,8 @@ private struct GeneralSettingsTab: View {
     }
 
     static let backgroundFooter = """
-        ⌘Q closes VaultPass's windows and keeps it running, so auto-lock, sync and Quick Access keep \
-        working. To quit, choose Quit VaultPass Completely (⌥⌘Q). If both icons are hidden, open VaultPass \
+        ⌘Q closes the windows and keeps VaultPass running. To quit, choose Quit Completely from the \
+        menu bar icon. If the icon is hidden, ⌘Q asks whether to keep running or quit. Reopen VaultPass \
         from Finder or Spotlight to show its window.
         """
 

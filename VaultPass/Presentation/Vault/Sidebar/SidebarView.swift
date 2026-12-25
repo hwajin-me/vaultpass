@@ -1,26 +1,5 @@
 import SwiftUI
 
-/// These operations require the server's onboarding or owner confirmation flow.
-enum OrganizationWebAction {
-    case create
-    case delete(Organization)
-
-    func url(_ base: URL?) -> URL? {
-        guard let base, var parts = URLComponents(url: base, resolvingAgainstBaseURL: false),
-              ["https", "http"].contains(parts.scheme?.lowercased()), parts.host?.isEmpty == false,
-              parts.user == nil, parts.password == nil else { return nil }
-        parts.query = nil
-        switch self {
-        case .create:
-            parts.fragment = "/create-organization"
-        case .delete(let org):
-            guard org.role == .owner, UUID(uuidString: org.id) != nil else { return nil }
-            parts.fragment = "/organizations/\(org.id)/settings/account"
-        }
-        return parts.url
-    }
-}
-
 // MARK: - SidebarView
 
 /// Left-column sidebar with sections: Menu Items, Folders, Types, Trash.
