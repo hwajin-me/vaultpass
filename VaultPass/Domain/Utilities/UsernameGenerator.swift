@@ -24,13 +24,17 @@ enum UsernameGenerator {
     }
 
     /// A word from the EFF large list, optionally capitalized and followed by 4 digits.
-    static func randomWord(capitalize: Bool, includeNumber: Bool, words: [String] = PasswordGenerator.effWordList,
+    static func randomWord(capitalize: Bool, includeNumber: Bool, includeSymbol: Bool = false, words: [String] = PasswordGenerator.effWordList,
                            provider: RandomnessProvider) throws -> String {
         guard !words.isEmpty else { throw Problem.noWordList }
         var word = words[try PasswordGenerator.uniformIndex(below: words.count, provider: provider)]
         if capitalize { word = word.prefix(1).uppercased() + word.dropFirst() }
         if includeNumber {
             word += String(format: "%04d", try PasswordGenerator.uniformIndex(below: 10_000, provider: provider))
+        }
+        if includeSymbol {
+            let symbols = Array(PasswordGenerator.symbolChars)
+            word.append(symbols[try PasswordGenerator.uniformIndex(below: symbols.count, provider: provider)])
         }
         return word
     }

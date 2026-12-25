@@ -976,6 +976,27 @@ final class VaultJourneyTests: XCTestCase {
         shoot("address-map")
     }
 
+    func testGeneratorAndSyncSettingsScreens() {
+        launch("--ui-test-vault")
+        let settings = app.tabBars.buttons["Settings"]
+        expect(settings, "Settings tab")
+        settings.tap()
+        app.staticTexts["Generator"].firstMatch.tap()
+        let options = app.buttons["Password and Passphrase Options"].firstMatch
+        expect(options, "Password options entry")
+        expect(app.switches["Include a special character"].firstMatch, "Username symbol option")
+        shoot("generator-settings")
+        options.tap()
+        expect(app.navigationBars["Password Generator"].firstMatch, "Password generator")
+        expect(app.switches.firstMatch, "Character options")
+        shoot("password-options")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        app.staticTexts["Sync and iCloud"].firstMatch.tap()
+        expect(app.switches["Sync non-secret settings between devices"].firstMatch, "Sync options")
+        shoot("sync-settings")
+    }
+
     func testHistorySyncIsSeparateAndOptIn() {
         launch("--ui-test-vault")
         let settings = app.tabBars.buttons["Settings"]

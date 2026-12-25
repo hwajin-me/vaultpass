@@ -273,6 +273,8 @@ async function run(action, item) {
             }
         }
         if (epoch !== lockEpoch) return;
+        // Unlock that answers "locked" without a reason would look as if nothing happened.
+        if (action === 'unlock' && reply.status === 'locked' && !reply.reason) reply = {status: 'openApp', reason: 'unlock-failed'};
         show(reply);
     } catch (error) {
         if (epoch !== lockEpoch) return;

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.21
+
+- Add App Password, Gender and Bank Account custom fields. API Key is now in the main Add Field menu.
+- Set password length, numbers and special characters from Settings > Generator. Random word usernames can include a special character.
+- iPhone Safari extension: an unlock that cannot list anything now says so instead of showing the Unlock button again.
+- Tidier sync settings: explanations sit under their switches.
+
 ## 1.0.20
 
 - Add Host, HostName, User, Port and IdentityFile to an SSH key, or import them from an SSH config file. Copy the generated Host entry or save it as a file for `Include`.

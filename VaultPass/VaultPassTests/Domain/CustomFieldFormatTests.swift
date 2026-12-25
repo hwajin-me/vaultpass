@@ -15,7 +15,8 @@ final class CustomFieldFormatTests: XCTestCase {
                         "pin", "securityQuestion", "address", "country", "choice", "toggle"]
         XCTAssertEqual(Array(CustomFieldKind.allCases.prefix(original.count).map(\.rawValue)), original)
         let added: [CustomFieldKind] = [.base64, .uuid, .japaneseDate, .apiKey, .hex, .jwt, .ipAddress,
-                                        .macAddress, .iban, .isbn, .json, .unixTimestamp]
+                                        .macAddress, .iban, .isbn, .json, .unixTimestamp,
+                                        .appPassword, .gender, .bankAccount]
         XCTAssertEqual(Array(CustomFieldKind.allCases.dropFirst(original.count)), added)
     }
 

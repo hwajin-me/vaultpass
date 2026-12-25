@@ -399,7 +399,7 @@ private struct SyncSettings: View {
     var body: some View {
         Form {
             SyncAlertsSection(vault: vault, settings: settings, openItem: { openedItem = $0.id })
-            Section("Vault") {
+            Section {
                 SyncStatusView(viewModel: vault)
                 Button("Sync Now") { Task { await vault.syncNow(manual: true) } }.disabled(!vault.canSync)
                 Picker("Automatic sync", selection: Binding(
@@ -410,8 +410,10 @@ private struct SyncSettings: View {
                     Text("1 minute").tag(60.0)
                     ForEach([5, 15, 30, 60], id: \.self) { Text("\($0) minutes").tag(Double($0 * 60)) }
                 }
+            } header: {
+                Text("Vault")
+            } footer: {
                 Text("While unlocked, VaultPass syncs at the selected interval. iOS decides when background refresh can run.")
-                    .font(.footnote).foregroundStyle(.secondary)
             }
             SettingsSyncSection(viewModel: settings)
         }

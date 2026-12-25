@@ -22,6 +22,42 @@ struct GeneratorSettingsPane: View {
     }
 }
 
+/// Opens the password generator with its saved options: pushed on iOS, a popover on the Mac.
+private struct PasswordGeneratorEntry: View {
+    @Environment(\.randomnessProvider) private var randomness
+    @Environment(\.demoPreferences) private var demoPreferences
+    @State private var model: PasswordGeneratorViewModel?
+    @State private var showing = false
+
+    var body: some View {
+        Group {
+            #if os(iOS)
+            NavigationLink("Password and Passphrase Options") {
+                generator
+                    .navigationTitle("Password Generator")
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+            #else
+            Button("Password and Passphrase Options…") { showing = true }
+                .popover(isPresented: $showing) { generator }
+            #endif
+        }
+        .disabled(randomness == nil)
+        .onAppear {
+            if model == nil, let randomness {
+                model = PasswordGeneratorViewModel(provider: randomness, defaults: demoPreferences ?? AppDefaults.store)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var generator: some View {
+        if let model {
+            PasswordGeneratorView(viewModel: model, targetValue: .constant(nil), showsUseButton: false)
+        }
+    }
+}
+
 private struct GeneratorSettingsForm: View {
     @Bindable var model: UsernameGeneratorModel
     @State private var tokenInput = ""
@@ -34,10 +70,19 @@ private struct GeneratorSettingsForm: View {
     var body: some View {
         Form {
             Section {
+                PasswordGeneratorEntry()
+            } header: {
+                Text("Password")
+            } footer: {
+                Text("Length, uppercase, lowercase, numbers and special characters. The editor's generator uses the same choices.")
+            }
+
+            Section {
                 Toggle("Capitalize", isOn: binding(\.capitalizeWord))
                 Toggle("Include a number", isOn: binding(\.includeNumberInWord))
+                Toggle("Include a special character", isOn: binding(\.includeSymbolInWord))
             } header: {
-                Text(UsernameKind.randomWord.title)
+                Text("Username: " + UsernameKind.randomWord.title)
             }
 
             Section {

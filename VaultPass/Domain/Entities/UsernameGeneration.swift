@@ -118,6 +118,7 @@ nonisolated enum ForwarderError: Error, Equatable, LocalizedError {
 nonisolated struct UsernameGeneratorPreferences: Equatable, Sendable {
     var capitalizeWord = false
     var includeNumberInWord = false
+    var includeSymbolInWord = false
     /// The address plus-addressing tags, e.g. "alex@example.com".
     var plusAddressEmail = ""
     /// The domain whose catch-all inbox receives every address, e.g. "example.com".
@@ -131,6 +132,7 @@ nonisolated struct UsernameGeneratorPreferences: Equatable, Sendable {
     private enum Key {
         static let capitalizeWord = "usergen.capitalizeWord"
         static let includeNumberInWord = "usergen.includeNumberInWord"
+        static let includeSymbolInWord = "usergen.includeSymbolInWord"
         static let plusAddressEmail = "usergen.plusAddressEmail"
         static let catchAllDomain = "usergen.catchAllDomain"
         static let forwarder = "usergen.forwarder"
@@ -141,6 +143,7 @@ nonisolated struct UsernameGeneratorPreferences: Equatable, Sendable {
     func save(to defaults: UserDefaults) {
         defaults.set(capitalizeWord, forKey: Key.capitalizeWord)
         defaults.set(includeNumberInWord, forKey: Key.includeNumberInWord)
+        defaults.set(includeSymbolInWord, forKey: Key.includeSymbolInWord)
         defaults.set(plusAddressEmail, forKey: Key.plusAddressEmail)
         defaults.set(catchAllDomain, forKey: Key.catchAllDomain)
         defaults.set(forwarder?.rawValue, forKey: Key.forwarder)
@@ -152,6 +155,7 @@ nonisolated struct UsernameGeneratorPreferences: Equatable, Sendable {
         var preferences = UsernameGeneratorPreferences()
         preferences.capitalizeWord = defaults.bool(forKey: Key.capitalizeWord)
         preferences.includeNumberInWord = defaults.bool(forKey: Key.includeNumberInWord)
+        preferences.includeSymbolInWord = defaults.bool(forKey: Key.includeSymbolInWord)
         preferences.plusAddressEmail = defaults.string(forKey: Key.plusAddressEmail) ?? ""
         preferences.catchAllDomain = defaults.string(forKey: Key.catchAllDomain) ?? ""
         preferences.forwarder = defaults.string(forKey: Key.forwarder).flatMap(EmailForwarderService.init(rawValue:))

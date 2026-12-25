@@ -218,7 +218,9 @@ nonisolated struct WebVaultRequest {
                 touch()
             }
             let requestGeneration = generation
-            guard now().timeIntervalSince(lastUse) < 60, !items.isEmpty else {
+            // A vault that just opened with nothing to list is unlocked, not locked: answering
+            // "locked" put the Unlock button back after every successful Face ID.
+            guard now().timeIntervalSince(lastUse) < 60, !items.isEmpty || r.action == "unlock" else {
                 return await lock(deadline: deadline) ? ["status": "locked"] : SafariWebResponse.failure("internal")
             }
             if r.kind != "login" {
@@ -226,7 +228,9 @@ nonisolated struct WebVaultRequest {
             }
             // Account, app revocation and absolute expiry; fill and code recheck them around decryption.
             guard items.contains(where: { if case .login = $0.content { true } else { false } }) else {
-                return ["status": "empty"]
+                // An empty list, not a bare status: the popup reads the latter as still locked.
+                return r.action == "list" || r.action == "unlock" ? ["status": "unlocked", "items": [[String: Any]]()]
+                    : ["status": "empty"]
             }
             try await bounded(deadline: deadline) { try await self.vault.validate() }
             touch()

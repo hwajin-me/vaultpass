@@ -549,6 +549,18 @@ private struct CustomFieldEditRow: View {
                         InlineNotice(message: "Value is not in the choices. It will be saved as typed.", isError: true)
                     }
                 }
+            } else if field.kind == .gender {
+                // Suggestions only: the value stays free text.
+                HStack {
+                    TextField("Gender", text: rawText).accessibilityLabel(displayName)
+                    Menu("Choose") {
+                        ForEach(["Female", "Male", "Non-binary", "Prefer not to say"], id: \.self) { option in
+                            Button(option) { field.value = option }
+                        }
+                    }
+                    .fixedSize()
+                    .accessibilityLabel("Choose \(displayName)")
+                }
             } else if field.kind == .phone {
                 PhoneNumberInput(title: displayName, value: $field.value, focus: $valueFocused)
             } else if field.kind == .date {

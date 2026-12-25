@@ -74,6 +74,7 @@ final class UsernameGeneratorModel {
             case .randomWord:
                 return try UsernameGenerator.randomWord(capitalize: preferences.capitalizeWord,
                                                         includeNumber: preferences.includeNumberInWord,
+                                                        includeSymbol: preferences.includeSymbolInWord,
                                                         provider: try requireRandomness())
             case .plusAddressedEmail:
                 return try UsernameGenerator.plusAddressed(preferences.plusAddressEmail, provider: try requireRandomness())

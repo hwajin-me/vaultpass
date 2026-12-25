@@ -8,6 +8,9 @@
   "description": {
     "message": "Fill from your VaultPass vault"
   },
+  "unlock_failed": {
+    "message": "Could not unlock here. Open VaultPass, unlock it, then try again."
+  },
   "unlock": {
     "message": "Unlock with biometrics"
   },

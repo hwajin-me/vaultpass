@@ -8,15 +8,16 @@ nonisolated enum CustomFieldKind: String, CaseIterable, Sendable, Hashable {
     // Raw values are persisted in the sections metadata: append new kinds, never rename.
     // Older app versions read an unknown kind as `.text`, so these degrade to plain text.
     case base64, uuid, japaneseDate, apiKey, hex, jwt, ipAddress, macAddress, iban, isbn, json, unixTimestamp
+    case appPassword, gender, bankAccount
 
     /// The "Add Field" and "Field Type" menus: everyday types first, the rest in named submenus,
     /// so 33 types are not one long list. Every case appears exactly once (tested).
     static let menuGroups: [(title: String?, kinds: [CustomFieldKind])] = [
-        (nil, [.text, .multiline, .password, .email, .phone, .url, .oneTimePassword, .toggle, .choice]),
+        (nil, [.text, .multiline, .password, .appPassword, .apiKey, .email, .phone, .url, .oneTimePassword, .toggle, .choice]),
         ("Dates & Numbers", [.date, .monthYear, .japaneseDate, .unixTimestamp, .number, .currency, .percentage]),
-        ("Personal", [.address, .country, .postalCode, .nationalID, .securityQuestion]),
-        ("Financial & IDs", [.creditCard, .pin, .iban, .isbn, .uuid]),
-        ("Developer", [.apiKey, .jwt, .base64, .hex, .json, .ipAddress, .macAddress]),
+        ("Personal", [.gender, .address, .country, .postalCode, .nationalID, .securityQuestion]),
+        ("Financial & IDs", [.bankAccount, .creditCard, .pin, .iban, .isbn, .uuid]),
+        ("Developer", [.jwt, .base64, .hex, .json, .ipAddress, .macAddress]),
     ]
 
     var displayName: String {
@@ -34,6 +35,8 @@ nonisolated enum CustomFieldKind: String, CaseIterable, Sendable, Hashable {
         case .uuid: "UUID"
         case .japaneseDate: "Japanese Calendar Date"
         case .apiKey: "API Key"
+        case .appPassword: "App Password"
+        case .bankAccount: "Bank Account"
         case .hex: "Hex String"
         case .jwt: "JWT"
         case .ipAddress: "IP Address"
@@ -59,6 +62,9 @@ nonisolated enum CustomFieldKind: String, CaseIterable, Sendable, Hashable {
         case .japaneseDate: "calendar"
         case .unixTimestamp: "clock"
         case .apiKey: "key"
+        case .appPassword: "key.horizontal"
+        case .gender: "person"
+        case .bankAccount: "building.columns"
         case .jwt: "checkmark.seal"
         case .uuid, .hex, .isbn: "number"
         case .base64: "doc.plaintext"
@@ -70,7 +76,7 @@ nonisolated enum CustomFieldKind: String, CaseIterable, Sendable, Hashable {
     }
     var storageType: CustomFieldType {
         switch self {
-        case .password, .oneTimePassword, .nationalID, .creditCard, .pin, .securityQuestion, .apiKey, .jwt: .hidden
+        case .password, .oneTimePassword, .nationalID, .creditCard, .pin, .securityQuestion, .apiKey, .jwt, .appPassword, .bankAccount: .hidden
         case .toggle: .boolean
         default: .text
         }
@@ -106,6 +112,7 @@ nonisolated enum CustomFieldKind: String, CaseIterable, Sendable, Hashable {
         case .phone: valid = PhoneNumber(parsing: value) != nil
         case .creditCard: valid = value.allSatisfy { $0.isNumber || $0 == " " || $0 == "-" } && (12...19).contains(canonical(value).count)
         case .pin: valid = value.allSatisfy { $0.isASCII && $0.isNumber }
+        case .bankAccount: valid = value.allSatisfy { ($0.isASCII && $0.isNumber) || $0 == " " || $0 == "-" }
         case .postalCode:
             let patterns = ["KR": "^[0-9]{5}$", "US": "^[0-9]{5}(-?[0-9]{4})?$", "JP": "^[0-9]{3}-?[0-9]{4}$", "CA": "^[A-Za-z][0-9][A-Za-z] ?[0-9][A-Za-z][0-9]$", "GB": "^[A-Za-z]{1,2}[0-9][A-Za-z0-9]? ?[0-9][A-Za-z]{2}$"]
             valid = country.flatMap { patterns[$0] }.map { value.range(of: $0, options: .regularExpression) != nil } ?? true

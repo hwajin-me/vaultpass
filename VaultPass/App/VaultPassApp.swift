@@ -209,6 +209,7 @@ struct VaultPassApp: App {
                 .environment(container.vaultContextsSettings)
                 .environment(\.usernameGeneration, container.usernameGeneration)
                 .environment(\.keyFiles, KeyFileConverter())
+                .environment(\.randomnessProvider, CryptographicRandomnessProvider())
                 .preferredColorScheme(container.settingsSyncViewModel.colorScheme)
                 .vaultpassWindowChrome()
             #else
@@ -225,6 +226,7 @@ struct VaultPassApp: App {
                 .environment(container.vaultContextsSettings)
                 .environment(\.usernameGeneration, container.usernameGeneration)
                 .environment(\.keyFiles, KeyFileConverter())
+                .environment(\.randomnessProvider, CryptographicRandomnessProvider())
                 .preferredColorScheme(container.settingsSyncViewModel.colorScheme)
                 .vaultpassWindowChrome()
             #endif

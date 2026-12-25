@@ -17,6 +17,13 @@ final class CustomFieldKindTests: XCTestCase {
         XCTAssertEqual(CustomFieldKind.phone.formatted("+1 415 555 2671"), PhoneNumber(parsing: "+1 415 555 2671")?.formatted)
         XCTAssertEqual(CustomFieldKind.phone.canonical("+1 415 555 2671 ext 42"), "+14155552671 ext 42")
         XCTAssertEqual(CustomFieldKind.creditCard.storageType, .hidden)
+        XCTAssertEqual(CustomFieldKind.appPassword.storageType, .hidden)
+        XCTAssertEqual(CustomFieldKind.bankAccount.storageType, .hidden)
+        XCTAssertEqual(CustomFieldKind.gender.storageType, .text)
+        XCTAssertNil(CustomFieldKind.bankAccount.validationMessage("110-123-456789"))
+        XCTAssertNotNil(CustomFieldKind.bankAccount.validationMessage("not a number"))
+        let everyday = CustomFieldKind.menuGroups[0].kinds
+        XCTAssertTrue(everyday.contains(.apiKey) && everyday.contains(.appPassword))
         XCTAssertEqual(CustomFieldKind.toggle.storageType, .boolean)
         XCTAssertEqual(CustomFieldKind.nationalID.canonical("AB-123"), "AB-123")
         XCTAssertNotNil(CustomFieldKind.currency.validationMessage("12 XYZ"))

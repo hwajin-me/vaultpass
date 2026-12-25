@@ -312,20 +312,24 @@ struct SettingsSyncSection: View {
     }
 
     var body: some View {
-        Section("iCloud Settings") {
+        Section {
             Toggle("Sync non-secret settings between devices", isOn: Binding(
                 get: { viewModel.isEnabled }, set: { viewModel.setEnabled($0) }
             ))
             .accessibilityValue(viewModel.isEnabled ? "On" : "Off")
             .disabled(!viewModel.syncAvailable)
-            if !viewModel.syncAvailable {
-                Text("iCloud sync is unavailable in this build.").foregroundStyle(.secondary)
-            }
-            Text("Includes appearance, server addresses and account email. Passwords, keys, tokens and vault items are excluded.")
-                .font(Typography.utility)
+        } header: {
+            Text("iCloud Settings")
+        } footer: {
+            Text((viewModel.syncAvailable ? "" : "iCloud sync is unavailable in this build. ")
+                 + "Includes appearance, server addresses and account email. Passwords, keys, tokens and vault items are excluded.")
+        }
+        Section {
             Toggle("Share item progress with my devices", isOn: $shareProgress)
+        } footer: {
             Text("Uses Bonjour on the local network and, when sync is enabled, iCloud. Encrypted progress and item identifiers expire after one minute. Enable on each device.")
-                .font(Typography.utility)
+        }
+        Section {
             if let notice = viewModel.securityNotice {
                 InlineNotice(message: notice, isError: false)
             }
@@ -362,16 +366,12 @@ struct SettingsSyncSection: View {
         // Keep the draft current (another Mac, sign-in) unless the user is editing it.
         .onChange(of: viewModel.settings) { _, settings in if !serverEdited { serverDraft = settings } }
         if let history = viewModel.history {
-            Section("Activity History") {
+            Section {
                 Toggle("Sync encrypted activity history", isOn: Binding(
                     get: { viewModel.historyEnabled }, set: { viewModel.setHistoryEnabled($0) }
                 ))
                 .disabled(!viewModel.syncAvailable && !viewModel.historyEnabled)
-                Text("Keeps your last 200 searches and your recently viewed and used items for this vault, encrypted, and syncs them across your devices through iCloud. Searches in hidden fields are excluded.")
-                    .font(Typography.utility)
                 if viewModel.historyEnabled {
-                    Text("Turning this off keeps your existing history in iCloud.")
-                        .font(Typography.utility)
                     if !viewModel.historyReady && viewModel.historyError == nil {
                         Text("Unlock your vault to manage synced history.").font(Typography.utility)
                     }
@@ -384,6 +384,11 @@ struct SettingsSyncSection: View {
                         }
                 }
                 if let error = viewModel.historyError { InlineNotice(message: error, isError: true) }
+            } header: {
+                Text("Activity History")
+            } footer: {
+                Text("Keeps your last 200 searches and your recently viewed and used items for this vault, encrypted, and syncs them across your devices through iCloud. Searches in hidden fields are excluded."
+                     + (viewModel.historyEnabled ? " Turning this off keeps your existing history in iCloud." : ""))
             }
         }
     }

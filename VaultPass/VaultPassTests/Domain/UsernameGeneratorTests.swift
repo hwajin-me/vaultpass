@@ -47,6 +47,10 @@ final class UsernameGeneratorTests: XCTestCase {
         XCTAssertTrue(word.suffix(4).allSatisfy(\.isNumber))
         XCTAssertEqual(try UsernameGenerator.randomWord(capitalize: false, includeNumber: false, words: ["harbor"],
                                                         provider: provider), "harbor")
+        let symbol = try UsernameGenerator.randomWord(capitalize: false, includeNumber: false, includeSymbol: true,
+                                                      words: ["harbor"], provider: CryptographicRandomnessProvider())
+        XCTAssertTrue(symbol.hasPrefix("harbor") && symbol.count == 7)
+        XCTAssertTrue(PasswordGenerator.symbolChars.contains(try XCTUnwrap(symbol.last)))
         XCTAssertThrowsError(try UsernameGenerator.randomWord(capitalize: false, includeNumber: false, words: [],
                                                               provider: provider))
     }
