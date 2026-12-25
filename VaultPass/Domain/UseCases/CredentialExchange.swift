@@ -46,6 +46,9 @@ nonisolated struct CredentialImportOrigin: Equatable, Sendable {
     var attachments: [CredentialImportAttachment] = []
     /// The picture the user gave the item in the source app.
     var icon: CredentialImportAttachment?
+    /// Legacy pre-split key for single-draft CXF items, checked only when `sourceKey` has no match
+    /// and the linked vault item agrees in kind/identity.
+    var legacySourceKey: String? = nil
 }
 
 /// A file attached in the source. Its bytes stay inside the import file, held in memory, until
@@ -109,6 +112,7 @@ nonisolated struct CredentialImportTarget: Equatable, Sendable {
 nonisolated struct CredentialImportEntry: Identifiable {
     var draft: DraftVaultItem
     let isDuplicate: Bool
+    var isInBatchDuplicate = false
     var origin = CredentialImportOrigin()
     /// Received passkeys may be added to this login instead of creating a new item.
     var mergeTarget: CredentialImportTarget?
@@ -222,10 +226,26 @@ protocol ImportOnePasswordFileUseCase {
     func moveToTrash(fileURL: URL) async throws
 }
 
+/// Identifies a WebAuthn passkey uniquely by relying party (lowercased) and credential ID.
+nonisolated struct PasskeyIdentity: Hashable, Sendable {
+    let rpId: String
+    let credentialId: Data
+
+    init(rpId: String, credentialId: Data) {
+        self.rpId = rpId.lowercased()
+        self.credentialId = credentialId
+    }
+}
+
 /// Adds received passkeys to an existing login. Implemented by the vault repository, which
 /// holds the item keys; the received keys travel in the draft's opaque update context.
 nonisolated protocol CredentialImportPasskeyMerging: Sendable {
     func mergeImportedPasskeys(from draft: DraftVaultItem, into itemID: String) async throws -> VaultItem
+    func draft(_ draft: DraftVaultItem, excludingPasskeys ids: Set<PasskeyIdentity>) -> DraftVaultItem
+}
+
+nonisolated extension CredentialImportPasskeyMerging {
+    func draft(_ draft: DraftVaultItem, excludingPasskeys ids: Set<PasskeyIdentity>) -> DraftVaultItem { draft }
 }
 
 /// Host matching deliberately ignores scheme, path, default ports and a leading www.
@@ -294,12 +314,19 @@ nonisolated enum CredentialImportIdentity {
         }
     }
 
+    /// Canonical comparison key for a TOTP seed so raw Base32 and equivalent `otpauth://` URIs match.
+    static func normalizedTOTP(_ seed: String?) -> String? {
+        guard let trimmed = seed?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        guard let cfg = try? TOTPSeedParser.parse(trimmed) else { return trimmed }
+        return "\(cfg.secret.base64EncodedString()):\(cfg.algorithm):\(cfg.digits):\(cfg.period):\(cfg.encoding)"
+    }
+
     static func signature(name: String, content: ItemContent) -> Signature {
         var normalized = content
         normalized.updateContext = nil
         if case .login(let login) = normalized {
             normalized = .login(LoginContent(username: login.username, password: login.password,
-                uris: login.uris.map { LoginURI(uri: $0.uri, matchType: $0.matchType) }, totp: login.totp,
+                uris: login.uris.map { LoginURI(uri: $0.uri, matchType: $0.matchType) }, totp: normalizedTOTP(login.totp),
                 notes: login.notes, customFields: login.customFields,
                 passkeys: login.passkeys.map { PasskeySummary(rpId: $0.rpId, userName: $0.userName, creationDate: nil,
                                                               credentialId: $0.credentialId, userHandle: $0.userHandle) },

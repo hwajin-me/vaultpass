@@ -10,7 +10,7 @@ nonisolated struct CredentialImportField: Identifiable, Equatable, Sendable {
         case website(String)
         /// By exact name and 0-based position among the comparable fields with that name.
         case custom(name: String, occurrence: Int)
-        case links, attachments, passkeys, icon
+        case links, attachments, passkeys, icon, tags
     }
 
     nonisolated enum Change: Equatable, Sendable {
@@ -67,11 +67,22 @@ nonisolated enum CredentialImportMerge {
         // A nameless source item says nothing about the name.
         if filled(theirs.name) != nil { compare(.name, "Name", mine.name, theirs.name, secret: false) }
         for slot in slots(mine.content) {
-            compare(.builtIn(slot.id), slot.label, slot.read(mine.content), slot.read(theirs.content), secret: slot.isSecret)
+            let current = slot.read(mine.content), received = slot.read(theirs.content)
+            if slot.id == "totp",
+               CredentialImportIdentity.normalizedTOTP(current) == CredentialImportIdentity.normalizedTOTP(received) {
+                continue
+            }
+            compare(.builtIn(slot.id), slot.label, current, received, secret: slot.isSecret)
         }
         result += websites(mine, theirs)
         result += customFields(mine, entry: entry, existing: existing, configuration: configuration)
         if let link = linkDifference(existing, origin: entry.origin, configuration: configuration, links: links) { result.append(link) }
+        let existingTags = Set(ItemTags.tags(of: existing).map { $0.lowercased() })
+        let missingTags = ItemTags.normalized(entry.origin.tags).filter { !existingTags.contains($0.lowercased()) }
+        if !missingTags.isEmpty {
+            result.append(.init(key: .tags, label: "Tags", current: nil,
+                                received: missingTags.joined(separator: ", "), isSecret: false))
+        }
 
         let files = CredentialImportAttachment.missing(entry.origin.attachments, from: existing.attachments)
         if !files.isEmpty {
@@ -105,6 +116,9 @@ nonisolated enum CredentialImportMerge {
         for field in numbered(draft.metadataFields) where !isLayout(field.field) {
             add(field.key, label(field.field), field.field.value, secret: isSecret(field.field))
         }
+        let existingTags = Set(ItemTags.tags(in: draft.metadataFields.map(\.customField)).map { $0.lowercased() })
+        let extraTags = ItemTags.normalized(entry.origin.tags).filter { !existingTags.contains($0.lowercased()) }
+        if !extraTags.isEmpty { add(.tags, "Tags", extraTags.joined(separator: ", ")) }
         add(.attachments, "Attached files", entry.origin.attachments.map(\.fileName).joined(separator: "\n"))
         if entry.origin.icon != nil { add(.icon, "Custom icon", "From the import") }
         if entry.origin.passkeyCount > 0 { add(.passkeys, "Passkeys", "\(entry.origin.passkeyCount)") }
@@ -143,6 +157,10 @@ nonisolated enum CredentialImportMerge {
             case .name: draft.name = theirs.name
             case .builtIn(let id): slots[id]?.copy(theirs.content, &draft.content)
             case .website(let key): writeWebsite(key, change: field.change, from: theirs, to: &draft)
+            case .tags:
+                let currentFields = draft.metadataFields.map(\.customField)
+                let merged = ItemTags.setting(ItemTags.tags(in: currentFields) + entry.origin.tags, in: currentFields)
+                draft.metadataFields = DraftCustomField.rebuilding(merged, preserving: draft.metadataFields)
             case .custom, .links, .attachments, .passkeys, .icon: break
             }
         }

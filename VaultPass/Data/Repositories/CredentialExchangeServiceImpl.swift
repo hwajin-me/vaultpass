@@ -164,29 +164,46 @@ nonisolated enum CredentialImportReview {
         let existing = try await vault.itemsIncludingArchived() + vault.items(for: .trash)
         let collections = try await vault.collections()
         guard generation == (await vault.sessionGeneration) else { throw VaultError.vaultLocked }
-        var identities = Set<CredentialImportIdentity.Key>()
-        var signatures = Set<CredentialImportIdentity.Signature>()
+        var existingIdentities = Set<CredentialImportIdentity.Key>()
+        var existingSignatures = Set<CredentialImportIdentity.Signature>()
         // Two documents can differ only in their files, so those are compared by name too.
         func files(_ name: String, _ files: [String]) -> [String] { [name] + files.sorted() }
-        var documents = Set(existing.filter { !$0.attachments.isEmpty }.map { files($0.name, $0.attachments.map(\.fileName)) })
-        var storedPasskeys = Set<CredentialImportIdentity.Key>()
+        func urlLessKey(_ item: VaultItem) -> CredentialImportIdentity.Key? {
+            guard case .login(let login) = item.content, login.uris.isEmpty else { return nil }
+            let trimmed = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !trimmed.isEmpty else { return nil }
+            return .init(host: "urlless:" + trimmed, username: login.username ?? "")
+        }
+        func identityKeys(_ item: VaultItem) -> Set<CredentialImportIdentity.Key> {
+            var keys = CredentialImportIdentity.keys(item.content)
+            if let fallback = urlLessKey(item) { keys.insert(fallback) }
+            return keys
+        }
+        let existingDocuments = Set(existing.filter { !$0.attachments.isEmpty }.map { files($0.name, $0.attachments.map(\.fileName)) })
+        var activeStoredPasskeys = Set<CredentialImportIdentity.Key>()
         var passkeyHolders: [CredentialImportIdentity.Key: Set<String>] = [:]
-        var logins: [CredentialImportIdentity.Key: VaultItem] = [:]
+        var logins: [CredentialImportIdentity.Key: [VaultItem]] = [:]
         var targets = OverwriteTargets()
         for item in existing {
-            let keys = CredentialImportIdentity.keys(item.content)
-            identities.formUnion(keys)
-            for key in keys where key.host.hasPrefix("passkey:") {
-                storedPasskeys.insert(key)
-                passkeyHolders[key, default: []].insert(item.id)
+            let keys = identityKeys(item)
+            existingIdentities.formUnion(keys)
+            if !item.isDeleted {
+                for key in keys where key.host.hasPrefix("passkey:") {
+                    activeStoredPasskeys.insert(key)
+                    passkeyHolders[key, default: []].insert(item.id)
+                }
             }
-            signatures.insert(CredentialImportIdentity.signature(name: item.name, content: item.content))
+            existingSignatures.insert(CredentialImportIdentity.signature(name: item.name, content: item.content))
             targets.add(item, collections: collections)
             guard !item.isDeleted, item.canEdit(in: collections), item.content.updateContext != nil,
                   case .login(let login) = item.content else { continue }
-            for key in CredentialImportIdentity.keys(urls: login.uris.map(\.uri), username: login.username)
-            where logins[key] == nil { logins[key] = item }
+            for key in CredentialImportIdentity.keys(urls: login.uris.map(\.uri), username: login.username) {
+                logins[key, default: []].append(item)
+            }
         }
+        var identities = existingIdentities
+        var signatures = existingSignatures
+        var documents = existingDocuments
         var pending = batch.pending
         var origins = batch.origins
         var entries: [CredentialImportEntry] = []
@@ -195,7 +212,11 @@ nonisolated enum CredentialImportReview {
             var draft = original
             var origin = origins[draft.id] ?? CredentialImportOrigin()
             var replacements: [String: DraftVaultItem] = [:]
-            let removed = stripPasskeys(&draft) { storedPasskeys.contains(passkeyKey($0)) }
+            let originalItem = VaultItem(original)
+            let originalKeys = identityKeys(originalItem)
+            let originalSignature = CredentialImportIdentity.signature(name: originalItem.name, content: originalItem.content)
+            // Only active vault passkeys are stripped: a trashed item's passkey must not block re-import.
+            let removed = stripPasskeys(&draft) { activeStoredPasskeys.contains(passkeyKey($0)) }
             if removed > 0 {
                 let holders = passkeyKeys(original).reduce(into: Set<String>()) { $0.formUnion(passkeyHolders[$1] ?? []) }
                 for holder in holders {
@@ -209,21 +230,31 @@ nonisolated enum CredentialImportReview {
             }
             origins[draft.id] = origin
             let item = VaultItem(draft)
-            let keys = CredentialImportIdentity.keys(item.content)
-            let signature = CredentialImportIdentity.signature(name: item.name, content: item.content)
-            let document = files(item.name, origin.attachments.map(\.fileName))
-            let sameContent = signatures.contains(signature) && (origin.attachments.isEmpty || documents.contains(document))
-            let duplicate = !keys.isDisjoint(with: identities) || sameContent
+            let document = files(originalItem.name, origin.attachments.map(\.fileName))
+            let sameExistingContent = existingSignatures.contains(originalSignature) && (origin.attachments.isEmpty || existingDocuments.contains(document))
+            let matchesExisting = !originalKeys.isDisjoint(with: existingIdentities) || sameExistingContent
+            let sameContent = signatures.contains(originalSignature) && (origin.attachments.isEmpty || documents.contains(document))
+            let duplicate = !originalKeys.isDisjoint(with: identities) || sameContent
             if !origin.attachments.isEmpty { documents.insert(document) }
-            signatures.insert(signature)
-            identities.formUnion(keys)
-            var entry = CredentialImportEntry(draft: draft, isDuplicate: duplicate, origin: origin)
-            entry.overwriteTargets = targets.matching(item)
+            signatures.insert(originalSignature)
+            identities.formUnion(originalKeys)
+            var entry = CredentialImportEntry(draft: draft, isDuplicate: duplicate,
+                                              isInBatchDuplicate: duplicate && !matchesExisting, origin: origin)
+            entry.overwriteTargets = targets.matching(originalItem)
             entry.replacementDrafts = replacements
             if origin.passkeyCount > 0, case .login(let login) = item.content {
-                let target = CredentialImportIdentity.keys(urls: login.uris.map(\.uri), username: login.username)
-                    .lazy.compactMap { logins[$0] }.first
-                entry.mergeTarget = target.map { CredentialImportTarget(itemID: $0.id, name: $0.name) }
+                let normalizedName = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                var seen = Set<String>()
+                let candidates = CredentialImportIdentity.keys(urls: login.uris.map(\.uri), username: login.username)
+                    .flatMap { logins[$0] ?? [] }
+                    .filter { seen.insert($0.id).inserted }
+                    .sorted { a, b in
+                        let aSame = a.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedName
+                        let bSame = b.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedName
+                        if aSame != bSame { return aSame }
+                        return a.revisionDate == b.revisionDate ? a.id < b.id : a.revisionDate > b.revisionDate
+                    }
+                entry.mergeTarget = candidates.first.map { CredentialImportTarget(itemID: $0.id, name: $0.name) }
             }
             entries.append(entry)
         }
@@ -248,7 +279,8 @@ nonisolated enum CredentialImportReview {
                   item.content.updateContext != nil, !item.hasUnreadableFields else { return }
             switch item.content {
             case .login(let login):
-                for key in CredentialImportIdentity.keys(urls: login.uris.map(\.uri), username: login.username) { logins[key, default: []].append(item) }
+                for key in CredentialImportIdentity.keys(item.content) { logins[key, default: []].append(item) }
+                if login.uris.isEmpty { names[Self.name(item), default: []].append(item) }
             case .card(let card):
                 if let number = CredentialImportIdentity.cardDigits(card.number) { cards[number, default: []].append(item) }
                 names[Self.name(item), default: []].append(item)
@@ -258,9 +290,12 @@ nonisolated enum CredentialImportReview {
 
         func matching(_ item: VaultItem) -> [CredentialImportTarget] {
             var found: [VaultItem]
+            var itemUsername: String?
             switch item.content {
             case .login(let login):
-                found = CredentialImportIdentity.keys(urls: login.uris.map(\.uri), username: login.username).flatMap { logins[$0] ?? [] }
+                itemUsername = login.username
+                found = CredentialImportIdentity.keys(item.content).flatMap { logins[$0] ?? [] }
+                if login.uris.isEmpty { found += names[Self.name(item)] ?? [] }
             case .card(let card):
                 found = (CredentialImportIdentity.cardDigits(card.number).flatMap { cards[$0] } ?? []) + (names[Self.name(item)] ?? [])
             case .identity, .secureNote, .sshKey: found = names[Self.name(item)] ?? []
@@ -273,8 +308,13 @@ nonisolated enum CredentialImportReview {
                 guard case .card = item.content else { return false }
                 return !keys.isDisjoint(with: CredentialImportIdentity.keys(other.content))
             }
+            func sameUsername(_ other: VaultItem) -> Bool {
+                guard let itemUsername, case .login(let otherLogin) = other.content else { return false }
+                return otherLogin.username == itemUsername
+            }
             found.sort { a, b in
                 if sameCard(a) != sameCard(b) { return sameCard(a) }
+                if sameUsername(a) != sameUsername(b) { return sameUsername(a) }
                 if sameName(a) != sameName(b) { return sameName(a) }
                 return a.revisionDate == b.revisionDate ? a.id < b.id : a.revisionDate > b.revisionDate
             }
@@ -320,8 +360,8 @@ nonisolated enum CredentialImportReview {
     }
 
     /// Removes received passkeys matching `drop` from a draft, keeping its summaries in step.
-    nonisolated private static func stripPasskeys(_ draft: inout DraftVaultItem,
-                                                  drop: (CryptoKitPasskeyCredential) -> Bool) -> Int {
+    nonisolated static func stripPasskeys(_ draft: inout DraftVaultItem,
+                                          drop: (CryptoKitPasskeyCredential) -> Bool) -> Int {
         guard let imported = draft.updateContext?.state as? ImportedPasskeys else { return 0 }
         let kept = imported.credentials.filter { !drop($0) }
         let removed = imported.credentials.count - kept.count
@@ -333,8 +373,11 @@ nonisolated enum CredentialImportReview {
             totp: login.totp, notes: login.notes, customFields: login.customFields,
             passkeys: login.passkeys.filter { $0.credentialId.map(ids.contains) ?? false }))
         content.updateContext = kept.isEmpty ? nil : CipherUpdateContext(state: ImportedPasskeys(kept))
-        draft = DraftVaultItem(VaultItem(id: item.id, name: item.name, isFavorite: item.isFavorite, isDeleted: false,
-            creationDate: item.creationDate, revisionDate: item.revisionDate, content: content))
+        draft = DraftVaultItem(VaultItem(id: item.id, name: item.name, isFavorite: item.isFavorite, isDeleted: item.isDeleted,
+            creationDate: item.creationDate, revisionDate: item.revisionDate, content: content,
+            reprompt: item.reprompt, attachments: item.attachments, folderId: item.folderId,
+            organizationId: item.organizationId, collectionIds: item.collectionIds,
+            access: item.access, archivedDate: item.archivedDate))
         return removed
     }
 }

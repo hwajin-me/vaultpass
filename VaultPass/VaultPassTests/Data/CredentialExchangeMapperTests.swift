@@ -508,4 +508,105 @@ final class CredentialExchangeMapperTests: XCTestCase {
         XCTAssertEqual(try CredentialExchangeServiceImpl.prepare(data).origins.values.compactMap(\.sourceKey).sorted(),
                        origins.compactMap(\.sourceKey).sorted())
     }
+
+    func testInvalidTOTPsAreReportedAndAdditionalTOTPsKeepOneTimePasswordKind() throws {
+        let secret = Data("12345678901234567890".utf8)
+        let badEmpty = ASImportableCredential.totp(.init(secret: Data(), period: 30, digits: 6, userName: "a", algorithm: .sha1))
+        let badDigits = ASImportableCredential.totp(.init(secret: secret, period: 30, digits: 5, userName: "a", algorithm: .sha1))
+        let badPeriod = ASImportableCredential.totp(.init(secret: secret, period: 0, digits: 6, userName: "a", algorithm: .sha1))
+        let good1 = ASImportableCredential.totp(.init(secret: secret, period: 30, digits: 6, userName: "otp1", algorithm: .sha1))
+        let good2 = ASImportableCredential.totp(.init(secret: Data("ABCDEFGHIJKLMNOPQRST".utf8), period: 30, digits: 6, userName: "otp2", algorithm: .sha1))
+        let source = item([badEmpty, badDigits, badPeriod, good1, good2], urls: [URL(string: "https://example.com")!])
+        let batch = try CredentialExchangeMapper.importAccount(account([source]))
+        XCTAssertEqual(batch.pending.count, 3)
+        let draft = try XCTUnwrap(batch.drafts.first)
+        guard case .login(let login) = draft.content else { return XCTFail("Expected login") }
+        XCTAssertNotNil(login.totp)
+        XCTAssertEqual(try TOTPSeedParser.parse(XCTUnwrap(login.totp)).secret, secret)
+        XCTAssertEqual(login.customFields.filter { $0.name == "Additional TOTP" }.count, 1)
+        let storedFields = draft.metadataFields.map(\.customField)
+        let storage = try XCTUnwrap(CustomFieldSections.storageIndex(in: storedFields))
+        let metadata = try CustomFieldSections.decode(try XCTUnwrap(storedFields[storage].value))
+        let otpKind = metadata.ungrouped.first { $0.name == "Additional TOTP" }?.kind
+            ?? metadata.sections.flatMap(\.fields).first { $0.name == "Additional TOTP" }?.kind
+        XCTAssertEqual(otpKind, .oneTimePassword)
+    }
+
+    func testBasicAuthFallsBackToPasskeyURIAndUsernameAndMultiDraftsHaveDistinctSourceKeys() throws {
+        let key = P256.Signing.PrivateKey()
+        let passkey = ASImportableCredential.passkey(.init(credentialID: Data([1, 2, 3, 4]),
+            relyingPartyIdentifier: "passkey.example", userName: "pkuser", userDisplayName: "PK",
+            userHandle: Data([9]), key: key.derRepresentation))
+        let totp = ASImportableCredential.totp(.init(secret: Data("12345678901234567890".utf8),
+            period: 30, digits: 6, userName: "totpuser", algorithm: .sha1))
+        let card = ASImportableCredential.creditCard(.init(number: field("4242424242424242"), fullName: nil,
+            cardType: nil, verificationNumber: nil, pin: nil, expiryDate: nil, validFrom: nil))
+        let multiLogin = item([
+            .basicAuthentication(.init(userName: nil, password: field("pw1"))),
+            .basicAuthentication(.init(userName: field("second"), password: field("pw2"))),
+            totp, passkey, card
+        ], urls: [])
+        let batch = try CredentialExchangeMapper.importAccount(account([multiLogin]), exporter: "com.apple.Passwords")
+        XCTAssertEqual(batch.drafts.count, 3)
+        let keys = batch.drafts.compactMap { batch.origins[$0.id]?.sourceKey }
+        XCTAssertEqual(Set(keys).count, 3, "Multi-draft items must not collide on sourceKey")
+        guard case .login(let first) = batch.drafts[0].content,
+              case .login(let second) = batch.drafts[1].content else { return XCTFail("Expected two logins") }
+        XCTAssertEqual(first.username, "totpuser")
+        XCTAssertEqual(first.uris.map(\.uri), ["https://passkey.example"])
+        XCTAssertNotNil(first.totp)
+        XCTAssertNil(second.totp, "TOTP must not duplicate onto secondary logins")
+        XCTAssertEqual(second.username, "second")
+
+        // Reordering sibling logins preserves each login's sourceKey; ambiguous siblings disable linking.
+        let ordered = item([
+            .basicAuthentication(.init(userName: field("alice"), password: field("pw1"))),
+            .basicAuthentication(.init(userName: field("bob"), password: field("pw2"))),
+            card
+        ], urls: [URL(string: "https://example.com")!])
+        let reordered = item([
+            .basicAuthentication(.init(userName: field("bob"), password: field("pw2"))),
+            .basicAuthentication(.init(userName: field("alice"), password: field("pw1"))),
+            card
+        ], urls: [URL(string: "https://example.com")!])
+        let orderedBatch = try CredentialExchangeMapper.importAccount(account([ordered]), exporter: "com.apple.Passwords")
+        let reorderedBatch = try CredentialExchangeMapper.importAccount(account([reordered]), exporter: "com.apple.Passwords")
+        XCTAssertNotNil(orderedBatch.origins[orderedBatch.drafts[0].id]?.sourceKey)
+        XCTAssertEqual(reorderedBatch.origins[reorderedBatch.drafts[0].id]?.sourceKey,
+                       orderedBatch.origins[orderedBatch.drafts[1].id]?.sourceKey)
+        XCTAssertEqual(reorderedBatch.origins[reorderedBatch.drafts[1].id]?.sourceKey,
+                       orderedBatch.origins[orderedBatch.drafts[0].id]?.sourceKey)
+        XCTAssertEqual(reorderedBatch.origins[reorderedBatch.drafts[2].id]?.sourceKey,
+                       orderedBatch.origins[orderedBatch.drafts[2].id]?.sourceKey)
+
+        let ambiguous = item([
+            .basicAuthentication(.init(userName: field("same"), password: field("pw1"))),
+            .basicAuthentication(.init(userName: field("same"), password: field("pw2")))
+        ], urls: [URL(string: "https://example.com")!])
+        let ambiguousBatch = try CredentialExchangeMapper.importAccount(account([ambiguous]), exporter: "com.apple.Passwords")
+        XCTAssertNil(ambiguousBatch.origins[ambiguousBatch.drafts[0].id]?.sourceKey)
+        XCTAssertNil(ambiguousBatch.origins[ambiguousBatch.drafts[1].id]?.sourceKey)
+
+        // Deleting a sibling keeps the remaining draft linked via fallback split key,
+        // while single-draft items keep the item-ID base key across username/URL edits.
+        let multi = item([
+            .basicAuthentication(.init(userName: field("alice"), password: field("pw1"))),
+            .basicAuthentication(.init(userName: field("bob"), password: field("pw2")))
+        ], urls: [URL(string: "https://example.com")!])
+        let single = item([
+            .basicAuthentication(.init(userName: field("bob"), password: field("pw2")))
+        ], urls: [URL(string: "https://example.com")!])
+        let singleEdited = item([
+            .basicAuthentication(.init(userName: field("bob-new"), password: field("pw2")))
+        ], urls: [URL(string: "https://example.com")!])
+        let multiBatch = try CredentialExchangeMapper.importAccount(account([multi]), exporter: "com.apple.Passwords")
+        let singleBatch = try CredentialExchangeMapper.importAccount(account([single]), exporter: "com.apple.Passwords")
+        let singleEditedBatch = try CredentialExchangeMapper.importAccount(account([singleEdited]), exporter: "com.apple.Passwords")
+        let bobMultiKey = multiBatch.origins[multiBatch.drafts[1].id]?.sourceKey
+        let bobSingleOrigin = try XCTUnwrap(singleBatch.origins[singleBatch.drafts[0].id])
+        let bobEditedOrigin = try XCTUnwrap(singleEditedBatch.origins[singleEditedBatch.drafts[0].id])
+        XCTAssertEqual(bobSingleOrigin.legacySourceKey, bobMultiKey)
+        XCTAssertEqual(bobSingleOrigin.sourceKey, bobEditedOrigin.sourceKey, "Single-draft key stays stable across username edits")
+        XCTAssertEqual(multiBatch.origins[multiBatch.drafts[0].id]?.legacySourceKey, bobSingleOrigin.sourceKey)
+    }
 }

@@ -34,6 +34,7 @@ final class CredentialExchangeViewModel: ObservableObject {
         didSet {
             updateReviewRows()
             duplicates = (preview?.entries ?? []).filter { $0.isDuplicate && $0.prior == nil }
+            canOverwriteDuplicates = duplicates.contains { duplicateOverwrite($0) != nil }
             canReplaceDuplicates = duplicates.contains { duplicateReplacement($0) != nil }
         }
     }
@@ -363,9 +364,19 @@ final class CredentialExchangeViewModel: ObservableObject {
         }
         var parts: [String] = []
         if entry.isDuplicate {
-            parts.append("Duplicate")
-            if case .overwrite(let id) = action(for: entry), let found = differences(entry, with: id) {
-                parts.append(found.isEmpty ? "Same values" : found.count == 1 ? "1 difference" : "\(found.count) differences")
+            let inBatchOnly = entry.isInBatchDuplicate && entry.overwriteTargets.isEmpty && entry.mergeTarget == nil
+            parts.append(inBatchOnly ? "Duplicate in this import" : "Duplicate")
+            switch action(for: entry) {
+            case .overwrite(let id):
+                if let found = differences(entry, with: id) {
+                    parts.append(found.isEmpty ? "Same values" : found.count == 1 ? "1 difference" : "\(found.count) differences")
+                }
+            case .addPasskeys(let id):
+                if let other = differences(entry, with: id)?.filter({ $0.key != .passkeys }), !other.isEmpty {
+                    parts.append(other.count == 1 ? "1 other difference" : "\(other.count) other differences")
+                }
+            case .create, .update, .replace:
+                break
             }
         } else if entry.overwriteTargets.contains(where: { existingItems[$0.itemID] != nil }) {
             parts.append("Similar to an existing item")
@@ -446,6 +457,7 @@ final class CredentialExchangeViewModel: ObservableObject {
     }
 
     /// Kept with `duplicates`, for the same reason.
+    private(set) var canOverwriteDuplicates = false
     private(set) var canReplaceDuplicates = false
 
     /// One choice for every duplicate. Those with nothing to overwrite stay as they are.
@@ -505,9 +517,19 @@ final class CredentialExchangeViewModel: ObservableObject {
     /// What the preview lists: the differences for an update or overwrite, otherwise all values.
     func previewFields(for entry: CredentialImportEntry) -> [CredentialImportField] {
         switch action(for: entry) {
-        case .create, .replace: CredentialImportMerge.contents(of: entry)
-        case .addPasskeys: CredentialImportMerge.contents(of: entry).filter { $0.key == .passkeys }
-        case .update(let id), .overwrite(let id): differences(entry, with: id) ?? []
+        case .create: return CredentialImportMerge.contents(of: entry)
+        case .replace(let id):
+            let replacement = entry.replacementDrafts[id] ?? entry.draft
+            var replacedEntry = entry
+            replacedEntry.draft = replacement
+            if case .login(let login) = replacement.content {
+                replacedEntry.origin.passkeyCount = login.passkeys.count
+            } else {
+                replacedEntry.origin.passkeyCount = 0
+            }
+            return CredentialImportMerge.contents(of: replacedEntry)
+        case .addPasskeys: return CredentialImportMerge.contents(of: entry).filter { $0.key == .passkeys }
+        case .update(let id), .overwrite(let id): return differences(entry, with: id) ?? []
         }
     }
 
@@ -542,12 +564,15 @@ final class CredentialExchangeViewModel: ObservableObject {
     @Published private(set) var protectedItemsVerified = false
     private var performsAfterVerification = false
 
-    /// Every selected overwrite that changes something, with its fields, and every replacement.
+    /// Every selected overwrite (or VaultPass-edited conflict update) that changes something, with its fields, and every replacement.
     private var overwritePlan: ExistingItemsPlan {
         (preview?.entries ?? []).reduce(into: ExistingItemsPlan()) { plan, entry in
             guard selection.contains(entry.id) else { return }
             switch action(for: entry) {
             case .overwrite(let id):
+                let keys = chosenFields(for: entry)
+                if !keys.isEmpty { plan.fields[.init(entryID: entry.id, itemID: id)] = keys }
+            case .update(let id) where entry.prior?.state == .changedInVaultPass:
                 let keys = chosenFields(for: entry)
                 if !keys.isEmpty { plan.fields[.init(entryID: entry.id, itemID: id)] = keys }
             case .replace(let id): plan.replaced.insert(.init(entryID: entry.id, itemID: id))
@@ -659,7 +684,7 @@ final class CredentialExchangeViewModel: ObservableObject {
             guard let existing = existingItems[id], let found = differences(entry, with: id) else { return nil }
             let keys = chosenFields(for: entry)
             guard var draft = CredentialImportMerge.applying(keys, of: found, from: entry, to: existing, configuration: configuration) else { return nil }
-            if case .update = action(for: entry) { draft.isFavorite = draft.isFavorite || entry.draft.isFavorite }
+            if case .update = action(for: entry), !keys.isEmpty { draft.isFavorite = draft.isFavorite || entry.draft.isFavorite }
             if CredentialImportApplier.unlinksSignIn(entry, existing: existing, keys: keys, configuration: configuration) {
                 ItemMetadata.set(configuration.signIn.fieldName, value: "", in: &draft.metadataFields, configuration: configuration)
             }
@@ -1296,7 +1321,7 @@ final class CredentialExchangeViewModel: ObservableObject {
 
     private func linkPriorTransfers(_ preview: inout CredentialImportPreview) async {
         guard let historyStore, let scope = currentDestination()?.scope else { return }
-        let keys = Set(preview.entries.compactMap(\.origin.sourceKey))
+        let keys = Set(preview.entries.flatMap { [$0.origin.sourceKey, $0.origin.legacySourceKey].compactMap { $0 } })
         guard !keys.isEmpty else { return }
         do {
             let records = try await historyStore.records(scope: scope)
@@ -1308,10 +1333,33 @@ final class CredentialExchangeViewModel: ObservableObject {
             // `clear()` (lock, closing the sheet) ran while these were read: storing them now would
             // keep decrypted items in a locked app and mix them into the next review.
             try Task.checkCancellation()
+            let itemsByID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             store(items.filter { linkedIDs.contains($0.id) }, collections: collections)
+            var claimedByPrimary = Set<String>()
             for index in preview.entries.indices {
-                guard let key = preview.entries[index].origin.sourceKey else { continue }
-                preview.entries[index].prior = links[key]
+                if let key = preview.entries[index].origin.sourceKey, let match = links[key] {
+                    preview.entries[index].prior = match
+                    claimedByPrimary.insert(match.itemID)
+                }
+            }
+            for index in preview.entries.indices where preview.entries[index].prior == nil {
+                guard let legacy = preview.entries[index].origin.legacySourceKey, let match = links[legacy],
+                      !claimedByPrimary.contains(match.itemID) else { continue }
+                let draftItem = VaultItem(preview.entries[index].draft)
+                if let stored = itemsByID[match.itemID], !stored.isDeleted {
+                    guard CredentialImportApplier.kind(stored.content) == CredentialImportApplier.kind(draftItem.content) else { continue }
+                    if case .login(let storedLogin) = stored.content, case .login(let draftLogin) = draftItem.content {
+                        let storedKeys = CredentialImportIdentity.keys(urls: storedLogin.uris.map(\.uri), username: storedLogin.username)
+                        let draftKeys = CredentialImportIdentity.keys(urls: draftLogin.uris.map(\.uri), username: draftLogin.username)
+                        let overlap = !storedKeys.isDisjoint(with: draftKeys)
+                        let urlLessMatch = storedLogin.uris.isEmpty && draftLogin.uris.isEmpty
+                            && stored.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                                == draftItem.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                            && storedLogin.username == draftLogin.username
+                        guard overlap || urlLessMatch else { continue }
+                    }
+                }
+                preview.entries[index].prior = match
             }
             linkTargets = Self.linkTargets(preview.entries)
             updateNewSources(preview)

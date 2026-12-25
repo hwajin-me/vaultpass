@@ -97,6 +97,15 @@ extension VaultRepositoryImpl: CredentialImportPasskeyMerging {
         logger.info("Imported passkeys added to an existing item: \(added, privacy: .public)")
         return saved
     }
+
+    nonisolated func draft(_ draft: DraftVaultItem, excludingPasskeys ids: Set<PasskeyIdentity>) -> DraftVaultItem {
+        guard !ids.isEmpty else { return draft }
+        var copy = draft
+        _ = CredentialImportReview.stripPasskeys(&copy) {
+            ids.contains(PasskeyIdentity(rpId: $0.rpId, credentialId: $0.credentialId))
+        }
+        return copy
+    }
 }
 
 extension VaultRepositoryImpl: CredentialExchangePasskeySource {

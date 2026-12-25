@@ -722,6 +722,178 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         XCTAssertTrue(CredentialExchangeViewModel.containsNationalNumber(card))
         XCTAssertFalse(CredentialExchangeViewModel.containsNationalNumber(note("n", "x", revision: .distantPast)))
     }
+
+    func testInBatchDuplicateStatusAndMenuFlags() async throws {
+        var dup = CredentialImportEntry(draft: draft("Again"), isDuplicate: true, isInBatchDuplicate: true)
+        dup.overwriteTargets = []
+        let model = CredentialExchangeViewModel(vault: MockVaultRepository(), importer: PreviewFixture(entries: [dup]),
+            exporter: ExportFailureFixture(), create: BulkCreateFixture())
+        model.receive(token: UUID())
+        await settle(model)
+        let entry = try XCTUnwrap(model.preview?.entries.first)
+        XCTAssertEqual(model.status(for: entry), "Duplicate in this import")
+        XCTAssertFalse(model.canOverwriteDuplicates)
+        XCTAssertFalse(model.canReplaceDuplicates)
+    }
+
+    func testReplacePreviewFieldsUseReplacementDraftPasskeys() async throws {
+        let base = login("mine", password: "old")
+        let pkSummary = PasskeySummary(rpId: "a.example", userName: "me", creationDate: nil, credentialId: Data([1, 2]))
+        let replacementContent = ItemContent.login(LoginContent(username: "me", password: "new",
+            uris: [LoginURI(uri: "https://a.example", matchType: nil)], totp: nil, notes: nil, customFields: [], passkeys: [pkSummary]))
+        let (model, _, entry) = await replaceReview(existing: base) {
+            $0.replacementDrafts["mine"] = DraftVaultItem(VaultItem(id: "theirs", name: "Site", isFavorite: false,
+                isDeleted: false, creationDate: base.creationDate, revisionDate: base.revisionDate, content: replacementContent))
+        }
+        model.actions[entry.id] = .replace(itemID: "mine")
+        let fields = model.previewFields(for: entry)
+        XCTAssertEqual(fields.first { $0.key == .passkeys }?.received, "1")
+    }
+
+    func testAddPasskeysStatusReportsOtherDifferencesAndConflictUpdateConfirms() async throws {
+        let existing = login("mine", password: "old")
+        let vault = MockVaultRepository()
+        vault.storesUpdates = true
+        vault.populate(items: [existing], folders: [], organizations: [], collections: [], syncedAt: Date())
+        var entry = CredentialImportEntry(draft: DraftVaultItem(login("theirs", password: "new")), isDuplicate: true,
+                                          origin: CredentialImportOrigin(passkeyCount: 1))
+        entry.mergeTarget = CredentialImportTarget(itemID: "mine", name: "Site")
+        entry.overwriteTargets = [.init(itemID: "mine", name: "Site", reviewedRevision: existing.revisionDate)]
+        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: [entry]),
+            exporter: ExportFailureFixture(), create: BulkCreateFixture(), merger: MergeFixture())
+        model.receive(token: UUID())
+        await settle(model)
+        let reviewed = try XCTUnwrap(model.preview?.entries.first)
+        XCTAssertEqual(model.actions[reviewed.id], .addPasskeys(itemID: "mine"))
+        XCTAssertTrue(model.status(for: reviewed).contains("1 other difference"), model.status(for: reviewed))
+
+        // VaultPass-edited conflict update must ask for overwrite confirmation.
+        let t0 = Date(timeIntervalSinceReferenceDate: 100)
+        let t1 = Date(timeIntervalSinceReferenceDate: 200)
+        let editedVault = MockVaultRepository()
+        editedVault.storesUpdates = true
+        editedVault.populate(items: [note("edited", "mine", revision: t1)], folders: [], organizations: [], collections: [], syncedAt: Date())
+        let history = HistoryFixture([CredentialTransferRecord(date: t0, direction: .received, counterpart: "Passwords",
+            outcome: .completed, marks: [.init(itemID: "edited", revision: t0, sourceKey: "k-conflict")])])
+        let conflictModel = CredentialExchangeViewModel(vault: editedVault,
+            importer: PreviewFixture(entries: [received("edited", "theirs", key: "k-conflict")]),
+            exporter: ExportFailureFixture(), create: CreateVaultItemUseCaseImpl(repository: editedVault),
+            history: history, destination: { [destination = self.scope] in destination })
+        conflictModel.receive(token: UUID())
+        await settle(conflictModel)
+        let conflictEntry = try XCTUnwrap(conflictModel.preview?.entries.first)
+        conflictModel.destinationConfirmed = true
+        conflictModel.selection = [conflictEntry.id]
+        conflictModel.perform()
+        XCTAssertTrue(conflictModel.confirmingOverwrite)
+        XCTAssertEqual(conflictModel.overwriteCount, 1)
+        XCTAssertEqual(editedVault.updateCallCount, 0)
+    }
+
+    func testTwoEntriesReplacingItemWithSplitPasskeysKeepBothPasskeys() async throws {
+        func loginWithPasskeys(_ id: String, _ creds: [UInt8]) -> VaultItem {
+            let base = login(id, password: "p-\(id)")
+            guard case .login(let content) = base.content else { return base }
+            let summaries = creds.map { PasskeySummary(rpId: "a.example", userName: "me", creationDate: nil, credentialId: Data([$0])) }
+            var changed = LoginContent(username: content.username, password: content.password, uris: content.uris,
+                                       totp: nil, notes: nil, customFields: [], passkeys: summaries)
+            changed.updateContext = content.updateContext
+            return VaultItem(id: id, name: "Site", isFavorite: false, isDeleted: false,
+                             creationDate: base.creationDate, revisionDate: base.revisionDate, content: .login(changed))
+        }
+        let existing = loginWithPasskeys("mine", [1, 2])
+        let vault = MockVaultRepository()
+        vault.storesUpdates = true
+        vault.storesCreations = true
+        vault.populate(items: [existing], folders: [], organizations: [], collections: [], syncedAt: Date())
+
+        // During review, P1 was stripped from e1.draft and P2 from e2.draft, but replacementDrafts kept each one.
+        var e1 = CredentialImportEntry(draft: DraftVaultItem(loginWithPasskeys("new1", [])), isDuplicate: true)
+        e1.overwriteTargets = [.init(itemID: "mine", name: "Site")]
+        e1.replacementDrafts["mine"] = DraftVaultItem(loginWithPasskeys("new1", [1]))
+        var e2 = CredentialImportEntry(draft: DraftVaultItem(loginWithPasskeys("new2", [])), isDuplicate: true)
+        e2.overwriteTargets = [.init(itemID: "mine", name: "Site")]
+        e2.replacementDrafts["mine"] = DraftVaultItem(loginWithPasskeys("new2", [2]))
+
+        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: [e1, e2]),
+            exporter: ExportFailureFixture(), create: CreateVaultItemUseCaseImpl(repository: vault))
+        model.receive(token: UUID())
+        await settle(model)
+        model.resolveDuplicates(.replace)
+        model.confirmOverwrite()
+        await settle(model)
+
+        let storedIDs = vault.populatedItems.flatMap { item -> [Data] in
+            guard case .login(let l) = item.content else { return [] }
+            return l.passkeys.compactMap(\.credentialId)
+        }
+        XCTAssertEqual(Set(storedIDs), [Data([1]), Data([2])])
+        XCTAssertEqual(vault.permanentDeleteCallCount, 1)
+        XCTAssertEqual(Set(vault.populatedItems.map(\.id)), ["new1", "new2"])
+    }
+
+    func testSameCredentialIDAcrossDifferentRelyingPartiesBothSurviveReplace() async throws {
+        func loginWithPasskey(_ id: String, rpId: String, cred: UInt8) -> VaultItem {
+            let base = login(id, password: "p-\(id)")
+            guard case .login(let content) = base.content else { return base }
+            let pk = PasskeySummary(rpId: rpId, userName: "me", creationDate: nil, credentialId: Data([cred]))
+            var changed = LoginContent(username: content.username, password: content.password, uris: content.uris,
+                                       totp: nil, notes: nil, customFields: [], passkeys: [pk])
+            changed.updateContext = content.updateContext
+            return VaultItem(id: id, name: "Site", isFavorite: false, isDeleted: false,
+                             creationDate: base.creationDate, revisionDate: base.revisionDate, content: .login(changed))
+        }
+        let existing = loginWithPasskey("mine", rpId: "a.example", cred: 7)
+        let vault = MockVaultRepository()
+        vault.storesUpdates = true
+        vault.storesCreations = true
+        vault.populate(items: [existing], folders: [], organizations: [], collections: [], syncedAt: Date())
+
+        var e1 = CredentialImportEntry(draft: DraftVaultItem(loginWithPasskey("new1", rpId: "a.example", cred: 7)), isDuplicate: true)
+        e1.overwriteTargets = [.init(itemID: "mine", name: "Site")]
+        e1.replacementDrafts["mine"] = DraftVaultItem(loginWithPasskey("new1", rpId: "a.example", cred: 7))
+        var e2 = CredentialImportEntry(draft: DraftVaultItem(login("new2", password: "p2")), isDuplicate: true)
+        e2.overwriteTargets = [.init(itemID: "mine", name: "Site")]
+        e2.replacementDrafts["mine"] = DraftVaultItem(loginWithPasskey("new2", rpId: "b.example", cred: 7))
+
+        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: [e1, e2]),
+            exporter: ExportFailureFixture(), create: CreateVaultItemUseCaseImpl(repository: vault))
+        model.receive(token: UUID())
+        await settle(model)
+        model.resolveDuplicates(.replace)
+        model.confirmOverwrite()
+        await settle(model)
+
+        let storedPairs = Set(vault.populatedItems.flatMap { item -> [PasskeyIdentity] in
+            guard case .login(let l) = item.content else { return [] }
+            return l.passkeys.compactMap { pk in
+                pk.credentialId.map { PasskeyIdentity(rpId: pk.rpId ?? "", credentialId: $0) }
+            }
+        })
+        XCTAssertEqual(storedPairs, [PasskeyIdentity(rpId: "a.example", credentialId: Data([7])),
+                                     PasskeyIdentity(rpId: "b.example", credentialId: Data([7]))])
+        XCTAssertEqual(vault.permanentDeleteCallCount, 1)
+    }
+
+    func testUpdatePreviewWithNoChosenFieldsDoesNotFavoriteItem() async throws {
+        let t0 = Date(timeIntervalSinceReferenceDate: 100)
+        let vault = MockVaultRepository()
+        let existing = note("mine", "old", revision: t0)
+        vault.populate(items: [existing], folders: [], organizations: [], collections: [], syncedAt: Date())
+        let history = HistoryFixture([CredentialTransferRecord(date: t0, direction: .received, counterpart: "Passwords",
+            outcome: .completed, marks: [.init(itemID: "mine", revision: t0, sourceKey: "k-fav")])])
+        let favDraft = DraftVaultItem(VaultItem(id: "incoming", name: "mine", isFavorite: true, isDeleted: false,
+            creationDate: t0, revisionDate: t0, content: .secureNote(SecureNoteContent(notes: "new", customFields: []))))
+        let favEntry = CredentialImportEntry(draft: favDraft, isDuplicate: true, origin: CredentialImportOrigin(sourceKey: "k-fav"))
+        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: [favEntry]),
+            exporter: ExportFailureFixture(), create: CreateVaultItemUseCaseImpl(repository: vault),
+            history: history, destination: { [destination = self.scope] in destination })
+        model.receive(token: UUID())
+        await settle(model)
+        let reviewed = try XCTUnwrap(model.preview?.entries.first)
+        model.setChosen([], for: reviewed)
+        XCTAssertFalse(try XCTUnwrap(model.previewedItem(for: reviewed)).item.isFavorite)
+    }
 }
 
 private actor HistoryFixture: CredentialTransferHistoryStore {

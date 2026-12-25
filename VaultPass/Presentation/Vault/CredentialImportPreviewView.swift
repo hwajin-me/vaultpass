@@ -241,7 +241,9 @@ struct CredentialImportDuplicatesMenu: View {
         let count = model.duplicates.count
         if count > 0 {
             Menu("\(count) Duplicates") {
-                Button("Overwrite Existing Items") { model.resolveDuplicates(.overwrite) }
+                if model.canOverwriteDuplicates {
+                    Button("Overwrite Existing Items") { model.resolveDuplicates(.overwrite) }
+                }
                 if model.canReplaceDuplicates {
                     Button("Replace Existing Items (Delete Them)", role: .destructive) { model.resolveDuplicates(.replace) }
                 }

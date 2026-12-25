@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import VaultPass
 
@@ -308,5 +309,114 @@ final class CredentialImportMergeTests: XCTestCase {
         XCTAssertEqual(Set(titles).count, 3)
         XCTAssertTrue(titles[0].contains("4242"))
         XCTAssertFalse(titles.contains { $0.contains("42424242") }, "Never the full number")
+    }
+
+    func testEquivalentTOTPDoesNotReportFalseDifference() throws {
+        let mine = login(totp: "JBSWY3DPEHPK3PXP")
+        let theirs = entry(login("theirs", totp: "otpauth://totp/Site:me?secret=JBSWY3DPEHPK3PXP&algorithm=SHA1&digits=6&period=30"))
+        XCTAssertTrue(differences(mine, theirs).isEmpty)
+        XCTAssertEqual(CredentialImportIdentity.signature(name: mine.name, content: mine.content),
+                       CredentialImportIdentity.signature(name: theirs.draft.name, content: VaultItem(theirs.draft).content))
+        let changed = entry(login("changed", totp: "otpauth://totp/Site:me?secret=GEZDGNBVGY3TQOJQ&algorithm=SHA1&digits=6&period=30"))
+        XCTAssertEqual(differences(mine, changed).map(\.key), [.builtIn("totp")])
+    }
+
+    func testTagsMergeWithoutRemovingExistingTagsAndReplaceDeduplicates() throws {
+        let mine = login(fields: [field("Tags", "Work, Personal")])
+        var theirs = entry(login("theirs"))
+        theirs.origin.tags = ["work", "Finance"]
+        let found = differences(mine, theirs)
+        XCTAssertEqual(found.map(\.key), [.tags])
+        XCTAssertEqual(found.first?.received, "Finance")
+        let merged = try XCTUnwrap(CredentialImportMerge.applying([.tags], of: found, from: theirs, to: mine, configuration: .init()))
+        XCTAssertEqual(ItemTags.tags(in: merged.metadataFields.map(\.customField)), ["Work", "Personal", "Finance"])
+
+        // arranged (used by .create and .replace) must also merge/deduplicate Tags rather than appending a second field.
+        let replaced = CredentialImportApplier.arranged(theirs, draft: DraftVaultItem(login("new", fields: [field("Tags", "Work")])),
+                                                        options: .init(), replacing: mine, folderID: nil)
+        XCTAssertEqual(replaced.metadataFields.filter { $0.customField.isItemTagStorage }.count, 1)
+        XCTAssertEqual(ItemTags.tags(in: replaced.metadataFields.map(\.customField)), ["Work", "Finance"])
+    }
+
+    func testUpdateWithEmptyChosenKeysDoesNotMutateFavorite() async throws {
+        let mine = login(password: "old")
+        var incoming = login("theirs", password: "new")
+        incoming = VaultItem(id: incoming.id, name: incoming.name, isFavorite: true, isDeleted: false,
+                             creationDate: t0, revisionDate: t0, content: incoming.content)
+        var theirs = entry(incoming)
+        theirs.prior = .init(itemID: "mine", receivedAt: t0, state: .unchanged, reviewedRevision: t0)
+        let store = vault([mine])
+        let result = try await apply(theirs, to: store, choice: .init(keys: [], isComplete: false), action: .update(itemID: "mine"))
+        XCTAssertEqual(result.updated, [theirs.id])
+        XCTAssertEqual(store.updateCallCount, 0)
+        let updated = try await store.itemDetail(id: "mine")
+        XCTAssertFalse(updated.isFavorite)
+    }
+
+    func testActivePasskeyOnDifferentHostIsDuplicateAndTrashedPasskeyIsNotStripped() async throws {
+        let key = P256.Signing.PrivateKey()
+        let credID = Data([10, 20, 30, 40])
+        let pkSummary = PasskeySummary(rpId: "example.com", userName: "me", creationDate: nil, credentialId: credID, userHandle: Data([1]))
+        let cred = CryptoKitPasskeyCredential(id: credID, rpId: "example.com", userHandle: Data([1]),
+            userName: "me", userDisplayName: "Me", counter: 0, discoverable: true, key: key)
+
+        // Active holder on a different host/subdomain still marks incoming as duplicate and offers holder as overwrite/replace target.
+        var activeContent = ItemContent.login(LoginContent(username: "me", password: "old",
+            uris: [LoginURI(uri: "https://login.example.com", matchType: nil)], totp: nil, notes: nil, customFields: [], passkeys: [pkSummary]))
+        activeContent.updateContext = CipherUpdateContext(state: Preserved())
+        let activeHolder = VaultItem(id: "holder", name: "Holder", isFavorite: false, isDeleted: false, creationDate: t0, revisionDate: t0, content: activeContent)
+
+        var incomingContent = ItemContent.login(LoginContent(username: "me", password: "new",
+            uris: [LoginURI(uri: "https://example.com", matchType: nil)], totp: nil, notes: nil, customFields: [], passkeys: [pkSummary]))
+        incomingContent.updateContext = CipherUpdateContext(state: ImportedPasskeys([cred]))
+        let incomingDraft = DraftVaultItem(VaultItem(id: "incoming", name: "Incoming", isFavorite: false, isDeleted: false,
+            creationDate: t0, revisionDate: t0, content: incomingContent, reprompt: 1))
+
+        let activeStore = vault([activeHolder])
+        let activePreview = try await CredentialImportReview.preview(CredentialImportBatch(drafts: [incomingDraft], pending: []),
+                                                                     vault: activeStore, generation: activeStore.sessionGeneration)
+        let activeEntry = try XCTUnwrap(activePreview.entries.first)
+        XCTAssertTrue(activeEntry.isDuplicate)
+        XCTAssertFalse(activeEntry.isCreatedByDefault)
+        XCTAssertEqual(activeEntry.overwriteTargets.map(\.itemID), ["holder"])
+        XCTAssertNotNil(activeEntry.replacementDrafts["holder"])
+        XCTAssertEqual(activeEntry.draft.reprompt, 1, "stripPasskeys must preserve reprompt")
+
+        // Trashed holder must NOT strip the passkey from incoming import.
+        let trashedHolder = VaultItem(id: "trashed", name: "Trashed", isFavorite: false, isDeleted: true, creationDate: t0, revisionDate: t0, content: activeContent)
+        let trashStore = vault([trashedHolder])
+        let trashPreview = try await CredentialImportReview.preview(CredentialImportBatch(drafts: [incomingDraft], pending: []),
+                                                                    vault: trashStore, generation: trashStore.sessionGeneration)
+        let trashEntry = try XCTUnwrap(trashPreview.entries.first)
+        XCTAssertEqual(trashEntry.origin.passkeyCount, 0) // origin.passkeyCount starts 0 in raw batch; check draft directly
+        guard case .login(let keptLogin) = trashEntry.draft.content else { return XCTFail("Expected login") }
+        XCTAssertEqual(keptLogin.passkeys.map(\.credentialId), [credID])
+        XCTAssertNotNil(trashEntry.draft.updateContext?.state as? ImportedPasskeys)
+    }
+
+    func testURLLessLoginDuplicateDetectionAndMergeTargetSorting() async throws {
+        let old = login("old", name: "Work VPN", username: "me", password: "old", uris: [])
+        let newer = login("newer", name: "Work VPN", username: "me", password: "new", uris: [])
+        let store = vault([old, VaultItem(id: newer.id, name: newer.name, isFavorite: false, isDeleted: false,
+                                          creationDate: t0, revisionDate: t0.addingTimeInterval(60), content: newer.content)])
+        let incoming = DraftVaultItem(login("incoming", name: "Work VPN", username: "me", password: "updated", uris: []))
+        let preview = try await CredentialImportReview.preview(CredentialImportBatch(drafts: [incoming], pending: []),
+                                                               vault: store, generation: store.sessionGeneration)
+        let received = try XCTUnwrap(preview.entries.first)
+        XCTAssertTrue(received.isDuplicate)
+        XCTAssertEqual(received.overwriteTargets.first?.itemID, "newer")
+
+        // Deterministic mergeTarget sorting (same name first, then newest revision).
+        let otherName = VaultItem(id: "other", name: "Other", isFavorite: false, isDeleted: false,
+                                  creationDate: t0, revisionDate: t0.addingTimeInterval(120),
+                                  content: login("other", name: "Other", uris: ["https://s.example"]).content)
+        let sameName = VaultItem(id: "same", name: "Exact", isFavorite: false, isDeleted: false,
+                                 creationDate: t0, revisionDate: t0,
+                                 content: login("same", name: "Exact", uris: ["https://s.example"]).content)
+        let mergeStore = vault([otherName, sameName])
+        var mergeBatch = CredentialImportBatch(drafts: [DraftVaultItem(login("pk", name: "Exact", uris: ["https://s.example"]))], pending: [])
+        mergeBatch.origins[mergeBatch.drafts[0].id] = CredentialImportOrigin(passkeyCount: 1)
+        let mergePreview = try await CredentialImportReview.preview(mergeBatch, vault: mergeStore, generation: mergeStore.sessionGeneration)
+        XCTAssertEqual(mergePreview.entries.first?.mergeTarget?.itemID, "same")
     }
 }

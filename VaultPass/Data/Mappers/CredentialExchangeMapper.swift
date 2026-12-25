@@ -62,9 +62,30 @@ nonisolated enum CredentialExchangeMapper {
             // One unreadable item never stops the rest.
             do {
                 let result = try importItem(item)
-                var origin = CredentialImportOrigin(sourceKey: sourceKey([Data(exporter.utf8), account.id, item.id]),
-                                                    folderPath: folders[item.id], tags: item.tags)
-                for draft in result.drafts {
+                let baseComponents = [Data(exporter.utf8), account.id, item.id]
+                let discriminators = result.drafts.map(splitDiscriminator)
+                var counts: [String: Int] = [:]
+                for disc in discriminators { counts[disc, default: 0] += 1 }
+                for (index, draft) in result.drafts.enumerated() {
+                    let disc = discriminators[index]
+                    let baseKey = sourceKey(baseComponents)
+                    let splitKey = counts[disc] == 1 ? sourceKey(baseComponents + [Data("split:".utf8), Data(disc.utf8)]) : nil
+                    // Single-draft items keep the stable item-ID base key (survives username/URL edits
+                    // and matches Apple Sync + pre-1.0.19 history), with splitKey as fallback after
+                    // deleting a sibling. Multi-draft items use unique split keys (nil when ambiguous)
+                    // with guarded baseKey fallback for single-to-multi transitions.
+                    let key: String?
+                    let fallbackKey: String?
+                    if result.drafts.count == 1 {
+                        key = baseKey
+                        fallbackKey = splitKey
+                    } else {
+                        key = splitKey
+                        fallbackKey = splitKey == nil ? nil : baseKey
+                    }
+                    var origin = CredentialImportOrigin(sourceKey: key,
+                                                        folderPath: folders[item.id], tags: item.tags,
+                                                        legacySourceKey: fallbackKey)
                     origin.passkeyCount = (draft.updateContext?.state as? ImportedPasskeys)?.credentials.count ?? 0
                     batch.origins[draft.id] = origin
                 }
@@ -76,6 +97,26 @@ nonisolated enum CredentialExchangeMapper {
             }
         }
         return batch
+    }
+
+    /// Stable per-draft identity inside a multi-draft CXF item so reordering or deleting
+    /// sibling credentials never re-maps transfer history onto the wrong vault item.
+    private static func splitDiscriminator(_ draft: DraftVaultItem) -> String {
+        switch draft.content {
+        case .login(let login):
+            let hosts = Set(login.uris.map { ItemMerge.normalizedURI($0.uri) }.filter { !$0.isEmpty }).sorted().joined(separator: ",")
+            return "login|\(hosts)|\(login.username ?? "")"
+        case .card(let card):
+            let digits = CredentialImportIdentity.cardDigits(card.number).map { String($0.suffix(4)) } ?? ""
+            return "card|\(card.brand ?? "")|\(digits)|\(card.expMonth ?? "")/\(card.expYear ?? "")"
+        case .identity:
+            return "identity"
+        case .sshKey(let key):
+            return "ssh|\(key.keyFingerprint ?? "")"
+        case .secureNote(let note):
+            let template = ItemTemplate.parse(note.customFields.map(\.customField))?.rawValue ?? "note"
+            return "note|\(template)"
+        }
     }
 
     /// SHA-256 over length-prefixed components, hex. Length prefixes keep the boundaries
@@ -155,6 +196,9 @@ nonisolated enum CredentialExchangeMapper {
             case .driversLicense(let value): identity.licenses.append(value)
             case .identityDocument(let value): identity.documents.append(value)
             case .passkey(let value):
+                if #available(macOS 26.4, iOS 26.4, *), value.fido2Extensions != nil {
+                    notConverted["passkey extensions", default: 0] += 1
+                }
                 switch importedPasskey(value) {
                 case .success(let passkey): passkeys.append(passkey)
                 // Never store a passkey that cannot sign; say why instead.
@@ -174,32 +218,63 @@ nonisolated enum CredentialExchangeMapper {
             }
         }
         // Tags travel in the origin: the review step adds them as a field or uses them as folder.
+        if #available(macOS 26.4, iOS 26.4, *), !item.extensions.isEmpty {
+            notConverted["sharing metadata", default: 0] += 1
+        }
+
+        // Validate TOTP credentials before keeping them; invalid seeds would otherwise store broken URIs.
+        var validTOTPs: [(uri: String, source: ASImportableCredential.TOTP)] = []
+        for candidate in totps {
+            if let uri = try? totpURI(candidate), (try? TOTPSeedParser.parse(uri)) != nil {
+                validTOTPs.append((uri, candidate))
+            } else {
+                pending.append(.init(title: item.title,
+                    reason: "A verification code could not be imported because its secret or parameters are invalid"))
+            }
+        }
 
         // Details about an item whose only credential was refused are no reason to create it.
-        let hasContent = !(logins.isEmpty && cards.isEmpty && notes.isEmpty && totps.isEmpty && passkeys.isEmpty && fields.isEmpty
+        let hasContent = !(logins.isEmpty && cards.isEmpty && notes.isEmpty && validTOTPs.isEmpty && passkeys.isEmpty && fields.isEmpty
             && identity.isEmpty && sshKeys.isEmpty && apiKeys.isEmpty && networks.isEmpty)
         // A description of the item. Apps also send a login's user name or a masked card number here.
-        let known = Set([item.title] + logins.compactMap { $0.userName?.value } + totps.compactMap(\.userName) + passkeys.compactMap(\.userName))
+        let known = Set([item.title] + logins.compactMap { $0.userName?.value } + validTOTPs.compactMap(\.source.userName) + passkeys.compactMap(\.userName))
         if hasContent, let subtitle = item.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines), !subtitle.isEmpty,
            !known.contains(subtitle), !subtitle.contains(where: { "•*".contains($0) }) {
-            fields.append(CustomField(name: "Subtitle", value: subtitle, type: .text, linkedId: nil))
+            let subtitleField = CustomField(name: "Subtitle", value: subtitle, type: .text, linkedId: nil)
+            fields.append(subtitleField)
+            layout.fill(with: fields)
         }
         let note = notes.isEmpty ? nil : notes.joined(separator: "\n\n")
         var uris = item.scope?.urls.map { LoginURI(uri: $0.absoluteString, matchType: nil) } ?? []
         uris += item.scope?.androidApps.map { LoginURI(uri: "androidapp://" + $0.bundleID, matchType: nil) } ?? []
-        let totp = try totps.first.map(totpURI)
+        let totp = validTOTPs.first?.uri
         var loginFields = fields
-        for extra in totps.dropFirst() {
-            loginFields.append(CustomField(name: "Additional TOTP", value: try totpURI(extra), type: .hidden, linkedId: nil))
+        for extra in validTOTPs.dropFirst() {
+            let extraField = CustomField(name: "Additional TOTP", value: extra.uri, type: .hidden, linkedId: nil)
+            loginFields.append(extraField)
+            layout.addTypedField(extraField, kind: .oneTimePassword)
         }
 
-        var contents: [ItemContent] = logins.map {
-            .login(LoginContent(username: $0.userName?.value, password: $0.password?.value,
-                                uris: uris, totp: totp, notes: note, customFields: loginFields))
+        let fallbackUsername = validTOTPs.first?.source.userName ?? passkeys.first?.userName
+        var seenPasskeyHosts = Set<String>()
+        let passkeyURIs = uris.isEmpty ? passkeys.compactMap { passkey -> LoginURI? in
+            let host = passkey.rpId.lowercased()
+            guard seenPasskeyHosts.insert(host).inserted else { return nil }
+            return LoginURI(uri: "https://" + passkey.rpId, matchType: nil)
+        } : uris
+        var contents: [ItemContent] = logins.enumerated().map { index, login in
+            let rawUser = login.userName?.value
+            let username = (rawUser?.isEmpty == false ? rawUser : nil)
+                ?? (index == 0 ? fallbackUsername : nil)
+            return .login(LoginContent(username: username,
+                                       password: login.password?.value,
+                                       uris: passkeyURIs,
+                                       totp: index == 0 ? totp : nil,
+                                       notes: note,
+                                       customFields: index == 0 ? loginFields : []))
         }
         if logins.isEmpty, totp != nil || !passkeys.isEmpty {
-            let passkeyURIs = uris.isEmpty ? passkeys.map { LoginURI(uri: "https://" + $0.rpId, matchType: nil) } : uris
-            contents.append(.login(LoginContent(username: totps.first?.userName ?? passkeys.first?.userName,
+            contents.append(.login(LoginContent(username: fallbackUsername,
                 password: nil, uris: passkeyURIs, totp: totp, notes: note, customFields: loginFields)))
         }
         if contents.isEmpty, hasContent {
@@ -832,6 +907,10 @@ nonisolated enum CredentialExchangeMapper {
             entries += fields.dropFirst(entries.count).map { Entry(field: $0) }
         }
 
+        mutating func addTypedField(_ field: CustomField, kind: CustomFieldKind) {
+            entries.append(Entry(field: field, section: nil, kind: kind))
+        }
+
         /// An item exported by VaultPass brings its own layout, which stays.
         func applied(to fields: [DraftCustomField]) -> [DraftCustomField] {
             let stored = fields.map(\.customField)
@@ -879,6 +958,7 @@ nonisolated enum CredentialExchangeMapper {
     }
 
     private static func totpURI(_ value: ASImportableCredential.TOTP) throws -> String {
+        guard !value.secret.isEmpty else { throw CredentialExchangeError.invalidData }
         var uri = URLComponents()
         uri.scheme = "otpauth"
         uri.host = "totp"

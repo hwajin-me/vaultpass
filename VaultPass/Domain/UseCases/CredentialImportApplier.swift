@@ -203,16 +203,32 @@ final class CredentialImportApplier {
         }
         result.itemIDs = options.knownItems
         var pendingLinks: [(itemID: String, origin: CredentialImportOrigin)] = []
-        // Replaced items whose successor still waits for its links, by the successor's ID.
-        var pendingRemovals: [String: (old: VaultItem, isWhole: Bool, entryID: String)] = [:]
+        // Defer removing each replaced item until every entry targeting it has finished cleanly.
+        struct PendingRemoval {
+            let old: VaultItem
+            let primarySuccessorID: String
+            var isWhole: Bool
+            var entryIDs: [String]
+            var waitingForLinks: Set<String> = []
+        }
+        var remainingReplacements: [String: Int] = [:]
+        for (_, action) in work {
+            if case .replace(let itemID) = action { remainingReplacements[itemID, default: 0] += 1 }
+        }
+        var successorPasskeys: [String: Set<PasskeyIdentity>] = [:]
+        var pendingRemovals: [String: PendingRemoval] = [:]
+        var entryRemovalTarget: [String: String] = [:]
         for (entry, action) in work {
             try await checkSession(generation)
             if shouldStop() { result.wasStopped = true; break }
             progress(.started(entryID: entry.id))
             let problems = problemCount
+            var activeReplaceTarget: String?
+            if case .replace(let targetID) = action { activeReplaceTarget = targetID }
             do {
                 var item: VaultItem
                 var replaced: VaultItem?
+                var replacementDraftUsed: DraftVaultItem?
                 // What the user left out of an overwrite.
                 var links = true, files = true, icon = true, isCopy = true
                 var isRecorded = false
@@ -239,8 +255,10 @@ final class CredentialImportApplier {
                                                                         configuration: options.fieldConfiguration) else {
                         throw CredentialExchangeError.invalidData
                     }
-                    if case .update = action {
+                    if case .update = action, !choice.keys.isEmpty {
                         draft.isFavorite = draft.isFavorite || entry.draft.isFavorite
+                    }
+                    if case .update = action {
                         links = choice.keys.contains(.links) || !differences.contains { $0.key == .links }
                     } else {
                         links = choice.keys.contains(.links)
@@ -278,12 +296,25 @@ final class CredentialImportApplier {
                     // Passkeys the replaced item holds were left out of the draft as already present.
                     var received = entry.replacementDrafts[itemID] ?? entry.draft
                     if let gone = replacedItems[itemID] {
-                        // An earlier entry of this run took the item's place; this one joins it.
+                        // An earlier entry of this run took the item's place; keep any passkeys not
+                        // yet preserved by earlier successors instead of blindly using stripped draft.
                         place = gone
-                        received = entry.draft
+                        let alreadyPreserved = successorPasskeys[itemID] ?? []
+                        if !alreadyPreserved.isEmpty {
+                            if let merger {
+                                received = merger.draft(received, excludingPasskeys: alreadyPreserved)
+                            } else if case .login(let login) = received.content, !login.passkeys.isEmpty,
+                                      login.passkeys.compactMap({ pk in
+                                          pk.credentialId.map { PasskeyIdentity(rpId: pk.rpId ?? "", credentialId: $0) }
+                                      }).allSatisfy(alreadyPreserved.contains) {
+                                received = entry.draft
+                            }
+                        }
                     } else {
                         let existing = try await vault.itemDetail(id: itemID)
                         guard isAsReviewed(existing, entry: entry, action: action), existing.canBeReplacedByImport else {
+                            remainingReplacements[itemID, default: 1] -= 1
+                            pendingRemovals[itemID]?.isWhole = false
                             result.changedDuringReview.append(entry.id)
                             progress(.finished(entryID: entry.id, .needsReview))
                             continue
@@ -291,9 +322,16 @@ final class CredentialImportApplier {
                         place = existing
                         replaced = existing
                     }
+                    replacementDraftUsed = received
                     item = try await create.execute(draft: Self.arranged(entry, draft: received, options: options, replacing: place,
                                                                          folderID: place.folderId))
                     result.replaced.append(entry.id)
+                    remainingReplacements[itemID, default: 1] -= 1
+                    if case .login(let savedLogin) = item.content {
+                        successorPasskeys[itemID, default: []].formUnion(savedLogin.passkeys.compactMap { pk in
+                            pk.credentialId.map { PasskeyIdentity(rpId: pk.rpId ?? "", credentialId: $0) }
+                        })
+                    }
                     // From here on another entry for the same item joins this one instead of
                     // replacing it again, whether or not the item is deleted yet.
                     if let replaced { replacedItems[itemID] = replaced }
@@ -334,17 +372,29 @@ final class CredentialImportApplier {
                     }
                     if archives { try await archive(item.id, generation: generation) }
                 }
-                if let replaced {
-                    // Kept unless everything of the new item arrived.
-                    let isWhole = result.attachmentFailures.count == problems.files && Self.holdsPasskeys(item, of: entry.replacementDrafts[replaced.id] ?? entry.draft)
-                    if pendingLinks.last?.itemID == item.id {
-                        // The new item is complete only with its links, which are written last.
+                if let targetID = activeReplaceTarget {
+                    let isWhole = result.attachmentFailures.count == problems.files
+                        && Self.holdsPasskeys(item, of: replacementDraftUsed ?? entry.draft)
+                    if let replaced {
                         result.replacedKept.append(replaced.name)
-                        pendingRemovals[item.id] = (replaced, isWhole, entry.id)
-                        continue
+                        var removal = PendingRemoval(old: replaced, primarySuccessorID: item.id, isWhole: isWhole, entryIDs: [entry.id])
+                        if pendingLinks.last?.itemID == item.id {
+                            removal.waitingForLinks.insert(item.id)
+                            entryRemovalTarget[item.id] = replaced.id
+                        }
+                        pendingRemovals[replaced.id] = removal
+                    } else if pendingRemovals[targetID] != nil {
+                        let wasWhole = pendingRemovals[targetID]?.isWhole == true
+                        pendingRemovals[targetID]?.isWhole = wasWhole && isWhole
+                        pendingRemovals[targetID]?.entryIDs.append(entry.id)
+                        if pendingLinks.last?.itemID == item.id {
+                            pendingRemovals[targetID]?.waitingForLinks.insert(item.id)
+                            entryRemovalTarget[item.id] = targetID
+                        }
+                    } else {
+                        progress(.finished(entryID: entry.id, problemCount == problems ? .done : .doneWithProblems))
                     }
-                    result.replacedKept.append(replaced.name)
-                    try await remove(replaced, successorID: item.id, isWhole: isWhole, configuration: options.fieldConfiguration, generation: generation)
+                    continue
                 }
                 progress(.finished(entryID: entry.id, problemCount == problems ? .done : .doneWithProblems))
             } catch is CancellationError {
@@ -352,10 +402,18 @@ final class CredentialImportApplier {
             } catch {
                 // A lock or loss of write access is not this item's fault: stop the run.
                 try await checkSession(generation)
+                if let targetID = activeReplaceTarget {
+                    pendingRemovals[targetID]?.isWhole = false
+                }
                 // Written before the error: it is imported, whatever step after it failed.
                 if isWritten(entry.id) {
-                    progress(.finished(entryID: entry.id, .doneWithProblems))
+                    if let targetID = activeReplaceTarget, pendingRemovals[targetID]?.entryIDs.contains(entry.id) != true {
+                        pendingRemovals[targetID]?.entryIDs.append(entry.id)
+                    } else if activeReplaceTarget == nil {
+                        progress(.finished(entryID: entry.id, .doneWithProblems))
+                    }
                 } else {
+                    if let targetID = activeReplaceTarget { remainingReplacements[targetID, default: 1] -= 1 }
                     result.failed.append(entry.id)
                     progress(.finished(entryID: entry.id, .failed))
                 }
@@ -366,16 +424,25 @@ final class CredentialImportApplier {
             for (itemID, origin) in pendingLinks {
                 try await checkSession(generation)
                 let isLinked = try await link(itemID, origin: origin, configuration: options.fieldConfiguration, generation: generation)
-                guard let removal = pendingRemovals[itemID] else { continue }
-                let kept = problemCount.kept
-                try await remove(removal.old, successorID: itemID, isWhole: removal.isWhole && isLinked,
-                                 configuration: options.fieldConfiguration, generation: generation)
-                pendingRemovals[itemID] = nil
-                progress(.finished(entryID: removal.entryID, isLinked && removal.isWhole && problemCount.kept < kept ? .done : .doneWithProblems))
+                guard let oldID = entryRemovalTarget[itemID], pendingRemovals[oldID] != nil else { continue }
+                pendingRemovals[oldID]?.waitingForLinks.remove(itemID)
+                if !isLinked { pendingRemovals[oldID]?.isWhole = false }
             }
+            for (oldID, removal) in pendingRemovals.sorted(by: { $0.key < $1.key }) {
+                try await checkSession(generation)
+                let canRemove = removal.isWhole && remainingReplacements[oldID, default: 0] == 0 && removal.waitingForLinks.isEmpty
+                let kept = problemCount.kept
+                try await remove(removal.old, successorID: removal.primarySuccessorID, isWhole: canRemove,
+                                 configuration: options.fieldConfiguration, generation: generation)
+                let outcome: CredentialImportOutcome = canRemove && problemCount.kept < kept ? .done : .doneWithProblems
+                for entryID in removal.entryIDs { progress(.finished(entryID: entryID, outcome)) }
+            }
+            pendingRemovals.removeAll()
         } catch {
             // Imported, but the items they replace are still there.
-            for removal in pendingRemovals.values { progress(.finished(entryID: removal.entryID, .doneWithProblems)) }
+            for removal in pendingRemovals.values {
+                for entryID in removal.entryIDs { progress(.finished(entryID: entryID, .doneWithProblems)) }
+            }
             throw error
         }
         result.itemIDs = result.itemIDs.mapValues(current)
@@ -689,8 +756,9 @@ final class CredentialImportApplier {
             draft.reprompt = max(draft.reprompt, existing.reprompt)
         }
         if existing != nil || !options.tagsAsFolder, !entry.origin.tags.isEmpty {
-            draft.metadataFields.append(DraftCustomField(CustomField(name: "Tags", value: entry.origin.tags.joined(separator: ", "),
-                                                                     type: .text, linkedId: nil)))
+            let currentFields = draft.metadataFields.map(\.customField)
+            let merged = ItemTags.setting(ItemTags.tags(in: currentFields) + entry.origin.tags, in: currentFields)
+            draft.metadataFields = DraftCustomField.rebuilding(merged, preserving: draft.metadataFields)
         }
         return draft
     }
