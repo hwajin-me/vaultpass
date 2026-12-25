@@ -1244,9 +1244,8 @@
     // The kind of item, for "type" icons: a login.
     const LOGIN_GLYPH = '<svg viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/>'
         + '<path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
-    const ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round">'
-        + '<path d="M4.3 2.1H11L14 5.3V11.6A2.3 2.3 0 0 1 11.7 13.9H4.3A2.3 2.3 0 0 1 2 11.6V4.4A2.3 2.3 0 0 1 4.3 2.1Z"/>'
-        + '<circle cx="8" cy="7.2" r="2"/><path d="M8 9.2V11.2"/></svg>';
+    const ICON = '<svg viewBox="112 110 800 800" aria-hidden="true" fill="currentColor">'
+        + '<path fill-rule="evenodd" opacity="0.55" d="M 585 516 A 178 178 0 1 1 689 516 V 566 H 731 Q 746 566 746 581 V 643 Q 746 658 731 658 H 689 V 802 A 52 52 0 0 1 585 802 Z M 584 287 a 53 53 0 1 0 106 0 a 53 53 0 1 0 -106 0 Z"/><path fill-rule="evenodd" opacity="1" d="M 335 516 A 178 178 0 1 1 439 516 V 566 H 481 Q 496 566 496 581 V 643 Q 496 658 481 658 H 439 V 742 A 52 52 0 0 1 335 742 Z M 334 287 a 53 53 0 1 0 106 0 a 53 53 0 1 0 -106 0 Z"/></svg>';
 
     let inlineState = 'unknown';   // 'unknown' | 'asking' | 'on' | 'off': the user's setting, asked once.
     // How the icon and list look, from VaultPass's settings in the `state` answer.
@@ -1585,6 +1584,16 @@
             if (answer.status === 'off') { inlineState = 'off'; inlineHide(); return; }
             inlineReset();
             inlineListing = typeof answer.listing === 'number' ? answer.listing : null;
+            // A change notification may precede the app's first usable listing.
+            // Retry only the same focused field. Never repeat an unlock or a fill.
+            if (unlocking && pendingUnlock) {
+                pendingUnlock.listing = false;
+                if (answer.status === 'locked' && retryUnlockList(pendingUnlock)) {
+                    inlineNote('Waiting for VaultPass…');
+                    return;
+                }
+                pendingUnlock = null;
+            }
             if (answer.status === 'locked') {
                 inlineRow('Unlock VaultPass', 'Use Touch ID or open VaultPass', {action: 'unlock'});
             } else {
@@ -1679,10 +1688,19 @@
     // A Touch ID sheet may never take window focus. A vault signal and a return
     // from the app both recheck the original field, never a newly focused one.
     let pendingUnlock = null;
+    function retryUnlockList(request) {
+        if (request !== pendingUnlock || Date.now() >= request.until || request.attempts >= 12) return false;
+        clearTimeout(request.timer);
+        const delay = Math.min(3000, 400 * 2 ** request.attempts++);
+        request.timer = setTimeout(() => refreshAfterUnlock(request), delay);
+        return true;
+    }
     function refreshAfterUnlock(request) {
         if (request !== pendingUnlock || !request || Date.now() >= request.until) return;
         if (request.field !== inlineField || !inlineField.isConnected || focusedNow() !== inlineField) return;
-        if (request.changed) pendingUnlock = null;
+        clearTimeout(request.timer);
+        if (request.listing) return;
+        request.listing = true;
         inlineOpen(false, true);
     }
     window.addEventListener('focus', () => refreshAfterUnlock(pendingUnlock));
@@ -1698,11 +1716,12 @@
         if (act.action === 'unlock' || act.action === 'popover') {
             inlineClose();
             if (act.action === 'popover') { inlineAsk(act, () => {}); return; }
-            const request = pendingUnlock = {field: inlineField, until: Date.now() + 60000};
+            const request = pendingUnlock = {field: inlineField, until: Date.now() + 60000, attempts: 0};
+            // No focus change is guaranteed when Touch ID finishes.
+            request.timer = setTimeout(() => refreshAfterUnlock(request), 1200);
             inlineAsk(act, answer => {
                 if (pendingUnlock !== request) return;
                 if (!['ok', 'changed'].includes(answer.status)) { pendingUnlock = null; return; }
-                request.changed = true;
                 refreshAfterUnlock(request);
             });
             return;
@@ -1736,6 +1755,11 @@
             }
             if (answer.status === 'ok') { inlineClose(); return; }
             inlineReset();
+            if (answer.status === 'locked') {
+                inlineRow('Unlock VaultPass', 'Your vault locked before filling', {action: 'unlock'});
+                inlineSelect(0, inlineUI.root.activeElement !== null);
+                return;
+            }
             inlineNote(typeof answer.text === 'string' ? answer.text : 'VaultPass could not fill this page.');
         });
     }

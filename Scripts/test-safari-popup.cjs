@@ -93,3 +93,18 @@ assert.deepEqual(names(), []);
 assert.equal(nodes.search.value, '');
 assert.equal(vm.runInContext('scanned', context), 0);
 console.log('PASS pagination, prefix, replacement, off-site search and lock');
+
+(async () => {
+    context.current = async () => ({tab: 1, url: 'https://example.com/'});
+    context.native = async () => ({status: 'unlocked', items: [rows[0]]});
+    const opening = nodes.unlock.events.click();
+    assert.equal(document.body.dataset.state, 'loading', 'hide the biometric button during verification');
+    await opening;
+    assert.equal(document.body.dataset.state, 'unlocked');
+    assert.deepEqual(names(), ['Demo 0']);
+    context.show({status: 'locked'});
+    context.native = async () => ({status: 'locked'});
+    await nodes.unlock.events.click();
+    assert.equal(document.body.dataset.state, 'locked');
+    console.log('PASS Safari biometric progress, success and cancellation');
+})().catch(error => { console.error(error); process.exitCode = 1; });

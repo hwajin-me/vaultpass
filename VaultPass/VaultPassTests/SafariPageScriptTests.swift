@@ -606,6 +606,20 @@ final class SafariPageScriptTests: XCTestCase {
         XCTAssertFalse(sent.contains("fill"))
     }
 
+    func testInlineUnlockRetriesAnEarlyLockedReplyWithoutFilling() async throws {
+        try await requestInlineUnlock()
+        try await answerInline("{status: 'changed'}")
+        try await answerInline("{status: 'locked'}")
+        for _ in 0..<40 {
+            if try await inlineActions().filter({ $0 == "list" }).count >= 3 { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let sent = try await inlineActions()
+        XCTAssertEqual(Array(sent.suffix(3)), ["unlock", "list", "list"])
+        XCTAssertEqual(sent.filter { $0 == "unlock" }.count, 1)
+        XCTAssertFalse(sent.contains("fill"))
+    }
+
     func testInlineUnlockDoesNotReopenOnAnotherField() async throws {
         try await requestInlineUnlock()
         try await focus("p")

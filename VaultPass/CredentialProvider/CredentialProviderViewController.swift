@@ -455,7 +455,9 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             }
         }
         #endif
-        let controller = PickerHost(rootView: CredentialPickerView(model: model, confirmation: confirmation, create: registering ? { [weak self] in
+        let controller = PickerHost(rootView: CredentialPickerView(model: model, confirmation: confirmation, isCurrent: { [weak self] in
+            self?.requestToken == token
+        }, create: registering ? { [weak self] in
             Task { @MainActor in
                 guard let self, self.requestToken == token else { return }
                 await self.finishPasskey(record: nil)
@@ -800,6 +802,7 @@ private struct PasswordConfirmation {
 fileprivate struct CredentialPickerView: View {
     @Bindable var model: CredentialPickerModel
     let confirmation: PasswordConfirmation?
+    let isCurrent: () -> Bool
     @FocusState private var passwordFocused: Bool
     @FocusState private var searchFocused: Bool
     @State private var showsPassword = false
@@ -822,9 +825,11 @@ fileprivate struct CredentialPickerView: View {
         default: "Touch ID"
         }
     }
-    private func unlock(biometric: Bool, automatic: Bool = false) {
+    private func unlock(biometric: Bool) {
         Task {
-            await model.unlock(biometric: biometric, automatic: automatic)
+            guard isCurrent(), !model.busy else { return }
+            await model.unlock(biometric: biometric)
+            guard isCurrent(), !Task.isCancelled else { return }
             if model.unlocked { unlocked() }
             // Dismissed or failed: the master password is offered next to it.
             else if biometric { showsPassword = true }
@@ -999,7 +1004,7 @@ fileprivate struct CredentialPickerView: View {
         #endif
         // Settings > Appearance as published by the app; one picker per request.
         .sharedInterfaceAppearance(reloadingOn: 0)
-        .onDisappear { model.clear() }
+        .onDisappear { if isCurrent() { model.clear() } }
     }
 
     @ViewBuilder private func emptyLogins(_ title: String, icon: String, message: String) -> some View {
@@ -1116,66 +1121,70 @@ fileprivate struct CredentialPickerView: View {
     /// only on request, after that prompt was dismissed or failed, or without biometrics.
     private var unlockPanel: some View {
         VStack(spacing: verificationGap) {
-            #if os(macOS)
-            HStack(spacing: Spacing.itemRowGap) {
-                VaultPassExtensionIcon().frame(width: Spacing.itemRowIconSize, height: Spacing.itemRowIconSize)
-                Text("Verify for AutoFill").font(Typography.sectionHeader)
-            }
-            #else
-            Image(systemName: biometricsAvailable ? Self.biometrySymbol : "lock.fill")
-                .font(Typography.screenIcon)
-                .foregroundStyle(.tint)
-                .accessibilityHidden(true)
-            #endif
-            VStack(spacing: Spacing.authHeaderGap) {
-                #if os(iOS)
-                Text("Verify for AutoFill").font(Typography.screenHeading)
-                #endif
-                Text(biometricsAvailable && !showsPassword
-                     ? "Confirm with \(biometryName) to see your logins."
-                     : "Enter your master password to see your logins.")
-                    .font(Typography.screenBody)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            if !model.silentKinds.isEmpty {
-                Text("AutoFill can ask for verification even when VaultPass is unlocked.")
-                    .font(Typography.listSubtitle).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            if showsPassword || !biometricsAvailable {
-                SecureField("Master password", text: $model.password)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("Master password")
-                    .focused($passwordFocused)
-                    .disabled(model.busy)
-                    .onSubmit { unlock(biometric: false) }
-                    .onAppear { passwordFocused = true }
-                Button { unlock(biometric: false) } label: {
-                    Text("Continue").frame(maxWidth: .infinity)
+            if model.busy {
+                ProgressView("Opening your vault…")
+                    .accessibilityLabel("Opening your vault")
+            } else {
+                #if os(macOS)
+                HStack(spacing: Spacing.itemRowGap) {
+                    VaultPassExtensionIcon().frame(width: Spacing.itemRowIconSize, height: Spacing.itemRowIconSize)
+                    Text("Verify for AutoFill").font(Typography.sectionHeader)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .keyboardShortcut(.defaultAction)
-                .disabled(model.busy || model.password.isEmpty)
-                if biometricsAvailable {
-                    Button("Use \(biometryName)") { unlock(biometric: true) }
+                #else
+                Image(systemName: biometricsAvailable ? Self.biometrySymbol : "lock.fill")
+                    .font(Typography.screenIcon)
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+                #endif
+                VStack(spacing: Spacing.authHeaderGap) {
+                    #if os(iOS)
+                    Text("Verify for AutoFill").font(Typography.screenHeading)
+                    #endif
+                    Text(biometricsAvailable && !showsPassword
+                         ? "Confirm with \(biometryName) to see your logins."
+                         : "Enter your master password to see your logins.")
+                        .font(Typography.screenBody)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                if !model.silentKinds.isEmpty {
+                    Text("AutoFill can ask for verification even when VaultPass is unlocked.")
+                        .font(Typography.listSubtitle).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                if showsPassword || !biometricsAvailable {
+                    SecureField("Master password", text: $model.password)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Master password")
+                        .focused($passwordFocused)
+                        .disabled(model.busy)
+                        .onSubmit { unlock(biometric: false) }
+                        .onAppear { passwordFocused = true }
+                    Button { unlock(biometric: false) } label: {
+                        Text("Continue").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.busy || model.password.isEmpty)
+                    if biometricsAvailable {
+                        Button("Use \(biometryName)") { unlock(biometric: true) }
+                            .buttonStyle(.borderless)
+                            .disabled(model.busy)
+                    }
+                } else {
+                    Button { unlock(biometric: true) } label: {
+                        Label("Verify with \(biometryName)", systemImage: Self.biometrySymbol).frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.busy)
+                    Button("Use Master Password") { showsPassword = true }
                         .buttonStyle(.borderless)
                         .disabled(model.busy)
                 }
-            } else {
-                Button { unlock(biometric: true) } label: {
-                    Label("Verify with \(biometryName)", systemImage: Self.biometrySymbol).frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .keyboardShortcut(.defaultAction)
-                .disabled(model.busy)
-                Button("Use Master Password") { showsPassword = true }
-                    .buttonStyle(.borderless)
-                    .disabled(model.busy)
             }
-            if model.busy { ProgressView().controlSize(.small) }
             if let error = model.error { PickerNotice(message: error) }
         }
         .frame(width: Spacing.authContentWidth)
@@ -1184,12 +1193,17 @@ fileprivate struct CredentialPickerView: View {
         // Asked for at once, as the system's own AutoFill does; dismissing it leaves the
         // password, never an error (`automatic`).
         .task {
-            guard !model.busy else { return }
+            guard isCurrent(), !model.busy, !model.unlocked else { return }
             // "Fill without verification" first: while VaultPass is unlocked and the user allowed
             // this kind, nothing is asked at all.
-            if await model.unlockWithoutVerification() { return unlocked() }
-            guard biometricsAvailable, !model.busy else { return }
-            unlock(biometric: true, automatic: true)
+            let granted = await model.unlockWithoutVerification()
+            guard !Task.isCancelled, isCurrent() else { return }
+            if granted { return unlocked() }
+            guard biometricsAvailable, !model.busy, !showsPassword else { return }
+            await model.unlock(biometric: true, automatic: true)
+            guard !Task.isCancelled, isCurrent() else { return }
+            if model.unlocked { unlocked() }
+            else { showsPassword = true }
         }
     }
 

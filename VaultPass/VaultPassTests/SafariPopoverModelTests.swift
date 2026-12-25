@@ -653,7 +653,10 @@ final class SafariPopoverModelTests: XCTestCase {
         app.delay = .milliseconds(50)
         let unlocking = Task { await model.requestUnlock() }
         for _ in 0..<100 where app.requests("requestUnlock").isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertTrue(model.waitingForUnlock)
+        await model.requestUnlock()
         model.close()
+        XCTAssertFalse(model.waitingForUnlock)
         await unlocking.value
         XCTAssertEqual(opened, 0)
         XCTAssertEqual(app.actions, ["summaries", "requestUnlock"])
@@ -812,6 +815,24 @@ final class SafariPopoverModelTests: XCTestCase {
         XCTAssertEqual(model.passkeyRows.map(\.id), ["b"])
         XCTAssertEqual(model.rows.map(\.id), ["a", "b"], "Both stay in the list for their passwords")
         XCTAssertTrue(page.fills.isEmpty)
+    }
+
+    func testVaultChangeWhileClosedInvalidatesPreviousUnlockPrompt() async {
+        app = FakeApp()
+        app.statuses = ["summaries": ["locked"]]
+        let model = makeModel()
+        await model.open()
+        XCTAssertEqual(model.phase, .locked)
+        model.close()
+        model.vaultChanged()
+        app.hangs = true
+        let opening = Task { await model.open() }
+        for _ in 0..<100 where app.actions.count < 2 { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertGreaterThanOrEqual(app.actions.count, 2)
+        XCTAssertEqual(model.phase, .loading)
+        XCTAssertTrue(model.rows.isEmpty)
+        model.close()
+        await opening.value
     }
 
     func testALockedStateShowsAtOnceWhenReopened() async {

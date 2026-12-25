@@ -213,6 +213,12 @@ async function run(action, item) {
     const epoch = lockEpoch;
     // Lock supersedes the previous operation, even if its native reply is still pending.
     working = true;
+    if (action === 'unlock') {
+        // The native prompt can close before the extension finishes listing.
+        // Keep the unlock action hidden until this request resolves.
+        document.body.dataset.state = 'loading';
+        status('');
+    }
     try {
         if (action === 'lock') {
             // Lock never depends on the page: send it without a tab so it works on any page.

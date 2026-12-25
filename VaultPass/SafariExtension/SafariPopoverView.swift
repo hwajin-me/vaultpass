@@ -142,12 +142,21 @@ struct SafariPopoverView: View {
             }
         case .locked:
             VStack(alignment: .leading, spacing: Spacing.itemRowGap) {
-                message("Unlock to see logins for this site.", systemImage: "lock.fill")
-                HStack {
-                    Button("Unlock VaultPass") { model.perform { await $0.requestUnlock() } }
-                        .modifier(FloatingActionStyle(prominent: true))
-                        .keyboardShortcut(.defaultAction)
-                    Button("Open App") { model.openVaultPass() }
+                if model.waitingForUnlock {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("Waiting for VaultPass…")
+                        Spacer()
+                        Button("Open App") { model.openVaultPass() }
+                    }
+                } else {
+                    message("Unlock to see logins for this site.", systemImage: "lock.fill")
+                    HStack {
+                        Button("Unlock VaultPass") { model.perform { await $0.requestUnlock() } }
+                            .modifier(FloatingActionStyle(prominent: true))
+                            .keyboardShortcut(.defaultAction)
+                        Button("Open App") { model.openVaultPass() }
+                    }
                 }
             }
         case .busy:

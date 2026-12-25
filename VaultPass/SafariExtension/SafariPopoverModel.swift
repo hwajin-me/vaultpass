@@ -145,7 +145,17 @@ final class SafariPopoverModel {
         var title: String? = nil
     }
 
-    private(set) var phase: Phase = .loading
+    private(set) var phase: Phase = .loading {
+        didSet { if phase == .ready { endUnlockWait() } }
+    }
+    private(set) var waitingForUnlock = false
+    @ObservationIgnored private var unlockWait: Task<Void, Never>?
+
+    private func endUnlockWait() {
+        unlockWait?.cancel()
+        unlockWait = nil
+        waitingForUnlock = false
+    }
     private(set) var origin: String?
     private(set) var isPrivate = false
     var kind: SafariFillKind = .login
@@ -326,6 +336,7 @@ final class SafariPopoverModel {
 
     /// Ends every flow of this session: a late reply, a waiting question, the retry loop.
     private func endFlows() {
+        endUnlockWait()
         session &+= 1
         answer(nil)
         for task in tasks.values { task.cancel() }
@@ -357,6 +368,7 @@ final class SafariPopoverModel {
     }
 
     private func reset() {
+        endUnlockWait()
         session &+= 1
         busy = false
         retry?.cancel(); retry = nil; retryUntil = nil
@@ -661,6 +673,8 @@ final class SafariPopoverModel {
     /// popover drops everything it shows, ends its flows (late replies are ignored) and lists
     /// again against the current session, which shows "locked" when VaultPass is locked.
     func vaultChanged() {
+        // A closed popover must not replay its old lock prompt after authentication.
+        lastPhase = .loading
         remembered.removeAll()
         // The in-page list's names and usernames do not outlive a lock or account switch; a
         // newer listing number also voids any choice the page still sends for the old one.
@@ -1751,7 +1765,7 @@ final class SafariPopoverModel {
         let now = ContinuousClock.now
         if retryUntil == nil { retryUntil = now + dependencies.retryLimit }
         guard let until = retryUntil, now < until else { retryUntil = nil; return }
-        let interval = dependencies.retryInterval
+        let interval = waitingForUnlock ? min(dependencies.retryInterval, .milliseconds(600)) : dependencies.retryInterval
         retry?.cancel()
         retry = Task { [weak self] in
             do { try await Task.sleep(for: interval) } catch { return }   // Cancelled: closed or refreshed.
@@ -1768,7 +1782,12 @@ final class SafariPopoverModel {
     }
 
     func requestUnlock() async {
-        guard isShown, phase == .locked else { return }
+        guard isShown, phase == .locked, !waitingForUnlock else { return }
+        waitingForUnlock = true
+        unlockWait = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(12)) } catch { return }
+            self?.endUnlockWait()
+        }
         let current = session
         let status = await unlockStatus()
         guard !Task.isCancelled, current == session, isShown, phase == .locked else { return }
