@@ -22,7 +22,9 @@ struct SSHKeyDetailView: View {
         ForEach(parts ?? DetailLayout.parts(for: .sshKey, in: ItemArrangement.shared.orders), id: \.self) { part in
             switch part {
             case .main:
-                ItemDetailSection("Key") {
+                ItemDetailSection("Key", headerActions: {
+                    KeyFileExportMenu(source: .sshKey(sshKey), itemName: item.name)
+                }) {
                         ForEach(DetailLayout.fields(for: .sshKey, in: .main, orders: ItemArrangement.shared.orders), id: \.self) { field in
                             switch field {
                             case "Public Key":
@@ -66,6 +68,7 @@ struct SSHKeyDetailView: View {
                             }
                         }
                 }
+                SSHConfigDetailSection(config: SSHHostConfig(customFields: sshKey.customFields), item: item, onCopy: onCopy)
             case .notes:
                 if let notes = sshKey.notes, !notes.isEmpty {
                     ItemDetailSection("Notes") {
@@ -74,7 +77,8 @@ struct SSHKeyDetailView: View {
                 }
             case .custom:
                 // Ungrouped fields, then one section per custom field section.
-                CustomFieldGroupSections(fields: sshKey.customFields, itemId: item.id, content: item.content, onCopy: onCopy)
+                CustomFieldGroupSections(fields: sshKey.customFields, itemId: item.id, content: item.content,
+                                         hiding: SSHConfigDetailSection.shownFieldIndices(in: sshKey.customFields), onCopy: onCopy)
             default: EmptyView()
             }
         }

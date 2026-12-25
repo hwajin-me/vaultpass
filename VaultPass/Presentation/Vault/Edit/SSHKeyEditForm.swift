@@ -23,13 +23,18 @@ struct SSHKeyEditForm: View {
 
                     // Key fingerprint is server-derived; shown for reference only.
                     readOnlyFingerprintRow
+
+                    SSHKeyFileImportRow(draft: $draft)
                 }
+
+                SSHConfigEditSection(fields: $draft.customFields)
 
                 Section("Notes") {
                     OptionalEditFieldRow(label: "Notes", value: $draft.notes)
                 }
 
-                CustomFieldsEditSection(fields: $draft.customFields)
+                CustomFieldsEditSection(fields: $draft.customFields,
+                                        managedElsewhere: SSHHostConfig.indices(in: draft.customFields.map(\.customField)))
             }
         }
 

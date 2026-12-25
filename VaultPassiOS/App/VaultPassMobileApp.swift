@@ -47,6 +47,7 @@ struct VaultPassMobileApp: App {
                 .environment(\.oneTimeCodeGenerator, container.generateTOTPCodeUseCase)
                 .environment(\.randomnessProvider, CryptographicRandomnessProvider())
                 .environment(\.usernameGeneration, container.usernameGeneration)
+                .environment(\.keyFiles, KeyFileConverter())
                 .environment(\.loginLinkOpener, LoginLinkOpener())
                 .environment(\.passkeySetup, PasskeySetupOpener())
                 .environment(\.itemFaviconLoader, container.faviconLoader)

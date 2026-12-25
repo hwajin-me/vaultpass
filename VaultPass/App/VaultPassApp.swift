@@ -102,6 +102,7 @@ struct VaultPassApp: App {
                 .environment(\.oneTimeCodeGenerator, container.generateTOTPCodeUseCase)
                 .environment(\.randomnessProvider, CryptographicRandomnessProvider())
                 .environment(\.usernameGeneration, container.usernameGeneration)
+                .environment(\.keyFiles, KeyFileConverter())
                 .environment(\.loginLinkOpener, LoginLinkOpener())
                 .environment(\.passkeySetup, PasskeySetupOpener())
                 .environment(\.itemFaviconLoader, container.faviconLoader)
@@ -207,6 +208,7 @@ struct VaultPassApp: App {
                 .environment(rootVM.accountSwitcher)
                 .environment(container.vaultContextsSettings)
                 .environment(\.usernameGeneration, container.usernameGeneration)
+                .environment(\.keyFiles, KeyFileConverter())
                 .preferredColorScheme(container.settingsSyncViewModel.colorScheme)
                 .vaultpassWindowChrome()
             #else
@@ -222,6 +224,7 @@ struct VaultPassApp: App {
                 .environment(rootVM.accountSwitcher)
                 .environment(container.vaultContextsSettings)
                 .environment(\.usernameGeneration, container.usernameGeneration)
+                .environment(\.keyFiles, KeyFileConverter())
                 .preferredColorScheme(container.settingsSyncViewModel.colorScheme)
                 .vaultpassWindowChrome()
             #endif

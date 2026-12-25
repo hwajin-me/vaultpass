@@ -11,9 +11,11 @@ import Foundation
 /// - Specs: OpenSSH `PROTOCOL.key` (openssh-key-v1), RFC 4251 §5 (string, uint32, mpint),
 ///   RFC 8709 §4 (ssh-ed25519), RFC 5656 §3.1 (ecdsa-sha2-nistp*), RFC 8410 §7 (Ed25519 in
 ///   PKCS#8), RFC 5208 §5 / RFC 5915 (EC keys in PKCS#8, produced by CryptoKit).
-/// - Intentionally NOT supported (callers report these as not converted): RSA and DSA keys,
-///   containers protected by a passphrase (cipher other than "none"), and security-key types
-///   (`sk-*`), because each needs code this project has not vetted.
+/// - RSA goes one way, PKCS#1 to OpenSSH (`importedRSA`). The way back needs d mod (p-1) and
+///   d mod (q-1), which no Apple framework computes, and this project writes no RSA arithmetic.
+/// - Intentionally NOT supported (callers report these as not converted): DSA keys, containers
+///   protected by a passphrase (cipher other than "none"), and security-key types (`sk-*`),
+///   because each needs code this project has not vetted.
 nonisolated enum OpenSSHKeyCodec {
     nonisolated struct Exportable: Equatable {
         /// SSH key type name, for example `ssh-ed25519`.
@@ -51,33 +53,31 @@ nonisolated enum OpenSSHKeyCodec {
     // MARK: - OpenSSH → PKCS#8
 
     static func exportable(privateKey text: String) -> Exportable? {
-        guard let begin = text.range(of: pemBegin),
-              let end = text.range(of: pemEnd, range: begin.upperBound..<text.endIndex) else { return nil }
-        let body = String(text[begin.upperBound..<end.lowerBound].filter { !$0.isWhitespace })
-        guard let decoded = Data(base64Encoded: body) else { return nil }
-        var outer = Reader([UInt8](decoded))
+        guard var outer = reader(text) else { return nil }
         defer { outer.wipe() }
         guard outer.bytes(magic.count) == magic,
               outer.text() == "none", outer.text() == "none", outer.data()?.isEmpty == true,
-              outer.uint32() == 1, outer.data() != nil, let privateBlock = outer.data() else { return nil }
+              outer.uint32() == 1, let publicBlob = outer.data(), let privateBlock = outer.data() else { return nil }
         var inner = Reader(privateBlock)
         defer { inner.wipe() }
         guard let check = inner.uint32(), inner.uint32() == check, let type = inner.text() else { return nil }
         if type == "ssh-ed25519" {
             guard let publicKey = inner.data(), publicKey.count == 32,
                   let secret = inner.data(), secret.count == 64, Array(secret.suffix(32)) == publicKey,
-                  let comment = inner.text(),
+                  let comment = inner.text(), inner.isAtPadding,
                   let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: Data(secret.prefix(32))),
-                  Array(key.publicKey.rawRepresentation) == publicKey else { return nil }
+                  Array(key.publicKey.rawRepresentation) == publicKey,
+                  publicBlob == string(type) + string(publicKey) else { return nil }
             var pkcs8 = Data(ed25519PKCS8Prefix)
             pkcs8.append(key.rawRepresentation)
             return Exportable(keyType: type, pkcs8: pkcs8, comment: comment.isEmpty ? nil : comment)
         }
         guard let curve = Curve.allCases.first(where: { $0.keyType == type }),
               inner.text() == curve.rawValue, let point = inner.data(), let scalar = inner.mpint(),
-              scalar.count <= curve.scalarLength, let comment = inner.text() else { return nil }
+              scalar.count <= curve.scalarLength, let comment = inner.text(), inner.isAtPadding else { return nil }
         let padded = Data(repeating: 0, count: curve.scalarLength - scalar.count) + Data(scalar)
-        guard let key = ecKey(curve, raw: padded), key.point == Data(point) else { return nil }
+        guard let key = ecKey(curve, raw: padded), key.point == Data(point),
+              publicBlob == string(type) + string(curve.rawValue) + string(point) else { return nil }
         return Exportable(keyType: type, pkcs8: key.der, comment: comment.isEmpty ? nil : comment)
     }
 
@@ -101,10 +101,62 @@ nonisolated enum OpenSSHKeyCodec {
         } else {
             return nil
         }
+        defer { privateFields.resetAll() }
+        return container(keyType: keyType, publicBlob: publicBlob, privateFields: privateFields, comment: comment)
+    }
+
+    /// An RSA key from its PKCS#1 integers (RFC 8017 §A.1.2), big-endian. OpenSSH stores
+    /// n, e, d, iqmp, p, q; the caller has already checked the key with Security.framework.
+    static func importedRSA(n: [UInt8], e: [UInt8], d: [UInt8], p: [UInt8], q: [UInt8], iqmp: [UInt8]) -> Imported {
+        let type = "ssh-rsa"
+        var fields = string(type) + mpint(n) + mpint(e) + mpint(d) + mpint(iqmp) + mpint(p) + mpint(q)
+        defer { fields.resetAll() }
+        return container(keyType: type, publicBlob: string(type) + mpint(e) + mpint(n), privateFields: fields, comment: "")
+    }
+
+    nonisolated enum Inspection: Equatable {
+        case encrypted
+        /// An unencrypted RSA container and its authorized_keys line.
+        case rsa(publicKey: String)
+    }
+
+    /// Recognizes the containers `exportable` does not convert. For RSA only the framing and the
+    /// agreement of the public and private modulus are checked, not the factors: Security.framework
+    /// cannot load the key without the CRT exponents OpenSSH leaves out.
+    static func inspect(privateKey text: String) -> Inspection? {
+        guard var outer = reader(text) else { return nil }
+        defer { outer.wipe() }
+        guard outer.bytes(magic.count) == magic, let cipher = outer.text(), outer.text() != nil, outer.data() != nil,
+              outer.uint32() == 1, let publicBlob = outer.data(), let privateBlock = outer.data() else { return nil }
+        guard cipher == "none" else { return .encrypted }
+        var publicReader = Reader(publicBlob)
+        var inner = Reader(privateBlock)
+        defer { inner.wipe() }
+        guard publicReader.text() == "ssh-rsa", let e = publicReader.mpint(), let n = publicReader.mpint(),
+              let check = inner.uint32(), inner.uint32() == check, inner.text() == "ssh-rsa",
+              inner.mpint() == n, inner.mpint() == e, n.count >= 128,
+              (0..<4).allSatisfy({ _ in inner.mpint()?.isEmpty == false }), let comment = inner.text(), inner.isAtPadding else { return nil }
+        return .rsa(publicKey: authorizedKey("ssh-rsa", publicBlob, comment: comment))
+    }
+
+    // MARK: - Container
+
+    private static func reader(_ text: String) -> Reader? {
+        guard let begin = text.range(of: pemBegin),
+              let end = text.range(of: pemEnd, range: begin.upperBound..<text.endIndex),
+              let decoded = Data(base64Encoded: String(text[begin.upperBound..<end.lowerBound].filter { !$0.isWhitespace }))
+        else { return nil }
+        return Reader([UInt8](decoded))
+    }
+
+    private static func authorizedKey(_ type: String, _ blob: [UInt8], comment: String) -> String {
+        type + " " + Data(blob).base64EncodedString() + (comment.isEmpty ? "" : " " + comment)
+    }
+
+    private static func container(keyType: String, publicBlob: [UInt8], privateFields: [UInt8], comment: String) -> Imported {
         // An unencrypted container still carries a check value; OpenSSH writes a random one.
         let check = UInt32.random(in: .min ... .max)
         var block = uint32(check) + uint32(check) + privateFields + string(comment)
-        privateFields.resetAll()
         var pad: UInt8 = 1
         while block.count % 8 != 0 { block.append(pad); pad += 1 }
         var container = magic + string("none") + string("none") + string([UInt8]()) + uint32(1)
@@ -118,8 +170,7 @@ nonisolated enum OpenSSHKeyCodec {
             return String(encoded[start..<stop])
         }
         let privateText = ([pemBegin] + lines + [pemEnd]).joined(separator: "\n") + "\n"
-        let publicText = keyType + " " + Data(publicBlob).base64EncodedString() + (comment.isEmpty ? "" : " " + comment)
-        return Imported(privateKey: privateText, publicKey: publicText)
+        return Imported(privateKey: privateText, publicKey: authorizedKey(keyType, publicBlob, comment: comment))
     }
 
     // MARK: - CryptoKit bridges
@@ -198,6 +249,13 @@ nonisolated enum OpenSSHKeyCodec {
             guard let raw = data() else { return nil }
             if let first = raw.first, first & 0x80 != 0 { return nil }
             return Array(raw.drop(while: { $0 == 0 }))
+        }
+
+        /// What follows the comment must be the padding 1, 2, 3… (`PROTOCOL.key`); ssh checks it.
+        var isAtPadding: Bool {
+            // ssh also requires the whole section to fill its 8-byte blocks (cipher "none").
+            buffer.count % 8 == 0
+                && buffer.dropFirst(offset).enumerated().allSatisfy { Int($0.element) == ($0.offset + 1) & 0xff }
         }
 
         mutating func wipe() { buffer.resetAll() }

@@ -270,6 +270,9 @@ enum ControlMetrics {
     /// Main window minimum: sidebar, list and a readable detail pane side by side.
     static var mainWindowMinWidth: CGFloat { InterfaceAppearance.points(900) }
     static var mainWindowMinHeight: CGFloat { InterfaceAppearance.points(560) }
+    /// Key export sheet: a warning, one password field and an error line without scrolling.
+    static var keyExportSheetWidth: CGFloat { InterfaceAppearance.points(420) }
+    static var keyExportSheetHeight: CGFloat { InterfaceAppearance.points(230) }
     /// Widest the detail pane's content grows: on a wide window, row actions (copy, open) stay
     /// near their values instead of drifting to the far edge.
     static var detailContentMax: CGFloat { InterfaceAppearance.points(720) }

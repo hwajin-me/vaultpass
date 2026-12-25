@@ -179,6 +179,58 @@ final class VaultJourneyTests: XCTestCase {
         expect(demo, "Return to sign in")
     }
 
+    func testSSHKeyConfigBuildsAHostEntry() {
+        launch("--ui-testing")
+        let demo = app.buttons["login.demo"].firstMatch
+        expect(demo, "Demo entry")
+        demo.tap()
+        app.tabBars.buttons["Items"].tap()
+        let create = app.buttons["create.button.newItem"].firstMatch
+        expect(create, "New demo item")
+        create.tap()
+        let kind = app.buttons["SSH Key"].firstMatch
+        expect(kind, "SSH Key choice")
+        kind.tap()
+        let name = app.textFields["Name"].firstMatch
+        expect(name, "Key name")
+        name.tap()
+        name.typeText("Prod Server")
+        expect(app.buttons["Import Key File…"].firstMatch, "Key file import")
+        for (label, value) in [("Host", "prod"), ("HostName", "10.0.0.5"), ("User", "deploy")] {
+            let field = app.textFields[label].firstMatch
+            for _ in 0..<4 where !field.isHittable { app.swipeUp(velocity: .slow) }
+            expect(field, label)
+            field.tap()
+            field.typeText(value)
+        }
+        shoot("ssh-editor")
+        // A fixed throwaway Ed25519 key (32 bytes of 0x01), on one line because the field is.
+        let key = app.secureTextFields.matching(NSPredicate(format: "label BEGINSWITH %@", "Private Key")).firstMatch
+        for _ in 0..<4 where !key.isHittable { app.swipeDown(velocity: .slow) }
+        expect(key, "Private Key")
+        key.tap()
+        key.typeText("-----BEGIN PRIVATE KEY-----MC4CAQAwBQYDK2VwBCIEIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB-----END PRIVATE KEY-----")
+        app.buttons["Save"].firstMatch.tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 10), "The editor closes after saving")
+        searchDemo("Prod Server")
+        app.staticTexts["Prod Server"].firstMatch.tap()
+        let entry = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "~/.ssh/prod-server", "~/.ssh/prod-server")).firstMatch
+        expect(entry, "Host entry with the default identity file")
+        shoot("ssh-detail")
+        app.buttons["Export key or certificate"].firstMatch.tap()
+        app.buttons["Private Key (.p8)"].firstMatch.tap()
+        let export = app.navigationBars["Export Private Key"].buttons["Export"]
+        expect(export, "Export confirmation")
+        shoot("ssh-export-confirm")
+        export.tap()
+        // The system's save browser, whose confirm button is named by iOS.
+        expect(app.navigationBars.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "Move", "Export"]))
+            .element(boundBy: 0), "Save browser")
+        sleep(2)
+        shoot("ssh-export-browser")
+    }
+
     private func searchDemo(_ query: String) {
         let search = app.tabBars.buttons["Search"]
         expect(search, "Normal vault search tab")

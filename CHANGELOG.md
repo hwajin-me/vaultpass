@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.20
+
+- Add Host, HostName, User, Port and IdentityFile to an SSH key, or import them from an SSH config file. Copy the generated Host entry or save it as a file for `Include`.
+- Import SSH keys from OpenSSH, PEM, P8, P12 and PFX files (Ed25519, ECDSA and RSA). Export them as OpenSSH, PEM, P8 or PUB. RSA keys stored in OpenSSH format export only in that format.
+- Export stored certificate files as they were imported, or as PEM, CRT, CER, P8 or OpenSSH. P12 files open with their password, which is not saved.
+
 ## 1.0.16
 
 - Create organizations from the Mac sidebar and open the web vault’s deletion settings as an owner. Empty organizations no longer show a redundant collection row.
@@ -25,7 +31,7 @@
 
 - Check the central update feed even when beta updates are enabled.
 
-## Unreleased
+## 1.0.20
 
 ## 1.0.12
 

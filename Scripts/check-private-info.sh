@@ -21,10 +21,11 @@ KEYS='BEGIN ([A-Z]+ )?PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-
 bad=0
 report() { echo "✗ $1:" >&2; sed 's/^/    /' >&2; bad=1; }
 
-# The unit tests contain made-up SSH keys, so key patterns skip them; personal terms do not.
+# The unit tests (and one iOS journey that types one) contain made-up SSH keys, so key
+# patterns skip them; personal terms do not.
 # Two importers name the PEM headers they parse (OpenSSH and PKCS#8) in code. They hold no
 # key material, so the key patterns skip them; personal terms still apply to every file.
-NO_TESTS=(. ':(exclude)VaultPass/VaultPassTests' ':(exclude)VaultPass/Data/Mappers/OnePasswordExportMapper.swift' ':(exclude)VaultPass/Data/Mappers/OpenSSHKeyCodec.swift')
+NO_TESTS=(. ':(exclude)VaultPass/VaultPassTests' ':(exclude)VaultPassiOS/UITests/VaultJourneyTests.swift' ':(exclude)VaultPass/Data/Mappers/OnePasswordExportMapper.swift' ':(exclude)VaultPass/Data/Mappers/OpenSSHKeyCodec.swift')
 found=$(scan git grep -lIE -e "$TERMS" HEAD -- .; scan git grep -lIE -e "$KEYS" HEAD -- "${NO_TESTS[@]}")
 [ -z "$found" ] || report "Private information in files" <<<"$(sort -u <<<"$found")"
 found=$(git log "$BASE..HEAD" --format=%h -G"$TERMS" --extended-regexp

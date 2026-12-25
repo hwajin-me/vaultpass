@@ -22,6 +22,13 @@ struct SecureNoteDetailView: View {
                     Label("Certificate data is incomplete or damaged.", systemImage: "exclamationmark.triangle")
                 } else if let template = item.template {
                     TemplateDetailSection(template: template, fields: secureNote.customFields, itemID: item.id, onCopy: onCopy)
+                    if item.isCertificate {
+                        ItemDetailSection("File") {
+                            KeyFileExportMenu(source: .certificate(secureNote.customFields), itemName: item.name)
+                                .padding(.horizontal, Spacing.rowHorizontal)
+                                .padding(.vertical, Spacing.rowVertical)
+                        }
+                    }
                 }
             case .wifi:
                 if item.template != .router,

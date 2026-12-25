@@ -46,7 +46,7 @@ All screenshots use fictional records.
 
 ## Organize your vault
 
-Group logins, cards, identities, secure notes and SSH keys in folders. Use collections for items shared through an organization. Link related records or choose a “Sign in with” account when editing a login.
+Group logins, cards, identities, secure notes and SSH keys in folders. Import and export SSH keys and certificates as OpenSSH, PEM, P8, CRT or CER, open P12 files, and build an SSH config entry for a key. Use collections for items shared through an organization. Link related records or choose a “Sign in with” account when editing a login.
 
 - Generate passwords and passphrases, attach files and store verification codes with logins.
 - Save certificate and key files up to 32 KiB as encrypted secure notes. To replace a file, delete the record and register the new file.

@@ -102,6 +102,13 @@ item sections and fields uses fixed names only, never your custom field names.
 
 VaultPass matches certificates, SSH keys and API credentials by record name, including when hidden-field search is enabled. Avoid putting sensitive values in record names. See [activity history](#activity-history-recent-searches-views-and-uses) for how queries are handled.
 
+### Key and certificate files
+
+- Imported keys are loaded with CryptoKit or Security.framework before they are accepted. RSA keys read from OpenSSH files are checked for consistent framing only.
+- P12 and PFX files open in memory. Nothing is added to the system keychain and the file password is not saved.
+- Exported private keys are **not encrypted**. VaultPass asks first, applies the item's re-prompt and refuses items whose collection hides passwords. On the Mac the file is readable only by you.
+- SSH config values with quotes, backslashes or line breaks are refused, so a shared item cannot add directives such as `ProxyCommand`. Imported config files are never run and `Include` is not followed.
+
 ### Activity history (recent searches, views and uses)
 
 Optional and off by default ("Sync encrypted activity history"). Each device writes one AES-256-GCM
