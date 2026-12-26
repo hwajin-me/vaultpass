@@ -123,7 +123,7 @@ struct SidebarView: View {
             }
             Button("Cancel", role: .cancel) { deletingSend = nil }
         } message: { Text("The shared link will no longer work.") }
-        .onChange(of: readOnly) { _, readOnly in if readOnly { editingSend = nil } }
+        .onChange(of: readOnly) { _, readOnly in if readOnly, sendViewModel.accessMode != .online { editingSend = nil } }
         .scrollEdgeEffectHidden(true, for: .top)
         .toolbar(removing: .title)
         .alert(renameTarget?.title ?? "", isPresented: Binding(

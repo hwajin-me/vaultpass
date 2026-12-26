@@ -519,6 +519,8 @@ actor SyncRepositoryImpl: SyncRepository {
         await rememberDecryption(items: items, digests: cipherDigests, accountID: accountID,
                                  cryptoGeneration: cryptoGeneration, vaultGeneration: vaultGeneration,
                                  orgKeyDigests: orgKeyDigests)
+        // A lock during the calls above must not leave the locked vault marked online.
+        try await requireCurrentSession(cryptoGeneration: cryptoGeneration, vaultGeneration: vaultGeneration)
         await accessState?.setMode(cachedRevision == nil ? .online : (snapshot == nil ? .offlineReadOnly : .refreshing))
         if let identityGeneration {
             await credentialIdentities?.replace(items: items, expectedGeneration: identityGeneration)
@@ -719,7 +721,12 @@ actor SyncRepositoryImpl: SyncRepository {
                             orgKeyDigests: [String: Data]) async -> (item: VaultItem, key: Data?)? {
         guard let digest = digests[cipher.id], let known = base.memo.ciphers[cipher.id],
               known.digest == digest, let item = base.previous[cipher.id],
-              item.revisionDate == known.revision else { return nil }
+              item.revisionDate == known.revision,
+              // Favorite, folder, Trash and Archive change locally without a new revision. If another
+              // device then undoes the change, the server's copy equals the remembered one while the
+              // local item still has the old edit.
+              item.isFavorite == cipher.favorite, item.folderId == cipher.folderId,
+              item.isDeleted == (cipher.deletedDate != nil), item.isArchived == (cipher.archivedDate != nil) else { return nil }
         if let organizationID = cipher.organizationId {
             // Organization items always carry an effective key in the key cache.
             guard let current = orgKeyDigests[organizationID],

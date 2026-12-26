@@ -25,8 +25,10 @@ extension VaultBrowserViewModel {
         if !offline, accessMode != .refreshing, let id = itemSelection?.id {
             // Resolve the selected object from the newly refreshed store before writes resume.
             let reload = await reloadSelection(id: id)
-            guard generation == syncGeneration, itemSelection?.id == id else { return }
-            apply(reload, to: id)
+            guard generation == syncGeneration else { return }
+            // Selecting another item meanwhile only makes this reload moot. Returning here left the
+            // vault read-only until a later sync.
+            if itemSelection?.id == id { apply(reload, to: id) }
         }
         guard generation == syncGeneration else { return }
         isReadOnly = accessMode != .online || offline

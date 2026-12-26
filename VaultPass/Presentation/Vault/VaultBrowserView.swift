@@ -698,12 +698,14 @@ struct VaultBrowserView: View {
         }
         .onChange(of: viewModel.isReadOnly) { _, readOnly in
             if readOnly {
-                sharingItem = nil
-                showCreateSend = false
                 // Only when the vault really went offline: the moment of read-only after each
-                // sync (while the selected item reloads) emptied Sends, and nothing loaded them
-                // again, so the sidebar shrank and grew.
-                if viewModel.accessMode != .online { viewModel.clearSends() }
+                // sync (while the selected item reloads) closed a Send or share being filled in,
+                // and emptied Sends, which nothing loaded again.
+                if viewModel.accessMode != .online {
+                    sharingItem = nil
+                    showCreateSend = false
+                    viewModel.clearSends()
+                }
             } else if !viewModel.sendList.hasLoaded {
                 // Only after an offline spell emptied them: a reload per sync was a request each time.
                 Task { await viewModel.refreshSends() }
@@ -761,7 +763,8 @@ struct VaultBrowserView: View {
                 isSearchFieldFocused = true
                 searchFieldKeyFocus = true
             },
-            select: { viewModel.sidebarSelection = $0 },
+            // Changing the pane removes the open editor and with it what was typed.
+            select: { if !viewModel.editSheetOpen, createViewModel == nil { viewModel.sidebarSelection = $0 } },
             create: { viewModel.createTemplate = nil; viewModel.createItemType = $0 },
             template: { createFromTemplate($0) },
             newFolder: { newFolderRequest += 1 },
@@ -776,6 +779,7 @@ struct VaultBrowserView: View {
             movableItemIDs: movableItemIDs,
             moveToFolder: { ids, folderId in viewModel.moveItemsToFolder(itemIds: ids, folderId: folderId) },
             isEditingText: isSearchFieldFocused || viewModel.editSheetOpen || createViewModel != nil,
+            canChangePane: !viewModel.editSheetOpen && createViewModel == nil,
             importAuthenticator: importAuthenticatorAction)
     }
 

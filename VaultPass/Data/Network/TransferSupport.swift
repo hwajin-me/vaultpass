@@ -38,18 +38,18 @@ nonisolated enum MultipartBodyWriter {
 /// the server sends no Content-Length the fraction stays 0 and callers show an indeterminate bar.
 /// Callbacks arrive on URLSession's delegate queue, never the main actor.
 nonisolated final class TransferProgressDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    private let handler: @Sendable (Double) -> Void
+    private let handler: (@Sendable (Double) -> Void)?
     private let lock = NSLock()
     private var observation: NSKeyValueObservation?
 
-    init(handler: @escaping @Sendable (Double) -> Void) {
+    init(handler: (@Sendable (Double) -> Void)?) {
         self.handler = handler
     }
 
     deinit { observation?.invalidate() }
 
     func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
-        let handler = self.handler
+        guard let handler else { return }
         let observation = task.progress.observe(\.fractionCompleted, options: [.new]) { progress, _ in
             handler(min(max(progress.fractionCompleted, 0), 1))
         }
@@ -61,8 +61,15 @@ nonisolated final class TransferProgressDelegate: NSObject, URLSessionTaskDelega
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
                     totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
-        guard totalBytesExpectedToSend > 0 else { return }
+        guard let handler, totalBytesExpectedToSend > 0 else { return }
         handler(min(Double(totalBytesSent) / Double(totalBytesExpectedToSend), 1))
+    }
+
+    /// - Security goal: a 307/308 must not carry the bearer token and the body to another host or
+    ///   to plain HTTP. A refused redirect is not followed; the caller gets the 3xx as an error.
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(SameHostRedirectGuard.allows(from: task.originalRequest?.url, to: request.url) ? request : nil)
     }
 }
 

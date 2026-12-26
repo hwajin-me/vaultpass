@@ -39,6 +39,8 @@ struct VaultMenuContext {
     var moveToFolder: (_ itemIDs: [String], _ folderID: String?) -> Void = { _, _ in }
     /// The search field or an editor has the keyboard: ⌘⌫ must stay a text-editing key there.
     var isEditingText = false
+    /// False while an item is being edited: changing the pane would discard what was typed.
+    var canChangePane = true
     /// Nil when the import flow is not wired (previews).
     var importAuthenticator: (() -> Void)? = nil
 }
@@ -134,7 +136,7 @@ struct VaultCommands: Commands {
                 if context?.canArchive == true {
                     Button("Archive") { context?.select(.archive) }.keyboardShortcut("8")
                 }
-            }.disabled(context == nil)
+            }.disabled(context?.canChangePane != true)
             Divider()
             Group {
                 Picker("Sort By", selection: $sortField) {

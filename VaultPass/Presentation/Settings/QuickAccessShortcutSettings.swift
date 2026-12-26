@@ -14,6 +14,7 @@ final class QuickAccessShortcutStatus: ObservableObject {
     @Published private(set) var hint: String?
 
     private var monitor: Any?
+    private var recordingWindow: Int?
     private var onRecord: ((HotKeyShortcut) -> Void)?
 
     func startRecording(onRecord: @escaping (HotKeyShortcut) -> Void) {
@@ -21,14 +22,22 @@ final class QuickAccessShortcutStatus: ObservableObject {
         self.onRecord = onRecord
         hint = "Press a key with ⌘, ⌥ or ⌃. Press Esc to cancel."
         isRecording = true
+        recordingWindow = NSApp.keyWindow?.windowNumber
         // A local monitor sees keys only while a VaultPass window is key, which is exactly
         // while the user is recording; no Accessibility permission is involved.
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let keyCode = Int(event.keyCode)
             let flags = event.modifierFlags
+            let window = event.windowNumber
             // Local monitors run on the main thread.
-            MainActor.assumeIsolated { self?.handle(ShortcutRecording.outcome(keyCode: keyCode, flags: flags)) }
-            return nil
+            let consumed = MainActor.assumeIsolated { () -> Bool in
+                guard let self else { return false }
+                // Typing in another VaultPass window ends the recording instead of being swallowed.
+                if let recording = self.recordingWindow, recording != window { self.stopRecording(); return false }
+                self.handle(ShortcutRecording.outcome(keyCode: keyCode, flags: flags))
+                return true
+            }
+            return consumed ? nil : event
         }
     }
 
@@ -48,6 +57,7 @@ final class QuickAccessShortcutStatus: ObservableObject {
     func stopRecording() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        recordingWindow = nil
         onRecord = nil
         hint = nil
         if isRecording { isRecording = false }

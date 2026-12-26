@@ -314,6 +314,23 @@ actor EncryptedVaultCache {
                 retained.insert(PendingPasskeyChange.receiptName(job.cipherId))
             }
         }
+        // Passkeys follow the same rule. An unreadable record is left for the queue to quarantine:
+        // it must not stop the revocation.
+        for file in files where file.pathExtension == "json" {
+            if removeAll { try FileManager.default.removeItem(at: file); continue }
+            let job: PendingPasskeyChange
+            do { job = try JSONDecoder().decode(PendingPasskeyChange.self, from: Data(contentsOf: file)) }
+            catch {
+                logger.error("Pending record unreadable during revocation; left for quarantine")
+                continue
+            }
+            if let removingAccount, job.accountID == removingAccount {
+                try FileManager.default.removeItem(at: file)
+            } else if job.kind.survivesLock, job.accountID != nil {
+                retained.insert(job.id.uuidString + ".attempt")
+                retained.insert(PendingPasskeyChange.receiptName(job.cipherId))
+            }
+        }
         for file in files where ["counter", "attempt", "receipt"].contains(file.pathExtension)
             && !retained.contains(file.lastPathComponent) {
             try FileManager.default.removeItem(at: file)

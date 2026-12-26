@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.22
+
+- Fix a Mac crash on the lock screen when Touch ID started again while the window was animating.
+- Fix passkeys created with AutoFill being lost when VaultPass locked, or synced another account, before they were uploaded.
+- Retry an AutoFill passkey upload at once when the item changed on the server. A damaged pending record can be discarded.
+- Fix the vault staying read-only after a sync when another item was selected meanwhile. A Send or share being filled in no longer closes during a sync.
+- Fix a favorite or folder change undone on another device still showing here.
+- Marking an item as a favorite from a menu no longer switches to that item. View menu shortcuts no longer discard an open editor.
+- Merging items keeps the master password re-prompt.
+- Attachment uploads stop when the vault locks. Uploads require HTTPS and are not redirected to another server.
+- The checks for weaker password protection and changed organization keys stay in place after the last account signs out.
+- Damaged organization keys from a server no longer crash the app, and Touch ID setup is safe during a lock or account switch.
+
 ## 1.0.21
 
 - Add App Password, Gender and Bank Account custom fields. API Key is now in the main Add Field menu.

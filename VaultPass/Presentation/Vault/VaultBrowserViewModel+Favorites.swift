@@ -25,7 +25,11 @@ extension VaultBrowserViewModel {
                 let updated = try await vault.update(draft)
                 guard owns(work) else { return }
                 work.advance(by: work.total)
-                handleItemSaved(updated)
+                // From the context menu or menu bar the item may not be the selected one; selecting it
+                // would replace what the user is viewing or editing.
+                if itemSelection?.id == updated.id { itemSelection = updated }
+                refreshItems()
+                refreshCounts()
             } catch {
                 guard owns(work) else { return }
                 logger.error("Toggle favorite failed: \(error.localizedDescription, privacy: .public)")

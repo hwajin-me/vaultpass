@@ -649,7 +649,8 @@ nonisolated final class CipherMapper: Sendable {
             name:           encName,
             notes:          encNotes,
             favorite:       draft.isFavorite,
-            reprompt:       original == nil ? draft.reprompt : original?.reprompt,
+            // A merge can raise it; an unchanged value keeps the server's own nil or 0.
+            reprompt:       original.map { $0.reprompt ?? 0 } == draft.reprompt ? original?.reprompt : draft.reprompt,
             deletedDate:    nil,
             creationDate:   nil,
             revisionDate:   original?.revisionDate,

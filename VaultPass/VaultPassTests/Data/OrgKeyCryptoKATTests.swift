@@ -118,6 +118,20 @@ final class OrgKeyCryptoKATTests: XCTestCase {
         XCTAssertEqual(decrypted, privateKeyPlaintext)
     }
 
+    /// The server supplies this structure: a wrong length must fail, not trap.
+    func testUnwrapOrgKey_malformedPrivateKeyThrows() async {
+        let sut = VaultPassCryptoServiceImpl()
+        let encOrgKey = "4." + Data(repeating: 1, count: 256).base64EncodedString()
+        for bytes in [[0x30, 0x03, 0x02, 0x7F, 0x00],
+                      [0x30, 0x03, 0x02, 0x88, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF],
+                      [0x30, 0x80, 0x02, 0x01, 0x00, 0x30, 0x00, 0x04, 0x20, 0x01]] as [[UInt8]] {
+            do {
+                _ = try await sut.unwrapOrgKey(encOrgKey: encOrgKey, rsaPrivateKey: Data(bytes))
+                XCTFail("malformed key accepted")
+            } catch {}
+        }
+    }
+
     // MARK: - CipherMapper org key path
 
     /// CipherMapper.map selects org key when cipher has organizationId and org key is in snapshot.

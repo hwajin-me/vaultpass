@@ -212,6 +212,22 @@ final class SyncReuseTests: XCTestCase {
         }
     }
 
+    /// Favorite changes keep the revision. When another device undoes one, the server's copy equals
+    /// the remembered one, but the local item still carries the edit.
+    func testLocalFavoriteUndoneElsewhere_isNotReused() async throws {
+        let fixture = await makeFixture()
+        try await sync(fixture, ciphers: [try Self.cipher()], decrypted: [Self.item()])
+        let stored = try await fixture.vault.allItems()
+        var draft = DraftVaultItem(try XCTUnwrap(stored.first))
+        draft.isFavorite = true
+        let edited = try await fixture.vault.update(draft)
+        XCTAssertTrue(edited.isFavorite)
+
+        try await sync(fixture, ciphers: [try Self.cipher()], decrypted: [Self.item()])
+        let after = try await fixture.vault.allItems()
+        XCTAssertEqual(after.map(\.isFavorite), [false])
+    }
+
     func testDeletedItem_isDropped() async throws {
         let fixture = await makeFixture()
         try await sync(fixture, ciphers: [try Self.cipher()], decrypted: [Self.item()])

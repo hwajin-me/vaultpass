@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Darwin
 import os.log
@@ -15,7 +16,14 @@ nonisolated enum PendingPasskeyChangeError: Error, LocalizedError {
 }
 
 nonisolated struct PendingPasskeyChange: Codable, Sendable {
-    enum Kind: String, Codable, Sendable { case passkeyAdded, counterUpdated, passwordAdded }
+    enum Kind: String, Codable, Sendable {
+        case passkeyAdded, counterUpdated, passwordAdded
+
+        /// The only copy of something AutoFill already confirmed to the user or the site. Locking
+        /// ends the extension's session but must not delete these: the site would keep a passkey
+        /// that exists nowhere else. A lost counter update is recovered by the next assertion.
+        var survivesLock: Bool { self != .counterUpdated }
+    }
     // Fresh randomized ciphertext identifies this POST even when the server assigns a new ID.
     static func matchesPassword(_ target: RawCipher, _ candidate: RawCipher) -> Bool {
         candidate.type == 1 && candidate.organizationId == nil && candidate.name == target.name &&
@@ -228,7 +236,7 @@ actor PendingPasskeyChangeQueue {
             }
             // The payload belongs to its account. Bind this read to the current
             // session so another lock still interrupts an in-flight drain.
-            if record.kind == .passwordAdded, record.filename == file.lastPathComponent {
+            if record.kind.survivesLock, record.accountID != nil, record.filename == file.lastPathComponent {
                 record.revocationGeneration = current
             }
             if record.revocationGeneration != current { try FileManager.default.removeItem(at: file); continue }
@@ -243,11 +251,18 @@ actor PendingPasskeyChangeQueue {
         let records = try recordsUnlocked()
         let folder = try location.directory.appendingPathComponent("PendingPasskeys/Quarantine")
         let corrupt = FileManager.default.fileExists(atPath: folder.path)
-            ? try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).map { _ in PendingPasskeyIssue(id: UUID(), reason: "Malformed pending passkey record quarantined.") } : []
+            ? try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).map { PendingPasskeyIssue(id: Self.quarantineID($0), reason: "Malformed pending passkey record quarantined.") } : []
         return corrupt + records.compactMap { record in
-            guard record.kind != .passwordAdded || record.accountID == accountID else { return nil }
+            guard !record.kind.survivesLock || record.accountID == nil || record.accountID == accountID else { return nil }
             return record.failureReason.map { PendingPasskeyIssue(id: record.id, reason: $0) }
         }
+    }
+
+    /// The same ID at every sync, so the issue shown to the user can be discarded.
+    private static func quarantineID(_ file: URL) -> UUID {
+        if let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent) { return id }
+        let digest = Array(SHA256.hash(data: Data(file.lastPathComponent.utf8)))
+        return digest.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
     }
 
     func quarantine(_ record: PendingPasskeyChange, reason: String) async throws {
@@ -264,7 +279,14 @@ actor PendingPasskeyChangeQueue {
     func discard(_ id: UUID, accountID: String? = nil) async throws {
         let lock = try await acquireLock(.store)
         defer { close(lock) }
-        guard let job = try recordsUnlocked().first(where: { $0.id == id && $0.failureReason != nil }) else { return }
+        guard let job = try recordsUnlocked().first(where: { $0.id == id && $0.failureReason != nil }) else {
+            // A malformed file has no record; without this its warning came back at every sync.
+            let folder = try location.directory.appendingPathComponent("PendingPasskeys/Quarantine")
+            guard FileManager.default.fileExists(atPath: folder.path) else { return }
+            for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                where Self.quarantineID(file) == id { try FileManager.default.removeItem(at: file) }
+            return
+        }
         if job.kind == .passwordAdded, accountID == nil || accountID != job.accountID {
             throw PendingPasskeyChangeError.revoked
         }

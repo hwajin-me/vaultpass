@@ -783,6 +783,8 @@ actor VaultPassCryptoServiceImpl: VaultPassCryptoService {
                 length = Int(lenByte)
             } else {
                 let numBytes = Int(lenByte & 0x7F)
+                // Four bytes cover any real key; more could overflow `length` into a negative value.
+                guard (1...4).contains(numBytes) else { throw VaultPassCryptoServiceError.invalidEncUserKey }
                 length = 0
                 for _ in 0..<numBytes {
                     guard idx < pkcs8.endIndex else { throw VaultPassCryptoServiceError.invalidEncUserKey }
@@ -790,6 +792,8 @@ actor VaultPassCryptoServiceImpl: VaultPassCryptoService {
                     idx = pkcs8.index(after: idx)
                 }
             }
+            // The server supplies this length: past the end, the index arithmetic below would trap.
+            guard length <= pkcs8.distance(from: idx, to: pkcs8.endIndex) else { throw VaultPassCryptoServiceError.invalidEncUserKey }
             return (idx, length)
         }
 

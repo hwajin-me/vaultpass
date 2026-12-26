@@ -20,6 +20,7 @@ extension AuthRepositoryImpl {
         // Do not derive keys or mark password unlock: the next screen must ask for the master password.
         let userID = accountRegistry.localID(serverUserID: remoteID, origin: AccountRegistry.origin(of: environment.base))
         let name = token.name ?? claims["name"] as? String
+        let knownAccounts = accountRegistry.accountIDs()
         try writeString(token.accessToken, key: KeychainKey.user(userID, "accessToken"))
         try writeString(refresh, key: KeychainKey.user(userID, "refreshToken"))
         try writeString(key, key: KeychainKey.user(userID, "encUserKey"))
@@ -28,10 +29,18 @@ extension AuthRepositoryImpl {
         try keychain.write(data: JSONEncoder().encode(prelogin.kdfParams), key: KeychainKey.user(userID, "kdfParams"))
         try keychain.write(data: JSONEncoder().encode(environment), key: KeychainKey.user(userID, "serverEnvironment"))
         try writeString(userID, key: KeychainKey.activeUserId)
+        // As in `finalizeSession`: an account added beside others has not enrolled Touch ID, and the
+        // previous account's state must not apply to it.
+        if !knownAccounts.isEmpty, !knownAccounts.contains(userID) {
+            try writeString("0", key: KeychainKey.user(userID, "biometricUnlock"))
+        }
         try accountRegistry.add(userID)
+        activeBiometricEnrolled = biometricEnrollment(for: userID)
+        activePasswordUnlockAt = passwordUnlockDate(for: userID)
         loadedAccountIDs = accountRegistry.accountIDs()
         isAddingAccount = false
         addingFromAccountID = nil
+        await onAccountChanged?()
         // Keep the API locked as well; unlockWithPassword restores the token after key derivation.
         return Account(userId: userID, email: email, name: name, serverEnvironment: environment)
     }

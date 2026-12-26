@@ -108,6 +108,11 @@ final class PendingPasskeyChangeTests: XCTestCase {
         let issues = try await queue.failedIssues()
         XCTAssertEqual(issues.count, 1)
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("Quarantine/broken.json").path))
+        let again = try await queue.failedIssues()
+        XCTAssertEqual(again.map(\.id), issues.map(\.id), "a new ID at every sync could never be discarded")
+        try await queue.discard(try XCTUnwrap(issues.first).id)
+        let discarded = try await queue.failedIssues()
+        XCTAssertTrue(discarded.isEmpty)
     }
 
     func testAuthenticatorFlagsRequireCurrentVerification() {
@@ -125,8 +130,8 @@ final class PendingPasskeyChangeTests: XCTestCase {
         let name = try EncString.encrypt(data: Data("name".utf8), keys: keys).toString()
         let raw = try JSONDecoder().decode(RawCipher.self, from: JSONSerialization.data(withJSONObject:
             ["id": "local", "type": 1, "name": name, "favorite": false, "login": [:]]))
-        for account in [nil, "other"] as [String?] {
-            try await queue.enqueue(cipher: raw, credentialID: Data([1]), kind: .passkeyAdded, expectedGeneration: Data(), accountID: account)
+        for (account, kind) in [(nil, .passkeyAdded), ("other", .counterUpdated)] as [(String?, PendingPasskeyChange.Kind)] {
+            try await queue.enqueue(cipher: raw, credentialID: Data([1]), kind: kind, expectedGeneration: Data(), accountID: account)
         }
         let records = try await queue.records()
         for record in records { try await queue.recordCreateAttempt(record.id) }
@@ -323,6 +328,68 @@ final class PendingPasskeyChangeTests: XCTestCase {
         let remaining = try await queue.records()
         XCTAssertEqual(remaining.count, 1)
         XCTAssertEqual(remaining.first?.failureReason, "rejected")
+    }
+
+    /// The API client reports a stale revision as `VaultError.revisionConflict`; the drain must read
+    /// the item again instead of putting every later record off.
+    func testRevisionConflictReadsTheItemAgain() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let queue = PendingPasskeyChangeQueue(location: Location(directory: directory))
+        let keys = CryptoKeys(encryptionKey: Data(repeating: 1, count: 32), macKey: Data(repeating: 2, count: 32))
+        let name = try EncString.encrypt(data: Data("name".utf8), keys: keys).toString()
+        let made = try PasskeyAuthenticatorImpl().makeCredential(rpId: "example.com", userHandle: Data([1]), userName: "u",
+            userDisplayName: "U", clientDataHash: Data(repeating: 0, count: 32), excludeCredentials: [], existingCredentials: [])
+        let passkey = try JSONSerialization.jsonObject(with: JSONEncoder().encode(PasskeyCredentialMapper().encrypt(made.credential, keys: keys)))
+        func cipher(_ login: [String: Any]) throws -> RawCipher {
+            try JSONDecoder().decode(RawCipher.self, from: JSONSerialization.data(withJSONObject:
+                ["id": "cipher", "type": 1, "name": name, "favorite": false, "login": login]))
+        }
+        try await queue.enqueue(cipher: try cipher(["fido2Credentials": [passkey]]), credentialID: made.credentialId,
+                                kind: .passkeyAdded, expectedGeneration: Data(), accountID: "test-account")
+        let reads = MockLockedValue<Int>(0)
+        let api = MockVaultPassAPIClient()
+        api.syncHook = { reads.value += 1 }
+        api.updateCipherShouldThrow = VaultError.revisionConflict
+        _ = try await PendingPasskeyChangeConsumer(queue: queue).drain(api: api, keys: keys, orgKeys: [:],
+            accountID: "test-account", initialCiphers: [try cipher([:])], validateSession: {})
+        XCTAssertEqual(reads.value, 1)
+    }
+
+    /// The site already stored the public key: deleting the only private key locks the user out.
+    func testPasskeySurvivesLockAndForeignSyncUntilOwnerSignsOut() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = EncryptedVaultCache(location: Location(directory: directory))
+        let queue = await cache.pendingPasskeyQueue()
+        let keys = CryptoKeys(encryptionKey: Data(repeating: 1, count: 32), macKey: Data(repeating: 2, count: 32))
+        let name = try EncString.encrypt(data: Data("name".utf8), keys: keys).toString()
+        let raw = try JSONDecoder().decode(RawCipher.self, from: JSONSerialization.data(withJSONObject:
+            ["id": "local", "type": 1, "name": name, "favorite": false, "login": [:]]))
+        try await queue.enqueue(cipher: raw, credentialID: Data([1]), kind: .passkeyAdded,
+                                expectedGeneration: Data(), isNewCipher: true, accountID: "owner")
+        let first = try await queue.records()
+        try await queue.recordCreateAttempt(try XCTUnwrap(first.first).id)
+
+        try await cache.revokeCredentials()
+        let locked = try await queue.records()
+        XCTAssertEqual(locked.map(\.id), first.map(\.id), "a lock deleted the passkey")
+        let attempt = try await queue.createAttemptState(first[0].id)
+        XCTAssertEqual(attempt, 0, "the retry evidence must stay, or the passkey is created twice")
+
+        let api = MockVaultPassAPIClient()
+        let foreign = try await PendingPasskeyChangeConsumer(queue: queue)
+            .drain(api: api, keys: keys, orgKeys: [:], accountID: "other", validateSession: {})
+        XCTAssertEqual(foreign.drainedCount, 0)
+        XCTAssertTrue(foreign.issues.isEmpty)
+        XCTAssertEqual(api.createCipherCallCount, 0)
+        try await cache.revokeCredentials(removingAccount: "other")
+        let kept = try await queue.records()
+        XCTAssertEqual(kept.count, 1)
+
+        try await cache.revokeCredentials(removingAccount: "owner")
+        let removed = try await queue.records()
+        XCTAssertTrue(removed.isEmpty)
     }
 
     func testPasswordSurvivesLockAndForeignSyncUntilOwnerSignsOut() async throws {

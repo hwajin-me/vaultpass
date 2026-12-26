@@ -114,12 +114,23 @@ final class AttachmentBatchViewModel: Identifiable {
 
     /// One Task per valid item — held so `cancel()` can cancel them.
     private var uploadTasks: [Task<Void, Never>] = []
+    @ObservationIgnored private nonisolated(unsafe) var lockObserver: NSObjectProtocol?
 
     // MARK: - Init
 
     init(cipherId: String, uploadUseCase: any UploadAttachmentUseCase) {
         self.cipherId      = cipherId
         self.uploadUseCase = uploadUseCase
+        // Without this an upload kept reading and sending files after the vault locked.
+        lockObserver = NotificationCenter.default.addObserver(
+            forName: .vaultDidLock, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handleVaultLock() }
+        }
+    }
+
+    deinit {
+        if let lockObserver { NotificationCenter.default.removeObserver(lockObserver) }
     }
 
     // MARK: - Load items from dropped URLs (task 6b.2)

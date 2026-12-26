@@ -243,6 +243,9 @@ extension AuthRepositoryImpl {
                 if tokenRefreshID == id { tokenRefreshTask = nil; tokenRefreshID = nil; tokenRefreshAccount = nil }
             }
             do {
+                // An account switch before this task started may have pointed the API client at
+                // another server, which must never receive this account's refresh token.
+                guard lockGeneration == unlockGeneration else { throw SyncError.sessionChanged }
                 let tokens = try await apiClient.refreshAccessToken(refreshToken: refreshToken)
                 // The server may already have rotated the refresh token: keep it for this
                 // account even after a switch, or returning to it would need a new sign-in.
@@ -384,10 +387,21 @@ extension AuthRepositoryImpl {
         guard await crypto.isUnlocked else {
             throw AuthError.biometricUnavailable
         }
-        let keys = try await crypto.currentKeys()
-        let data = keys.toData()
+        let generation = unlockGeneration
         guard let userId = try? readString(key: KeychainKey.activeUserId) else {
             throw AuthError.biometricUnavailable
+        }
+        var keys = try await crypto.currentKeys()
+        var data = keys.toData()
+        defer {
+            data.wipe()
+            keys.encryptionKey.wipe()
+            keys.macKey.wipe()
+        }
+        // A lock or account switch during the call above: these keys must not be stored under the
+        // account that is active now, nor after the vault locked.
+        guard generation == unlockGeneration, (try? readString(key: KeychainKey.activeUserId)) == userId else {
+            throw SyncError.sessionChanged
         }
         try biometricKeychain.writeBiometric(
             data: data,

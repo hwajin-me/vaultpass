@@ -631,12 +631,17 @@ actor VaultPassAPIClientImpl: VaultPassAPIClientProtocol {
         case .load(let limit):
             return try await load(request, limit: limit)
         case .uploadData(let body, let progress):
-            let delegate = progress.map { TransferProgressDelegate(handler: $0) }
-            return try await session.upload(for: request, from: body, delegate: delegate)
+            try Self.requireHTTPS(request)
+            return try await session.upload(for: request, from: body, delegate: TransferProgressDelegate(handler: progress))
         case .uploadFile(let url, let progress):
-            let delegate = progress.map { TransferProgressDelegate(handler: $0) }
-            return try await session.upload(for: request, fromFile: url, delegate: delegate)
+            try Self.requireHTTPS(request)
+            return try await session.upload(for: request, fromFile: url, delegate: TransferProgressDelegate(handler: progress))
         }
+    }
+
+    /// Uploads carry the bearer token or a signed URL, so the rule of `load` applies to them too.
+    private static func requireHTTPS(_ request: URLRequest) throws {
+        guard request.url?.scheme?.lowercased() == "https" else { throw APIError.insecureConnection }
     }
 
     /// Sends `request`; on an explicit 401 refreshes the access token and sends it once more.

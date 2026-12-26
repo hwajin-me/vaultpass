@@ -88,6 +88,7 @@ final class AttachmentAddViewModel: Identifiable {
 
     /// Holds the in-flight upload task so `cancel()` can cancel it.
     private var uploadTask: Task<Void, Never>? = nil
+    @ObservationIgnored private nonisolated(unsafe) var lockObserver: NSObjectProtocol?
 
     // MARK: - Init
 
@@ -99,6 +100,16 @@ final class AttachmentAddViewModel: Identifiable {
         self.cipherId      = cipherId
         self.uploadUseCase = uploadUseCase
         self.filePicker    = filePicker
+        // Without this an upload kept reading and sending files after the vault locked.
+        lockObserver = NotificationCenter.default.addObserver(
+            forName: .vaultDidLock, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cancel() }
+        }
+    }
+
+    deinit {
+        if let lockObserver { NotificationCenter.default.removeObserver(lockObserver) }
     }
 
     // MARK: - File selection (task 6.2)

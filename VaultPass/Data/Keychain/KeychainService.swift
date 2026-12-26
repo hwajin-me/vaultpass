@@ -764,7 +764,7 @@ nonisolated final class KeychainServiceImpl: KeychainService, @unchecked Sendabl
         metadataLock.lock()
         defer { metadataLock.unlock(); sessionCache.lock.unlock() }
         if key == KeychainKey.deviceIdentifier, let device = defaults.data(forKey: installationKey) { return device }
-        if defaults.bool(forKey: signedOutKey) { throw KeychainError.itemNotFound }
+        if defaults.bool(forKey: signedOutKey), !(useDataProtectionKeychain && Self.isTrustPin(key)) { throw KeychainError.itemNotFound }
         if !useDataProtectionKeychain {
             guard let data = try loadEnvelope().values[key] else { throw KeychainError.itemNotFound }
             return data
@@ -791,6 +791,12 @@ nonisolated final class KeychainServiceImpl: KeychainService, @unchecked Sendabl
             }
             throw error
         }
+    }
+
+    /// Accepted-KDF and organization-key fingerprints. They hold no secret and outlive the last
+    /// sign-out: without them the next sign-in would accept a downgraded KDF or a replaced key.
+    private static func isTrustPin(_ key: String) -> Bool {
+        key.hasPrefix("bw.macos:kdfAccepted:") || (key.hasPrefix("bw.macos:") && key.hasSuffix(":orgKeyPins"))
     }
 
     // MARK: Delete
@@ -832,7 +838,7 @@ nonisolated final class KeychainServiceImpl: KeychainService, @unchecked Sendabl
                     guard status == errSecSuccess, let items = result as? [[String: Any]] else { failed = true; continue }
                     for item in items {
                         guard let account = item[kSecAttrAccount as String] as? String,
-                              account.hasPrefix("bw.macos:"), account != KeychainKey.deviceIdentifier else { continue }
+                              account.hasPrefix("bw.macos:"), account != KeychainKey.deviceIdentifier, !Self.isTrustPin(account) else { continue }
                         var deletion = baseQuery(for: account)
                         deletion[kSecUseDataProtectionKeychain] = modern
                         let removed = client.delete(deletion)
@@ -855,7 +861,7 @@ nonisolated final class KeychainServiceImpl: KeychainService, @unchecked Sendabl
                         guard status == errSecSuccess, let items = result as? [[String: Any]] else { return true }
                         if items.contains(where: {
                             guard let name = $0[kSecAttrAccount as String] as? String else { return true }
-                            return name.hasPrefix("bw.macos:") && name != KeychainKey.deviceIdentifier
+                            return name.hasPrefix("bw.macos:") && name != KeychainKey.deviceIdentifier && !Self.isTrustPin(name)
                         }) { return true }
                     }
                     return false

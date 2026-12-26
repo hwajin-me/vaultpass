@@ -33,7 +33,10 @@ actor PendingPasskeyChangeConsumer {
             return result
         }
         defer { close(drainLock) }
-        let records = try await queue.records().filter { $0.kind != .passwordAdded || $0.accountID == accountID }
+        // Another account's saves wait for that account's own sync.
+        let records = try await queue.records().filter {
+            !$0.kind.survivesLock || $0.accountID == accountID || ($0.kind == .passkeyAdded && $0.accountID == nil)
+        }
         var blockedCiphers = Set(records.filter { $0.failureReason != nil }.map(\.cipherId))
         var blockedCredentials = Set(records.filter { $0.failureReason != nil }.map(\.credentialID))
         result.issues = records.compactMap { record in
@@ -145,7 +148,7 @@ actor PendingPasskeyChangeConsumer {
                 if let merged {
                     let updated: RawCipher
                     do { updated = try await api.updateCipher(id: serverID, cipher: merged) }
-                    catch APIError.httpError(statusCode: 409, body: _) {
+                    catch let error where Self.isConflict(error) {
                         // A concurrent server edit invalidates the snapshot. Revalidate the
                         // credential against fresh fields before retrying this one PUT.
                         ciphers = try await api.fetchSync().ciphers
@@ -200,6 +203,13 @@ actor PendingPasskeyChangeConsumer {
         }
         return result
     }
+    /// `updateCipher` reports a stale revision as `VaultError.revisionConflict`, not as its status.
+    private static func isConflict(_ error: any Error) -> Bool {
+        if case VaultError.revisionConflict = error { return true }
+        if case APIError.httpError(statusCode: 409, body: _) = error { return true }
+        return false
+    }
+
     private struct SessionFailure: Error { let underlying: Error }
     private func checkSession(_ validate: @Sendable () async throws -> Void) async throws {
         do { try await validate() } catch { throw SessionFailure(underlying: error) }
