@@ -60,7 +60,7 @@ nonisolated struct SafariItemIndex: Sendable {
         var parsedCount = 0
         positions.reserveCapacity(items.count)
         entries.reserveCapacity(items.count)
-        for (index, item) in items.enumerated() where !item.isDeleted {
+        for (index, item) in items.enumerated() where item.isInActiveVault {
             guard positions[item.id] == nil else { continue }
             positions[item.id] = index
             let signature = Self.signature(item)
@@ -122,20 +122,13 @@ nonisolated struct SafariItemIndex: Sendable {
         return hasher.finalize()
     }
 
-    /// Changes whenever an item is added, removed, edited, favorited or re-prompted, or the
-    /// field-name settings that change projections change. Cheap: no decryption, no parsing.
-    static func fingerprint(_ items: [VaultItem], settings: [String] = []) -> Int {
+    /// The repository revision covers edits that preserve the server timestamp. Without
+    /// that counter compare complete values, since a cached listing also holds the items.
+    static func fingerprint(_ items: [VaultItem], settings: [String] = [], revision: UInt64? = nil) -> Int {
         var hasher = Hasher()
-        hasher.combine(items.count)
-        for item in items {
-            hasher.combine(item.id)
-            hasher.combine(item.revisionDate)
-            hasher.combine(item.isFavorite)
-            hasher.combine(item.isDeleted)
-            hasher.combine(item.reprompt)
-            hasher.combine(item.name)
-        }
         hasher.combine(settings)
+        hasher.combine(revision)
+        if revision == nil { hasher.combine(items) }
         return hasher.finalize()
     }
 

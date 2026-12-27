@@ -21,12 +21,16 @@ extension CredentialExchangeView {
                         ContentUnavailableView("Nothing Left to Import", systemImage: "key",
                             description: Text("Everything selected was imported, or nothing in this transfer could be."))
                     } else {
-                        HStack {
-                            Button("Select All") { viewModel.selection = Set(preview.entries.map(\.id)) }
-                            Button("Deselect All") { viewModel.selection = [] }
-                            Text("\(viewModel.selection.count) of \(preview.entries.count) selected").font(Typography.utility)
-                            Spacer()
-                            CredentialImportDuplicatesMenu(model: viewModel)
+                        ViewThatFits(in: .horizontal) {
+                            HStack {
+                                selectionControls(preview)
+                                Spacer()
+                                CredentialImportDuplicatesMenu(model: viewModel)
+                            }
+                            VStack(alignment: .leading, spacing: Spacing.headerGap) {
+                                selectionControls(preview)
+                                CredentialImportDuplicatesMenu(model: viewModel)
+                            }
                         }
                         .disabled(viewModel.busy)
                         Table(viewModel.reviewRows, sortOrder: Binding(get: { sortOrder }, set: { sortOrder = $0; viewModel.sortReview($0) })) {
@@ -88,6 +92,17 @@ extension CredentialExchangeView {
         }
         .formStyle(.grouped)
         .sheet(item: $previewed) { CredentialImportPreviewView(model: viewModel, entry: $0) }
+    }
+
+    private func selectionControls(_ preview: CredentialImportPreview) -> some View {
+        HStack {
+            Button("Select All") { viewModel.selection = Set(preview.entries.map(\.id)) }
+                .disabled(viewModel.selection.count == preview.entries.count)
+            Button("Deselect All") { viewModel.selection = [] }
+                .disabled(viewModel.selection.isEmpty)
+            Text("\(viewModel.selection.count) of \(preview.entries.count) selected")
+                .font(Typography.utility).monospacedDigit()
+        }
     }
 
     @ViewBuilder

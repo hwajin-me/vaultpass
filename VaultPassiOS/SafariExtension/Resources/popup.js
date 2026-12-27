@@ -170,13 +170,14 @@ function scanPage(query, focusIndex) {
         if (detail) main.append(element('span', 'detail', detail));
         item.append(main);
         if (!fillable) { item.classList.add('inert'); continue; }
-        main.setAttribute('aria-label', `${text('fill')}: ${row.name}`);
+        const account = [row.name, username].filter(Boolean).join(', ');
+        main.setAttribute('aria-label', `${text('fill')}: ${account}`);
         main.addEventListener('click', () => run('fill', row.id));
         if (row.code !== false) {
             // A 44-point target around the small capsule (`.code span`).
             const code = element('button', 'code');
             code.append(element('span', '', text('codeShort')));
-            code.setAttribute('aria-label', `${text('code')}: ${row.name}`);
+            code.setAttribute('aria-label', `${text('code')}: ${account}`);
             code.addEventListener('click', () => run('code', row.id));
             item.append(code);
         }

@@ -12,8 +12,13 @@ struct SafariPopoverView: View {
     @Environment(\.safariDisplay) private var display
 
     private enum Focus: Hashable { case search, list }
+    private struct IconRequest: Equatable {
+        let listing: UInt64
+        let ids: [String]
+    }
 
     var body: some View {
+        let icons = IconRequest(listing: model.listing, ids: model.rowsAreProvisional ? [] : model.visibleRows.map(\.itemID))
         VStack(alignment: .leading, spacing: Spacing.rowHorizontal) {
             header
             Divider()
@@ -38,7 +43,7 @@ struct SafariPopoverView: View {
         // Settings > Appearance with the Safari display settings on top (`SafariPopoverDisplay`).
         .safariPopoverAppearance(reloadingOn: model.origin == nil)
         // Icons the app already holds for the listed items; nothing is fetched from here.
-        .task(id: model.visibleRows.map(\.itemID)) { await SafariIconStore.shared.load(itemIDs: model.visibleRows.map(\.itemID)) }
+        .task(id: icons) { await SafariIconStore.shared.load(itemIDs: icons.ids) }
     }
 
     // MARK: - Header

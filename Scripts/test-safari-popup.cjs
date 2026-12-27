@@ -15,7 +15,7 @@ function element() {
         append(node) { this.children.push(node); },
         replaceChildren() { this.children = []; },
         addEventListener(name, fn) { this.events[name] = fn; },
-        setAttribute() {}, focus() {}
+        setAttribute(key, value) { this[key] = value; }, focus() {}
     };
 }
 const nodes = {};
@@ -45,6 +45,14 @@ function input(text, wait = true) {
     if (wait) drain();
 }
 function names() { return nodes.items.children.map(item => item.children[0].children[0].textContent); }
+context.show({status: 'unlocked', items: [
+    {name: 'Shop', username: 'work', matched: true, code: true},
+    {name: 'Shop', username: 'home', matched: true, code: true}
+]});
+const [work, home] = nodes.items.children;
+assert.match(work.children[0]['aria-label'], /work/);
+assert.match(home.children[0]['aria-label'], /home/);
+assert.match(home.children[1]['aria-label'], /home/);
 context.show({status: 'unlocked', items: rows});
 assert.equal(names().length, 50);
 assert.equal(names().at(-1), 'Demo 98');

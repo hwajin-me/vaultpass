@@ -213,7 +213,7 @@ nonisolated enum SafariFillProjection {
 
     /// Whether `item` can fill a `kind` form (`SafariFillRequest.kinds`) on `origin`.
     static func eligible(_ item: VaultItem, kind: String, origin: String) -> Bool {
-        guard item.reprompt == 0, !item.isDeleted else { return false }
+        guard item.reprompt == 0, item.isInActiveVault else { return false }
         switch item.content {
         case .card: return kind == "card"
         case .identity(let identity):
@@ -403,7 +403,7 @@ nonisolated enum SafariFillProjection {
         guard let chain = try? link.resolveSignInChain(itemID: item.id, metadata: metadata), let last = chain.last,
               let provider = items[last] else { return nil }
         let usable = chain.allSatisfy { id in
-            guard let linked = items[id], linked.reprompt == 0, !linked.isDeleted, case .login = linked.content else { return false }
+            guard let linked = items[id], linked.reprompt == 0, linked.isInActiveVault, case .login = linked.content else { return false }
             return true
         }
         guard usable, case .login(let providerLogin) = provider.content else {
@@ -442,7 +442,7 @@ nonisolated enum SafariFillProjection {
     }
 
     static func fields(_ item: VaultItem, kind: String? = nil) -> [String: String] {
-        guard item.reprompt == 0, !item.isDeleted else { return [:] }
+        guard item.reprompt == 0, item.isInActiveVault else { return [:] }
         if let kind, SafariFillRequest.sensitiveKinds.contains(kind) { return document(item, kind: kind) }
         var values: [String: String?] = [:]
         switch item.content {
@@ -491,7 +491,7 @@ nonisolated enum SafariFillProjection {
 
     static func customFieldValues(_ item: VaultItem,
                                   configuration: FieldIntegrationSettings = FieldIntegrations.current) -> [String: String] {
-        guard item.reprompt == 0, !item.isDeleted else { return [:] }
+        guard item.reprompt == 0, item.isInActiveVault else { return [:] }
         switch item.content {
         case .login, .card, .identity: break
         default: return [:]
@@ -902,7 +902,7 @@ nonisolated enum SafariSavePolicy {
             return found == site
         }
         return items.filter { item in
-            guard !item.isDeleted, case .login(let login) = item.content else { return false }
+            guard item.isInActiveVault, case .login(let login) = item.content else { return false }
             return login.uris.contains { sameSite($0) && $0.matches(service: origin) }
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
@@ -1087,7 +1087,7 @@ actor SafariFillSession {
             + ["equivalent-domains:\(domains.fingerprint)"]
         let sameSettings = settings == indexSettings
         if let index, sameSettings, let revision, revision == indexRevision { return index }
-        let fingerprint = SafariItemIndex.fingerprint(items, settings: settings)
+        let fingerprint = SafariItemIndex.fingerprint(items, settings: settings, revision: revision)
         fingerprintsTaken += 1
         indexRevision = revision
         if let index, index.fingerprint == fingerprint { return index }
@@ -1144,7 +1144,7 @@ actor SafariFillSession {
             guard request.kind == "login" || request.kind == "otp" else {
                 return SafariFillProjection.eligible(item, request: request)
             }
-            guard item.reprompt == 0, !item.isDeleted, case .login(let login) = item.content,
+            guard item.reprompt == 0, item.isInActiveVault, case .login(let login) = item.content,
                   request.kind == "login" || SafariFillProjection.hasCode(login),
                   let match = LoginMatchRanking.bestMatch(for: item, services: [request.origin]) else { return false }
             matches[item.id] = match
@@ -1273,7 +1273,7 @@ actor SafariFillSession {
         guard SafariFillRequest.rowFields[r.action] != nil, let id = r.requestID, let tab = r.tabID, let grant = grants[id],
               grant.generation == generation, grant.renewable > now, grant.tab == tab, grant.top == r.topOrigin,
               grant.origin == r.origin, grant.kind == r.kind, grant.item == r.itemID else { throw SafariFillError.invalid }
-        guard let item = index(for: items, revision: revision).item(grant.item, in: items), !item.isDeleted,
+        guard let item = index(for: items, revision: revision).item(grant.item, in: items), item.isInActiveVault,
               case .login(let login) = item.content, login.uris.contains(where: { $0.matches(service: r.origin) }),
               contexts?.allows(item, contextID: r.context ?? grant.context) ?? true else {
             throw SafariFillError.noLongerListed
@@ -1489,7 +1489,7 @@ nonisolated struct PendingOpenFill: Equatable, Sendable {
     /// may match at all. Nil for reprompt items (filling needs the master password), deleted
     /// items and logins without a password.
     static func website(of item: VaultItem) -> URL? {
-        guard item.reprompt == 0, !item.isDeleted, case .login(let login) = item.content, login.password?.isEmpty == false,
+        guard item.reprompt == 0, item.isInActiveVault, case .login(let login) = item.content, login.password?.isEmpty == false,
               let first = login.uris.first, first.matchType != .never,
               let url = URL(string: first.uri), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               let host = url.host?.lowercased(), !host.isEmpty else { return nil }

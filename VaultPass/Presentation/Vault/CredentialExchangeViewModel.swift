@@ -304,27 +304,31 @@ final class CredentialExchangeViewModel: ObservableObject {
     /// received before into an item of the same kind; adding passkeys to a matching login.
     func options(for entry: CredentialImportEntry) -> [CredentialImportAction] {
         var result: [CredentialImportAction] = [.create]
+        // Reading the kind must not materialize a VaultItem (including all fields and URIs)
+        // once per candidate, particularly for large groups of similarly named duplicates.
+        let kind: ItemType = switch entry.draft.content {
+        case .login: .login
+        case .card: .card
+        case .identity: .identity
+        case .secureNote: .secureNote
+        case .sshKey: .sshKey
+        }
         if let prior = entry.prior, prior.state != .missing,
            let existing = existingItems[prior.itemID],
-           CredentialImportApplier.kind(existing.content) == CredentialImportApplier.kind(VaultItem(entry.draft).content) {
+           CredentialImportApplier.kind(existing.content) == kind {
             result.append(.update(itemID: prior.itemID))
         }
         for target in entry.overwriteTargets where existingItems[target.itemID] != nil && target.itemID != entry.prior?.itemID {
             result.append(.overwrite(itemID: target.itemID))
         }
         for itemID in ([entry.prior].compactMap { $0?.state == .missing ? nil : $0?.itemID } + entry.overwriteTargets.map(\.itemID)).uniqued()
-        where existingItems[itemID].map({ canReplace($0, with: entry) }) == true {
+        where existingItems[itemID].map({ $0.canBeReplacedByImport && CredentialImportApplier.kind($0.content) == kind }) == true {
             result.append(.replace(itemID: itemID))
         }
         if canAddPasskeysToExisting, entry.origin.passkeyCount > 0, let target = entry.mergeTarget {
             result.append(.addPasskeys(itemID: target.itemID))
         }
         return result
-    }
-
-    private func canReplace(_ existing: VaultItem, with entry: CredentialImportEntry) -> Bool {
-        existing.canBeReplacedByImport
-            && CredentialImportApplier.kind(existing.content) == CredentialImportApplier.kind(VaultItem(entry.draft).content)
     }
 
     func title(for action: CredentialImportAction, in entry: CredentialImportEntry) -> String {
@@ -429,7 +433,7 @@ final class CredentialExchangeViewModel: ObservableObject {
                 chosen[entry.id] = .addPasskeys(itemID: target.itemID)
                 selected.insert(entry.id)
             } else {
-                chosen[entry.id] = duplicateOverwrite(entry) ?? .create
+                chosen[entry.id] = duplicateOverwrite(entry, offered: offered) ?? .create
                 if entry.isCreatedByDefault { selected.insert(entry.id) }
             }
         }
@@ -437,9 +441,9 @@ final class CredentialExchangeViewModel: ObservableObject {
         selection = selected
     }
 
-    private func duplicateOverwrite(_ entry: CredentialImportEntry) -> CredentialImportAction? {
+    private func duplicateOverwrite(_ entry: CredentialImportEntry, offered: [CredentialImportAction]? = nil) -> CredentialImportAction? {
         guard entry.isDuplicate else { return nil }
-        return options(for: entry).first { if case .overwrite = $0 { true } else { false } }
+        return (offered ?? options(for: entry)).first { if case .overwrite = $0 { true } else { false } }
     }
 
     // MARK: - Field choices
@@ -460,7 +464,8 @@ final class CredentialExchangeViewModel: ObservableObject {
     private(set) var canOverwriteDuplicates = false
     private(set) var canReplaceDuplicates = false
 
-    /// One choice for every duplicate. Those with nothing to overwrite stay as they are.
+    /// A bulk overwrite or replacement must not leave a previous "Add as New" choice
+    /// selected for duplicates without an eligible target.
     func resolveDuplicates(_ handling: DuplicateHandling) {
         guard !busy else { return }
         var actions = actions, selection = selection
@@ -471,11 +476,11 @@ final class CredentialExchangeViewModel: ObservableObject {
                 actions[entry.id] = .create
                 selection.insert(entry.id)
             case .overwrite:
-                guard let action = duplicateOverwrite(entry) else { continue }
+                guard let action = duplicateOverwrite(entry) else { selection.remove(entry.id); continue }
                 actions[entry.id] = action
                 selection.insert(entry.id)
             case .replace:
-                guard let action = duplicateReplacement(entry) else { continue }
+                guard let action = duplicateReplacement(entry) else { selection.remove(entry.id); continue }
                 actions[entry.id] = action
                 selection.insert(entry.id)
             }
@@ -493,6 +498,13 @@ final class CredentialExchangeViewModel: ObservableObject {
     }
 
     func action(for entry: CredentialImportEntry) -> CredentialImportAction { actions[entry.id] ?? .create }
+
+    /// Like choosing a field, choosing an action opts this row into the import.
+    func chooseAction(_ action: CredentialImportAction, for entry: CredentialImportEntry) {
+        guard !busy, options(for: entry).contains(action) else { return }
+        actions[entry.id] = action
+        selection.insert(entry.id)
+    }
 
     /// The existing item the entry's action changes or deletes.
     func existingItem(for entry: CredentialImportEntry) -> VaultItem? {
@@ -552,6 +564,7 @@ final class CredentialExchangeViewModel: ObservableObject {
 
     /// Set when the selection overwrites existing items and the user has not confirmed exactly that.
     @Published var confirmingOverwrite = false
+    private var pendingOverwrite: ExistingItemsPlan?
     private var confirmedOverwrite = ExistingItemsPlan()
 
     /// What an import does to existing items. Replacements have no field choice.
@@ -593,8 +606,8 @@ final class CredentialExchangeViewModel: ObservableObject {
         if case .login(let old) = existing.content {
             let draft = entry.replacementDrafts[existing.id] ?? entry.draft
             let received: [PasskeySummary] = if case .login(let new) = draft.content { new.passkeys } else { [] }
-            let ids = Set(received.compactMap(\.credentialId))
-            passkeys = old.passkeys.filter { $0.credentialId.map { !ids.contains($0) } ?? true }.count
+            let ids = Set(received.compactMap(PasskeyIdentity.init))
+            passkeys = old.passkeys.filter { PasskeyIdentity($0).map(ids.contains) != true }.count
         }
         // Each received file stands for one stored file of that name and size.
         var received = entry.origin.attachments
@@ -627,7 +640,10 @@ final class CredentialExchangeViewModel: ObservableObject {
     }
 
     func confirmOverwrite() {
-        confirmedOverwrite = overwritePlan
+        guard let pendingOverwrite else { return }
+        self.pendingOverwrite = nil
+        // Consent covers only the actions and fields shown in this dialog.
+        confirmedOverwrite = pendingOverwrite
         perform()
     }
 
@@ -1034,6 +1050,7 @@ final class CredentialExchangeViewModel: ObservableObject {
             // Compared with what was confirmed: a choice changed since then is asked about again.
             let plan = overwritePlan
             if !plan.isEmpty, plan != confirmedOverwrite {
+                pendingOverwrite = plan
                 overwriteCount = plan.fields.count
                 summarizeReplacements(plan)
                 confirmingOverwrite = true
@@ -1134,6 +1151,7 @@ final class CredentialExchangeViewModel: ObservableObject {
         let result = applier.result
         completed = start + result.appliedCount
         passkeyMergeConfirmed = false
+        pendingOverwrite = nil
         confirmedOverwrite = .init()
         protectedItemsVerified = false
         let applied = result.appliedEntryIDs
@@ -1420,6 +1438,7 @@ final class CredentialExchangeViewModel: ObservableObject {
         differenceCache = [:]
         fieldChoices = [:]
         confirmingOverwrite = false
+        pendingOverwrite = nil
         confirmedOverwrite = .init()
         protectedItemsVerified = false
         performsAfterVerification = false

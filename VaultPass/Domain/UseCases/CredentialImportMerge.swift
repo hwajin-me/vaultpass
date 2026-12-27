@@ -7,7 +7,7 @@ nonisolated struct CredentialImportField: Identifiable, Equatable, Sendable {
         /// A fixed field of the item's kind, for example "password".
         case builtIn(String)
         /// By normalized address.
-        case website(String)
+        case website(String, occurrence: Int = 0)
         /// By exact name and 0-based position among the comparable fields with that name.
         case custom(name: String, occurrence: Int)
         case links, attachments, passkeys, icon, tags
@@ -111,7 +111,13 @@ nonisolated enum CredentialImportMerge {
         add(.name, "Name", draft.name)
         for slot in slots(draft.content) { add(.builtIn(slot.id), slot.label, slot.read(draft.content), secret: slot.isSecret) }
         if case .login(let login) = draft.content {
-            for uri in login.uris { add(.website(address(uri.uri)), "Website", uri.uri) }
+            // Creation preserves every source URI. Only the merge comparison groups by address.
+            var occurrences: [String: Int] = [:]
+            for uri in login.uris {
+                let key = address(uri.uri)
+                add(.website(key, occurrence: occurrences[key, default: 0]), "Website", uri.uri)
+                occurrences[key, default: 0] += 1
+            }
         }
         for field in numbered(draft.metadataFields) where !isLayout(field.field) {
             add(field.key, label(field.field), field.field.value, secret: isSecret(field.field))
@@ -156,7 +162,7 @@ nonisolated enum CredentialImportMerge {
             switch field.key {
             case .name: draft.name = theirs.name
             case .builtIn(let id): slots[id]?.copy(theirs.content, &draft.content)
-            case .website(let key): writeWebsite(key, change: field.change, from: theirs, to: &draft)
+            case .website(let key, _): writeWebsite(key, change: field.change, from: theirs, to: &draft)
             case .tags:
                 let currentFields = draft.metadataFields.map(\.customField)
                 let merged = ItemTags.setting(ItemTags.tags(in: currentFields) + entry.origin.tags, in: currentFields)

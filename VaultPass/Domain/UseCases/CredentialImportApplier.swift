@@ -482,7 +482,8 @@ final class CredentialImportApplier {
     private static func holdsPasskeys(_ item: VaultItem, of draft: DraftVaultItem) -> Bool {
         guard case .login(let wanted) = draft.content else { return true }
         guard case .login(let stored) = item.content else { return wanted.passkeys.isEmpty }
-        return Set(wanted.passkeys.compactMap(\.credentialId)).isSubset(of: stored.passkeys.compactMap(\.credentialId))
+        let saved = Set(stored.passkeys.compactMap(PasskeyIdentity.init))
+        return wanted.passkeys.allSatisfy { PasskeyIdentity($0).map(saved.contains) == true }
     }
 
     /// Deletes a replaced item for good. The order keeps every value in the vault at all times: the

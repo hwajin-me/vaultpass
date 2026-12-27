@@ -95,6 +95,8 @@ struct CredentialImportProgressView: View {
     let progress: CredentialImportProgress
     /// Off once the user scrolls, so the list is not pulled away while they read it.
     @State private var follows = true
+    @State private var lastScroll: ContinuousClock.Instant?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.headerGap) {
@@ -131,7 +133,13 @@ struct CredentialImportProgressView: View {
                 }
                     .onScrollPhaseChange { _, phase in if phase == .interacting { follows = false } }
                     .onChange(of: progress.current?.id) { _, id in
-                        if follows, let id { proxy.scrollTo(id, anchor: .center) }
+                        // Large batches can advance many rows per frame. Keep the text live
+                        // without continuously moving the list or interrupting manual scrolling.
+                        guard follows, !reduceMotion, let id else { return }
+                        let now = ContinuousClock.now
+                        if let lastScroll, now - lastScroll < .milliseconds(150), id != progress.rows.last?.id { return }
+                        lastScroll = now
+                        proxy.scrollTo(id, anchor: .center)
                     }
             }
         }

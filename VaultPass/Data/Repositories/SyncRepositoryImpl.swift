@@ -523,7 +523,11 @@ actor SyncRepositoryImpl: SyncRepository {
         try await requireCurrentSession(cryptoGeneration: cryptoGeneration, vaultGeneration: vaultGeneration)
         await accessState?.setMode(cachedRevision == nil ? .online : (snapshot == nil ? .offlineReadOnly : .refreshing))
         if let identityGeneration {
-            await credentialIdentities?.replace(items: items, expectedGeneration: identityGeneration)
+            // A local edit may have landed since populate(). Read the current projection
+            // through the same ordered refresh path as the add/edit/delete hook.
+            await credentialIdentities?.vaultItemsChanged(expectedGeneration: identityGeneration) { [vaultRepository] in
+                try await vaultRepository.itemsSnapshot().items
+            }
         }
         try await requireCurrentSession(cryptoGeneration: cryptoGeneration, vaultGeneration: vaultGeneration)
         // Launch/unlock already syncs through this repository. Drain only online,

@@ -83,7 +83,7 @@ struct CredentialImportPreviewView: View {
                 get: { model.selection.contains(entry.id) },
                 set: { if $0 { model.selection.insert(entry.id) } else { model.selection.remove(entry.id) } }))
                 .disabled(model.busy)
-            if model.options(for: entry).count > 1 { CredentialImportActionPicker(model: model, entry: entry) }
+            CredentialImportActionPicker(model: model, entry: entry, showSingleAction: false)
             if case .replace = model.action(for: entry), let existing = model.existingItem(for: entry) {
                 let lost = model.loss(replacing: existing, with: entry)
                 InlineNotice(message: "“\(existing.name)” is deleted permanently and this item takes its place."
@@ -150,6 +150,7 @@ struct CredentialImportPreviewView: View {
     }
 
     @ViewBuilder private var fieldSection: some View {
+        let fields = self.fields
         if fields.isEmpty {
             Section { Text(choosesFields ? "The existing item already has these values." : "This item has no values.") }
         } else if choosesFields {
@@ -163,13 +164,17 @@ struct CredentialImportPreviewView: View {
                     })) { difference(field) }
                 }
             } header: {
-                HStack {
-                    Text("\(chosen.count) of \(fields.count) differences overwritten")
-                    Spacer()
-                    Button("All") { model.setChosen(Set(fields.map(\.key)), for: entry) }
-                        .accessibilityLabel("Overwrite all differences")
-                    Button("None") { model.setChosen([], for: entry) }
-                        .accessibilityLabel("Overwrite no differences")
+                let summary = Text("\(chosen.count) of \(fields.count) differences selected").monospacedDigit()
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        summary
+                        Spacer()
+                        fieldButtons(fields)
+                    }
+                    VStack(alignment: .leading, spacing: Spacing.headerGap) {
+                        summary
+                        fieldButtons(fields)
+                    }
                 }
             } footer: {
                 Text("Fields that are off keep their value in VaultPass. Values that are the same are not listed.")
@@ -185,6 +190,15 @@ struct CredentialImportPreviewView: View {
                     .accessibilityElement(children: .combine)
                 }
             }
+        }
+    }
+
+    private func fieldButtons(_ fields: [CredentialImportField]) -> some View {
+        HStack(spacing: Spacing.itemRowGap) {
+            Button("All") { model.setChosen(Set(fields.map(\.key)), for: entry) }
+                .accessibilityLabel("Overwrite all differences")
+            Button("None") { model.setChosen([], for: entry) }
+                .accessibilityLabel("Overwrite no differences")
         }
     }
 
@@ -218,16 +232,17 @@ struct CredentialImportPreviewView: View {
 struct CredentialImportActionPicker: View {
     @ObservedObject var model: CredentialExchangeViewModel
     let entry: CredentialImportEntry
+    var showSingleAction = true
 
     var body: some View {
         let offered = model.options(for: entry)
         if offered.count > 1 {
-            Picker("Action", selection: Binding(get: { model.action(for: entry) }, set: { model.actions[entry.id] = $0 })) {
+            Picker("Action", selection: Binding(get: { model.action(for: entry) }, set: { model.chooseAction($0, for: entry) })) {
                 ForEach(offered, id: \.self) { Text(model.title(for: $0, in: entry)).tag($0) }
             }
             .disabled(model.busy)
             .accessibilityLabel("Action for \(entry.draft.name)")
-        } else {
+        } else if showSingleAction {
             Text("Add as new item").font(Typography.fieldLabel).foregroundStyle(.secondary)
         }
     }
@@ -240,12 +255,12 @@ struct CredentialImportDuplicatesMenu: View {
     var body: some View {
         let count = model.duplicates.count
         if count > 0 {
-            Menu("\(count) Duplicates") {
+            Menu(count == 1 ? "1 Duplicate" : "\(count) Duplicates") {
                 if model.canOverwriteDuplicates {
-                    Button("Overwrite Existing Items") { model.resolveDuplicates(.overwrite) }
+                    Button("Overwrite Matching Items") { model.resolveDuplicates(.overwrite) }
                 }
                 if model.canReplaceDuplicates {
-                    Button("Replace Existing Items (Delete Them)", role: .destructive) { model.resolveDuplicates(.replace) }
+                    Button("Replace Matching Items (Delete Them)", role: .destructive) { model.resolveDuplicates(.replace) }
                 }
                 Button("Add as New Items") { model.resolveDuplicates(.addNew) }
                 Button("Skip") { model.resolveDuplicates(.skip) }

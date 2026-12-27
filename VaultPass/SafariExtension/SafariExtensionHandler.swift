@@ -285,6 +285,10 @@ final class SafariExtensionState {
             }
         },
         dismiss: { SafariPopoverController.shared.dismissPopover() },
+        clearRowState: {
+            SafariExtensionState.shared.rowActions.clear()
+            SafariIconStore.shared.clear()
+        },
         recordUse: { LoginUsage.record(itemID: $0) },
         defaults: UserDefaults.standard,
         signIn: signIn,

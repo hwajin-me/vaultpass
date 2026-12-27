@@ -20,6 +20,8 @@ struct VaultPassMobileApp: App {
         let root = RootViewModel(container: container)
         SyncVaultIntent.root = root
         container.credentialExchange.onImportCompleted = { [weak browser = root.vaultBrowserVM] in
+            // Imports bypass the editor. Request the same coalesced offline/AutoFill refresh.
+            browser?.lastLocalEditAt = Date()
             browser?.refreshItems()
             browser?.refreshCounts()
         }

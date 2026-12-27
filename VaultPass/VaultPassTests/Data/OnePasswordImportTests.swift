@@ -514,6 +514,9 @@ final class OnePasswordImportTests: XCTestCase {
             item("003", "One", details: ["notesPlain": "1"], uuid: id), item("003", "Two", details: ["notesPlain": "2"], uuid: id)])
         XCTAssertNil(content(result, "One")?.1.sourceItemID)
         XCTAssertNil(content(result, "Two")?.1.sourceItemID)
+        XCTAssertNil(content(result, "One")?.1.sourceKey, "An ambiguous source must not drive an automatic update")
+        XCTAssertNil(content(result, "Two")?.1.sourceKey)
+        XCTAssertNotNil(content(result, "Site")?.1.sourceKey)
         XCTAssertNotNil(content(result, "Site")?.1.signInSourceID, "The link stays and is reported as not made")
     }
 
@@ -525,6 +528,15 @@ final class OnePasswordImportTests: XCTestCase {
         let data = try JSONSerialization.data(withJSONObject: ["accounts": [account("A"), account("B")]])
         let result = try OnePasswordExportMapper.batch(exportData: data)
         XCTAssertEqual(Set(result.origins.values.compactMap(\.sourceItemID)).count, 2)
+        XCTAssertTrue(result.origins.values.allSatisfy { $0.sourceKey == nil })
+    }
+
+    func testMissingItemIDsNeverCreateARepeatTransferKey() throws {
+        var first = item("003", "Missing", details: ["notesPlain": "x"])
+        first["uuid"] = nil
+        let result = try batch([first, item("003", "Empty", details: ["notesPlain": "y"], uuid: "")])
+        XCTAssertEqual(result.drafts.count, 2)
+        XCTAssertTrue(result.origins.values.allSatisfy { $0.sourceKey == nil && $0.sourceItemID == nil })
     }
 
     func testWebsiteLabelsWrittenByTheUserAreKept() throws {

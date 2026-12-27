@@ -170,13 +170,14 @@ final class SafariPopoverModelTests: XCTestCase {
     /// Made on first use: the test case's own init is not on the main actor.
     private var windowContexts: SafariWindowContexts?
 
-    private func makeModel() -> SafariPopoverModel {
+    private func makeModel(clearRowState: @escaping @MainActor () -> Void = {}) -> SafariPopoverModel {
         page = page ?? FakePage()
         app = app ?? FakeApp()
         let contexts = self.contexts
         let windowContexts = self.windowContexts ?? SafariWindowContexts(choices: VaultContextWindowChoices())
         self.windowContexts = windowContexts
-        return SafariPopoverModel(.init(channel: page, app: app.client, dismiss: { [weak self] in self?.dismissals += 1 }, recordUse: { [weak self] in self?.used.append($0) },
+        return SafariPopoverModel(.init(channel: page, app: app.client, dismiss: { [weak self] in self?.dismissals += 1 },
+                                        clearRowState: clearRowState, recordUse: { [weak self] in self?.used.append($0) },
                                         defaults: AppDefaults.ephemeral(), retryInterval: .seconds(3600), retryLimit: .zero,
                                         now: { [unowned self] in self.clock }, contexts: { contexts }, windowContexts: windowContexts,
                                         autoSubmit: { [unowned self] in self.autoSubmit },
@@ -397,6 +398,20 @@ final class SafariPopoverModelTests: XCTestCase {
         let listing = Task { await model.refresh() }
         for _ in 0..<200 where !shown() { await Task.yield() }
         return listing
+    }
+
+    func testRefreshingSameItemClearsRevealsAndReloadsIcons() async {
+        var clears = 0
+        let model = makeModel { clears += 1 }
+        await model.refresh()
+        let first = model.listing
+        let rows = model.rows.map(\.itemID)
+        XCTAssertFalse(rows.isEmpty)
+        await model.refresh()
+        XCTAssertEqual(rows, model.rows.map(\.itemID))
+        XCTAssertNotEqual(first, model.listing)
+        XCTAssertEqual(clears, 2)
+        model.close()
     }
 
     func testReopeningShowsTheLastRowsBeforeTheAppAnswers() async throws {

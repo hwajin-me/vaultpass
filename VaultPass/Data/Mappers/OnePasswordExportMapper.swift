@@ -53,6 +53,8 @@ nonisolated enum OnePasswordExportMapper {
         var trashed = 0
         var attachmentsMissing = 0
         var claimed = Set<String>()
+        // A repeated source key is ambiguous even across accounts lacking their IDs.
+        var firstDraft: [String: String] = [:]
         // By document ID: scanning every file for every attachment is slow on a large export.
         var filesByID: [String: ArchiveFile] = [:]
         for file in files {
@@ -100,14 +102,25 @@ nonisolated enum OnePasswordExportMapper {
                         batch.pending.append(.init(title: item.title, reason: "This item contains nothing VaultPass can store"))
                         continue
                     }
-                    let uuid = string(raw["uuid"]) ?? draft.id
+                    let uuid = string(raw["uuid"]) ?? ""
+                    var sourceKey: String?
+                    if !uuid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        let key = CredentialExchangeMapper.sourceKey(
+                            ["1password-1pux", accountID, vaultID, uuid].map { Data($0.utf8) })
+                        if let first = firstDraft[key] {
+                            // Neither entry can safely update the item from an earlier import.
+                            batch.origins[first]?.sourceKey = nil
+                        } else {
+                            firstDraft[key] = draft.id
+                            sourceKey = key
+                        }
+                    }
                     batch.origins[draft.id] = CredentialImportOrigin(
-                        sourceKey: CredentialExchangeMapper.sourceKey(
-                            ["1password-1pux", accountID, vaultID, uuid].map { Data($0.utf8) }),
+                        sourceKey: sourceKey,
                         folderPath: vaultName.flatMap { $0.isEmpty ? nil : String($0.replacingOccurrences(of: "/", with: "-").prefix(256)) },
                         tags: item.tags, isArchived: state == "archived", passkeyCount: item.passkeys.count,
                         // An ID used twice names no single item: a link to it is reported, not guessed.
-                        sourceItemID: occurrences[uuid] == 1 ? linkID(account: linkScope, item: uuid) : nil,
+                        sourceItemID: !uuid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && occurrences[uuid] == 1 ? linkID(account: linkScope, item: uuid) : nil,
                         signInSourceID: item.signInItem.map { linkID(account: linkScope, item: $0) },
                         relatedSourceIDs: item.relatedItems.map { linkID(account: linkScope, item: $0) },
                         attachments: item.attachments, icon: item.icon)

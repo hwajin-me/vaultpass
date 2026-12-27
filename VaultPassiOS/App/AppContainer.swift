@@ -22,6 +22,7 @@ final class AppContainer: ObservableObject {
     let itemHistory: any ItemHistoryRepository
     let usernameGeneration: UsernameGeneration
     let refreshAutoFillRanks: () async -> Void
+    let refreshAutoFillIndex: () async -> Void
     let faviconLoader: FaviconLoader
     let metadataIconLoader: MetadataIconLoader
     /// Receives logins and passkeys that another app hands over through iOS.
@@ -195,6 +196,7 @@ final class AppContainer: ObservableObject {
         faviconLoader = stores.network.map { FaviconLoader(session: $0) } ?? FaviconLoader(disk: iconDisk)
         vaultStore = vault
         itemHistory = history
+        refreshAutoFillIndex = { await identities.vaultItemsChanged { try await vault.allItems() } }
         refreshAutoFillRanks = { await identities.preferencesChanged { try await vault.allItems() } }
         vaultKeyCache = keyCache
         orgKeyCache = orgKeys

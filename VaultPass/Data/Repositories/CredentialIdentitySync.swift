@@ -8,7 +8,10 @@ import os
 actor CredentialIdentitySync {
     private let store: any CredentialIdentityStore
     private var generation: UInt64 = 0
-    private var pending: Task<Void, Never>?
+    /// Reads can finish out of order while this actor is suspended on the vault.
+    private var refreshSequence: UInt64 = 0
+    private var pending: Task<Bool, Never>?
+    private var needsRetry = false
     /// Current AutoFill order and Login Priority field names, read at each rebuild.
     private let currentOrder: @Sendable () -> LoginOrder
     private let currentPriorityFieldNames: @Sendable () -> [String]
@@ -28,7 +31,7 @@ actor CredentialIdentitySync {
     /// (`FieldIntegrations.didChangeNotification`, `SharedPreferences.publish`). Rebuilds the
     /// index from the vault's current items when the ranks could differ; otherwise a no-op.
     func preferencesChanged(items snapshot: @Sendable () async throws -> [VaultItem]) async {
-        guard indexedOrder != nil, currentOrder() != indexedOrder || currentPriorityFieldNames() != indexedPriorityFieldNames
+        guard indexedOrder != nil, needsRetry || currentOrder() != indexedOrder || currentPriorityFieldNames() != indexedPriorityFieldNames
         else { return }
         await vaultItemsChanged(snapshot)
     }
@@ -40,10 +43,10 @@ actor CredentialIdentitySync {
         indexedOrder = order
         indexedPriorityFieldNames = names
         let records = items.flatMap { item -> [CredentialIdentityRecord] in
-            let rank = LoginMatchRanking.identityRank(for: item, order: order, priorityFieldNames: names)
             // Archived items are kept but never suggested (also filtered by `allItems()`).
             guard item.isInActiveVault, item.reprompt == 0, item.offersAutoFill,
                   case .login(let login) = item.content else { return [] }
+            let rank = LoginMatchRanking.identityRank(for: item, order: order, priorityFieldNames: names)
             let username = login.username ?? ""
             let passkeys: [CredentialIdentityRecord] = login.passkeys.compactMap { passkey in
                 guard let rpId = passkey.rpId, !rpId.isEmpty,
@@ -75,14 +78,20 @@ actor CredentialIdentitySync {
             }
             return passwords + passkeys + codes
         }
-        await enqueue(Array(Set(records)))
+        let sequence = refreshSequence
+        let indexed = await enqueue(Array(Set(records)))
+        guard generation == expectedGeneration, sequence == refreshSequence else { return }
+        needsRetry = !indexed
     }
     /// Hook for `VaultRepositoryImpl.setOnItemsChanged`: after an add, edit, delete,
     /// restore or passkey removal, re-index from the repository's current items so a
     /// deleted login stops appearing in QuickType immediately rather than at the next sync.
     /// The generation is captured first, so a lock or sign-out during the read wins.
-    func vaultItemsChanged(_ snapshot: @Sendable () async throws -> [VaultItem]) async {
+    func vaultItemsChanged(expectedGeneration: UInt64? = nil, _ snapshot: @Sendable () async throws -> [VaultItem]) async {
+        if let expectedGeneration, expectedGeneration != generation { return }
         let expected = generation
+        refreshSequence &+= 1
+        let sequence = refreshSequence
         let items: [VaultItem]
         do { items = try await snapshot() }
         catch {
@@ -90,6 +99,7 @@ actor CredentialIdentitySync {
             Logger(subsystem: "com.vaultpass", category: "AutoFill").info("Credential index refresh skipped: vault unavailable")
             return
         }
+        guard sequence == refreshSequence else { return }
         await replace(items: items, expectedGeneration: expected)
     }
 
@@ -97,18 +107,25 @@ actor CredentialIdentitySync {
         generation &+= 1
         indexedOrder = nil
         indexedPriorityFieldNames = nil
-        await enqueue([])
+        needsRetry = false
+        _ = await enqueue([])
     }
-    private func enqueue(_ records: [CredentialIdentityRecord]) async {
+
+    private func enqueue(_ records: [CredentialIdentityRecord]) async -> Bool {
         let previous = pending
         let store = store
         let next = Task {
-            await previous?.value
-            do { try await store.replace(records) }
-            catch { Logger(subsystem: "com.vaultpass", category: "AutoFill").error("Credential index update failed") }
+            _ = await previous?.value
+            do {
+                try await store.replace(records)
+                return true
+            } catch {
+                Logger(subsystem: "com.vaultpass", category: "AutoFill").error("Credential index update failed")
+                return false
+            }
         }
         pending = next
-        await next.value
+        return await next.value
     }
 }
 

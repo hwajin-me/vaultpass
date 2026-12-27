@@ -368,10 +368,10 @@ nonisolated enum CredentialImportReview {
         guard removed > 0 else { return 0 }
         let item = VaultItem(draft)
         guard case .login(let login) = item.content else { return 0 }
-        let ids = Set(kept.map(\.credentialId))
+        let ids = Set(kept.map { PasskeyIdentity(rpId: $0.rpId, credentialId: $0.credentialId) })
         var content = ItemContent.login(LoginContent(username: login.username, password: login.password, uris: login.uris,
             totp: login.totp, notes: login.notes, customFields: login.customFields,
-            passkeys: login.passkeys.filter { $0.credentialId.map(ids.contains) ?? false }))
+            passkeys: login.passkeys.filter { PasskeyIdentity($0).map(ids.contains) == true }))
         content.updateContext = kept.isEmpty ? nil : CipherUpdateContext(state: ImportedPasskeys(kept))
         draft = DraftVaultItem(VaultItem(id: item.id, name: item.name, isFavorite: item.isFavorite, isDeleted: item.isDeleted,
             creationDate: item.creationDate, revisionDate: item.revisionDate, content: content,

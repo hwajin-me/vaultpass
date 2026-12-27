@@ -58,6 +58,13 @@ final class CredentialImportMergeTests: XCTestCase {
         return applier.result
     }
 
+    func testContentsGiveEveryWebsiteAUniqueRowEvenForEquivalentURLs() {
+        let incoming = entry(login(uris: ["https://a.example", "https://A.example:443/", "https://b.example"]))
+        let rows = CredentialImportMerge.contents(of: incoming).filter { $0.label == "Website" }
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertEqual(Set(rows.map(\.id)).count, rows.count)
+    }
+
     func testReceivedIconIsSetOnceAndNeverReplacesOne() async throws {
         let vault = vault([login()]), uploader = IconUploader()
         _ = try await runIcon(vault, uploader)
@@ -351,6 +358,24 @@ final class CredentialImportMergeTests: XCTestCase {
         XCTAssertEqual(store.updateCallCount, 0)
         let updated = try await store.itemDetail(id: "mine")
         XCTAssertFalse(updated.isFavorite)
+    }
+
+    func testStrippingOneSiteKeepsOnlyTheOtherSitesMatchingSummary() throws {
+        let id = Data([1, 2, 3])
+        let sites = ["a.example", "b.example"]
+        let credentials = sites.map { site in
+            CryptoKitPasskeyCredential(id: id, rpId: site, userHandle: Data([1]), userName: "me",
+                userDisplayName: "Me", counter: 0, discoverable: true, key: P256.Signing.PrivateKey())
+        }
+        let summaries = sites.map { PasskeySummary(rpId: $0, userName: "me", creationDate: nil, credentialId: id) }
+        var content = ItemContent.login(LoginContent(username: "me", password: nil, uris: [], totp: nil, notes: nil,
+                                                     customFields: [], passkeys: summaries))
+        content.updateContext = CipherUpdateContext(state: ImportedPasskeys(credentials))
+        var draft = DraftVaultItem(VaultItem(id: "site", name: "Site", isFavorite: false, isDeleted: false,
+                                             creationDate: t0, revisionDate: t0, content: content))
+        XCTAssertEqual(CredentialImportReview.stripPasskeys(&draft) { $0.rpId == sites[0] }, 1)
+        guard case .login(let login) = draft.content else { return XCTFail("Expected login") }
+        XCTAssertEqual(login.passkeys.compactMap(\.rpId), [sites[1]])
     }
 
     func testActivePasskeyOnDifferentHostIsDuplicateAndTrashedPasskeyIsNotStripped() async throws {

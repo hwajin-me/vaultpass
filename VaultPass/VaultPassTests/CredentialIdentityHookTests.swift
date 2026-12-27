@@ -48,6 +48,34 @@ final class CredentialIdentityHookTests: XCTestCase {
         XCTAssertFalse(records.contains { $0.recordIdentifier == "guarded" })
     }
 
+    func testLateSnapshotCannotPutADeletedLoginBackInQuickType() async {
+        let store = RecordingStore()
+        let sync = CredentialIdentitySync(store: store)
+        await sync.vaultItemsChanged {
+            await sync.vaultItemsChanged { [Self.login("added")] }
+            return [Self.login("deleted")]
+        }
+        let history = await store.history
+        XCTAssertEqual(history.map { $0.map(\.recordIdentifier) }, [["added"]])
+    }
+
+    func testFailedStoreWriteCanRetryWithoutChangingRanks() async {
+        actor TransientStore: CredentialIdentityStore {
+            var attempts = 0
+            func replace(_ identities: [CredentialIdentityRecord]) throws {
+                attempts += 1
+                if attempts == 1 { throw Locked() }
+            }
+        }
+        let store = TransientStore()
+        let sync = CredentialIdentitySync(store: store)
+        await sync.vaultItemsChanged { [Self.login("new")] }
+        await sync.preferencesChanged { [Self.login("new")] }
+        await sync.preferencesChanged { [Self.login("new")] }
+        let attempts = await store.attempts
+        XCTAssertEqual(attempts, 2)
+    }
+
     func testLockDuringReadWinsAndUnavailableVaultChangesNothing() async throws {
         let store = RecordingStore()
         let sync = CredentialIdentitySync(store: store)

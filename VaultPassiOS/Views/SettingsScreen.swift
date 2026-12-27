@@ -60,7 +60,7 @@ struct SettingsScreen: View {
             }
             Section {
                 link("Security", "lock", .blue) { SecuritySettings(container: container, settings: settings) }
-                link("AutoFill", "keyboard", .green) { AutoFillSettings(settings: settings) }
+                link("AutoFill", "keyboard", .green) { AutoFillSettings(settings: settings, refreshIndex: container.refreshAutoFillIndex) }
                 link("Appearance", "paintbrush", .purple) { AppearanceSettings(settings: settings) }
                 link("Generator", "wand.and.stars", .indigo) { GeneratorSettingsPane() }
                 link("Custom Fields", "list.bullet.rectangle", .brown) { CustomFieldSettingsPane(viewModel: settings) }
@@ -297,6 +297,7 @@ private struct HistorySettings: View {
 
 private struct AutoFillSettings: View {
     @ObservedObject var settings: SettingsSyncViewModel
+    let refreshIndex: () async -> Void
     @State private var isEnabled: Bool?
     @State private var failure: String?
     @Environment(\.scenePhase) private var phase
@@ -331,7 +332,16 @@ private struct AutoFillSettings: View {
                 Text("Best match puts logins with a higher Login Priority first, then the closest matching subdomain, favorites and recently used logins.")
             }
         }
-        .task(id: phase) { isEnabled = await ASCredentialIdentityStore.shared.state().isEnabled }
+        .task(id: phase) {
+            guard phase == .active else { return }
+            let enabled = await ASCredentialIdentityStore.shared.state().isEnabled
+            if !Task.isCancelled { isEnabled = enabled }
+        }
+        .onChange(of: isEnabled) { previous, enabled in
+            // While disabled the system ignores replacements. Populate it immediately
+            // after the in-app prompt or a return from Settings.
+            if previous == false, enabled == true { Task { await refreshIndex() } }
+        }
     }
 }
 

@@ -49,6 +49,8 @@ final class SafariPopoverModel {
         var openApp: @MainActor () -> Void = {}
         var launchSettingsHost: @MainActor () async -> Bool = { false }
         var dismiss: @MainActor () -> Void = {}
+        /// Reveals and icons belong to a single listing, even if the row IDs stay the same.
+        var clearRowState: @MainActor () -> Void = {}
         /// Called with the item id after a login was filled (not in private windows); the
         /// extension passes `LoginUsage.record`, so the shared "last used" order learns from it.
         var recordUse: @MainActor (String) -> Void = { _ in }
@@ -244,7 +246,7 @@ final class SafariPopoverModel {
     /// values it already received into the page.
     @ObservationIgnored private var session: UInt64 = 0
     /// Changes with every listing; an older listing still in flight stops at its next check.
-    @ObservationIgnored private var listing: UInt64 = 0
+    private(set) var listing: UInt64 = 0
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
     /// The latest listing's request to the app: cancelled by a newer listing and on closing, so
     /// an outdated one does not stay in line ahead of it.
@@ -386,6 +388,7 @@ final class SafariPopoverModel {
         isShown = true
         retry?.cancel(); retry = nil
         listingRequest?.cancel(); listingRequest = nil
+        dependencies.clearRowState()
         listing &+= 1
         let session = self.session, listing = self.listing
         /// False once the popover closed or a newer listing started: stop without touching state.

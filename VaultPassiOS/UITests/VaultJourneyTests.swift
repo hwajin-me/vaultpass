@@ -642,12 +642,20 @@ final class VaultJourneyTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["sample-1"].exists, "The password stays hidden until revealed")
         XCTAssertFalse(app.buttons["Add Attachment"].exists, "Nothing can be added to an item that is not saved yet")
         shoot("import-preview")
-        app.buttons["import.preview.done"].firstMatch.tap()
-        let destination = app.switches["import.destination"].firstMatch
-        for _ in 0..<6 where !destination.isHittable { app.swipeDown() }
-        if destination.exists { destination.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+        let donePreview = app.buttons["import.preview.done"].firstMatch
+        donePreview.tap()
+        XCTAssertTrue(donePreview.waitForNonExistence(timeout: 10), "The preview must close before reviewing the destination")
         let start = app.buttons["import.confirm"].firstMatch
         expect(start, "Import button")
+        // The account-free fixture has no destination switch. Avoid six unnecessary swipes
+        // and require a real confirmation whenever the account choice blocks import.
+        if !start.isEnabled {
+            let destination = app.switches["import.destination"].firstMatch
+            for _ in 0..<6 where !destination.isHittable { app.swipeDown() }
+            XCTAssertTrue(destination.isHittable)
+            destination.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        }
+        XCTAssertTrue(start.isEnabled)
         start.tap()
         expect(app.progressIndicators["import.progress"].firstMatch, "Overall progress")
         shoot("import-progress")

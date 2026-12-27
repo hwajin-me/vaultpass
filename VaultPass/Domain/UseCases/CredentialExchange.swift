@@ -235,6 +235,11 @@ nonisolated struct PasskeyIdentity: Hashable, Sendable {
         self.rpId = rpId.lowercased()
         self.credentialId = credentialId
     }
+
+    init?(_ summary: PasskeySummary) {
+        guard let site = summary.rpId, !site.isEmpty, let id = summary.credentialId, !id.isEmpty else { return nil }
+        self.init(rpId: site, credentialId: id)
+    }
 }
 
 /// Adds received passkeys to an existing login. Implemented by the vault repository, which

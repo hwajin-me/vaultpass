@@ -110,6 +110,34 @@ final class SafariItemsRevisionTests: XCTestCase {
         XCTAssertEqual(taken, 4)
     }
 
+    func testSameTimestampEditInvalidatesOldSiteWithAndWithoutRevision() async throws {
+        let original = Self.login("login", host: "shop.test")
+        let edited = Self.login("login", host: "other.test")
+        for revisioned in [true, false] {
+            let session = SafariFillSession()
+            _ = try await session.handle(summaries(), peerTrusted: true, generation: 1, items: [original], revision: revisioned ? 1 : nil)
+            let reply = try await session.handle(summaries(), peerTrusted: true, generation: 1, items: [edited], revision: revisioned ? 2 : nil)
+            let rows = try XCTUnwrap((JSONSerialization.jsonObject(with: reply) as? [String: Any])?["items"] as? [[String: Any]])
+            XCTAssertTrue(rows.isEmpty)
+        }
+    }
+
+    func testMovedLoginInvalidatesContextAndArchivedLoginLeavesIndex() async {
+        let item = Self.login("login", host: "shop.test")
+        func moved(archived: Bool) -> VaultItem {
+            VaultItem(id: item.id, name: item.name, isFavorite: false, isDeleted: false, creationDate: item.creationDate,
+                      revisionDate: item.revisionDate, content: item.content, folderId: "new", collectionIds: ["team"],
+                      archivedDate: archived ? .now : nil)
+        }
+        let session = SafariFillSession()
+        let first = await session.index(for: [item])
+        let next = await session.index(for: [moved(archived: false)])
+        XCTAssertNotEqual(first.fingerprint, next.fingerprint)
+        let archived = moved(archived: true)
+        let last = await session.index(for: [archived])
+        XCTAssertNil(last.item(item.id, in: [archived]))
+    }
+
     func testAListedLoginStillMatchesWithAKnownRevision() async throws {
         let session = SafariFillSession()
         let items = [Self.login("shop", host: "shop.test")]

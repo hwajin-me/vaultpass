@@ -79,11 +79,16 @@ extension VaultRepositoryImpl: CredentialImportPasskeyMerging {
         let orgKeys = await orgKeyCache.snapshot()
         guard generation == sessionGeneration else { throw VaultError.vaultLocked }
         let keys = try encryptionKeys(for: item.organizationId, vaultKeys: vaultKeys, orgKeys: orgKeys)
-        var present = Set(try mapper.passkeyCredentials(in: context, wrappingKeys: keys).map(\.credentialId))
+        var present = Set(try mapper.passkeyCredentials(in: context, wrappingKeys: keys).map {
+            PasskeyIdentity(rpId: $0.rpId, credentialId: $0.credentialId)
+        })
         var added = 0
-        for credential in imported where !present.contains(credential.credentialId) {
+        for credential in imported {
+            let id = PasskeyIdentity(rpId: credential.rpId, credentialId: credential.credentialId)
+            guard present.insert(id).inserted else { continue }
+            // The mapper refuses same-ID collisions within one cipher. Surface that refusal
+            // instead of reporting a different site's passkey as already imported.
             context = try mapper.addingPasskey(credential, to: context, wrappingKeys: keys)
-            present.insert(credential.credentialId)
             added += 1
         }
         guard added > 0 else { return item }

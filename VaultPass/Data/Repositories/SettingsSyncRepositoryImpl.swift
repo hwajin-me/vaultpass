@@ -145,7 +145,7 @@ final class SettingsSyncRepositoryImpl: SettingsSyncRepository {
         lastRemoteSettings = nil
         defaults.set(enabled, forKey: Self.enabledKey)
         error = nil
-        if enabled { synchronize() }
+        if enabled { synchronize() } else { publishTask?.cancel(); publishTask = nil }
         onChange?()
     }
 
@@ -174,7 +174,10 @@ final class SettingsSyncRepositoryImpl: SettingsSyncRepository {
     }
 
     private func receiveExternalChange() {
-        guard isEnabled, let data = store.data(forKey: Self.cloudKey) else {
+        guard isEnabled else { return }
+        guard let data = store.data(forKey: Self.cloudKey) else {
+            // The schema guard belongs to the current record, not to the device.
+            futureSchema = false
             lastRemoteSettings = nil
             return
         }
@@ -286,21 +289,31 @@ final class SettingsSyncRepositoryImpl: SettingsSyncRepository {
         receiveExternalChange()
         guard !futureSchema else { return }
         do {
-            if let data = store.data(forKey: Self.cloudKey) {
-                let remote = try JSONDecoder().decode(SettingsSyncEnvelope.self, from: data)
-                let keys = try JSONSerialization.jsonObject(with: JSONEncoder().encode(envelope.settings)) as? [String: Any] ?? [:]
-                // Aliases merge per entry, outside the per-key timestamps: a name only this device
-                // has must be written even when the cloud copy is newer overall.
-                let hasOwnAliases = envelope.settings.passkeyAliases != remote.settings.passkeyAliases
-                guard hasOwnAliases || keys.keys.contains(where: { key in
-                    let date = envelope.keyDates?[key] ?? envelope.modifiedAt
-                    let other = remote.keyDates?[key] ?? remote.modifiedAt
-                    return date > other || (date == other && (envelope.keyWriters?[key] ?? envelope.writer) > (remote.keyWriters?[key] ?? remote.writer))
-                }) else { return }
-            }
             var raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(envelope)) as! [String: Any]
             var values = raw["settings"] as! [String: Any]
             for (key, value) in unknownValues where values[key] == nil { values[key] = value }
+            if let data = store.data(forKey: Self.cloudKey) {
+                // Only publish over a record that was successfully read and merged.
+                guard data == lastRemoteSettings else { return }
+                let remote = try JSONDecoder().decode(SettingsSyncEnvelope.self, from: data)
+                let remoteJSON = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                let remoteValues = remoteJSON?["settings"] as? [String: Any] ?? [:]
+                var hasChanges = envelope.settings.passkeyAliases != remote.settings.passkeyAliases
+                for key in Array(values.keys) where key != "passkeyAliases" {
+                    let date = envelope.keyDates?[key] ?? envelope.modifiedAt
+                    let other = remote.keyDates?[key] ?? remote.modifiedAt
+                    let author = envelope.keyWriters?[key] ?? envelope.writer
+                    let otherAuthor = remote.keyWriters?[key] ?? remote.writer
+                    if date > other || (date == other && author > otherAuthor) {
+                        hasChanges = true
+                    } else if let original = remoteValues[key] {
+                        // A local security clamp is not an edit. Keep the value associated
+                        // with the cloud writer's timestamp when publishing unrelated keys.
+                        values[key] = original
+                    }
+                }
+                guard hasChanges else { return }
+            }
             raw["settings"] = values
             let encoded = try JSONSerialization.data(withJSONObject: raw)
             store.set(encoded, forKey: Self.cloudKey)

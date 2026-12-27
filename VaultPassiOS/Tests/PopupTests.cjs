@@ -10,6 +10,12 @@ const script = fs.readFileSync(path.join(resources, 'popup.js'), 'utf8');
 
 async function popup(fixtures, listing, overrides = {}, chrome) {
     const node = () => ({
+        classList: {
+            names: new Set(),
+            add(name) { this.names.add(name); },
+            toggle(name, enabled) { if (enabled) this.add(name); else this.names.delete(name); },
+            contains(name) { return this.names.has(name); }
+        },
         value: '', dataset: {}, children: [], setAttribute() {}, focus() { this.focused = true; },
         append(child) { this.children.push(child); },
         replaceChildren(...children) { this.children = children; },
@@ -60,6 +66,7 @@ test('a search miss offers a different hint from a site with no logins', async (
     ui.search.value = 'not-found';
     ui.search.input();
     assert.equal(ui.status.textContent, 'noSearchResults');
+    assert.ok(ui.status.classList.contains('panel'));
     ui.search.value = '';
     ui.search.input();
     assert.equal(ui.status.textContent, '');

@@ -128,12 +128,17 @@ struct CredentialImportScreen: View {
                 CredentialImportDuplicatesMenu(model: model)
                 ForEach(model.reviewRows) { entry in row(entry) }
             } header: {
-                HStack {
-                    Text("\(model.selection.count) of \(preview.entries.count) selected")
-                    Spacer()
-                    let all = model.selection.count == preview.entries.count
-                    Button(all ? "Deselect All" : "Select All") { model.selection = all ? [] : Set(preview.entries.map(\.id)) }
-                        .disabled(model.busy)
+                let all = model.selection.count == preview.entries.count
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        selectionCount(preview)
+                        Spacer()
+                        selectAllButton(preview, all: all)
+                    }
+                    VStack(alignment: .leading, spacing: Spacing.headerGap) {
+                        selectionCount(preview)
+                        selectAllButton(preview, all: all)
+                    }
                 }
             }
         }
@@ -159,6 +164,15 @@ struct CredentialImportScreen: View {
                 }
             }
         }
+    }
+
+    private func selectionCount(_ preview: CredentialImportPreview) -> some View {
+        Text("\(model.selection.count) of \(preview.entries.count) selected").monospacedDigit()
+    }
+
+    private func selectAllButton(_ preview: CredentialImportPreview, all: Bool) -> some View {
+        Button(all ? "Deselect All" : "Select All") { model.selection = all ? [] : Set(preview.entries.map(\.id)) }
+            .disabled(model.busy)
     }
 
     @ViewBuilder private func destination(_ preview: CredentialImportPreview) -> some View {
@@ -209,7 +223,7 @@ struct CredentialImportScreen: View {
                     Text(model.status(for: entry)).font(Typography.fieldLabel).foregroundStyle(.secondary)
                 }
             }
-            if model.options(for: entry).count > 1 { CredentialImportActionPicker(model: model, entry: entry) }
+            CredentialImportActionPicker(model: model, entry: entry, showSingleAction: false)
             // Borderless: otherwise a tap anywhere in the row opens the preview.
             Button("Preview") { previewed = entry }
                 .buttonStyle(.borderless)

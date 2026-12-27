@@ -55,6 +55,29 @@ final class SettingsSyncRepositoryTests: XCTestCase {
         XCTAssertEqual(b.settings.revealTimeout, 60)
     }
 
+    func testUnrelatedEditDoesNotPublishALocalProtectionUnderAnotherWritersStamp() throws {
+        let store = Store()
+        let repository = SettingsSyncRepositoryImpl(store: store, defaults: InMemoryDefaults())
+        var local = repository.settings
+        local.lockTimeout = 60
+        try repository.update(local)
+        var remote = AppSettings()
+        remote.lockTimeout = 600
+        let key = SettingsSyncRepositoryImpl.cloudKey
+        store.values[key] = try JSONEncoder().encode(SettingsSyncEnvelope(settings: remote, modifiedAt: .distantFuture, writer: "other"))
+        repository.setEnabled(true)
+        defer { repository.setEnabled(false) }
+        XCTAssertEqual(repository.settings.lockTimeout, 60)
+        var edit = repository.settings
+        edit.appearance = .dark
+        try repository.update(edit)
+        repository.publish()
+        let published = try JSONDecoder().decode(SettingsSyncEnvelope.self, from: XCTUnwrap(store.values[key]))
+        XCTAssertEqual(published.settings.appearance, .dark)
+        XCTAssertEqual(published.settings.lockTimeout, 600)
+        XCTAssertEqual(repository.settings.lockTimeout, 60)
+    }
+
     func testTwoDeviceTimeoutConvergenceTerminates() throws {
         let aStore = Store(), bStore = Store()
         let a = SettingsSyncRepositoryImpl(store: aStore, defaults: InMemoryDefaults())
@@ -208,6 +231,29 @@ final class SettingsSyncRepositoryTests: XCTestCase {
         try await Task.sleep(for: .seconds(2.2))
         XCTAssertTrue(store.writtenKeys.isEmpty)
     }
+    func testNewLocalEditsCanSyncAfterFutureRecordIsRemoved() throws {
+        let store = Store()
+        let key = SettingsSyncRepositoryImpl.cloudKey
+        var future = AppSettings()
+        future.schemaVersion = 99
+        store.values[key] = try JSONEncoder().encode(SettingsSyncEnvelope(settings: future, modifiedAt: .now, writer: "future"))
+        let repository = SettingsSyncRepositoryImpl(store: store, defaults: InMemoryDefaults())
+        repository.setEnabled(true)
+        defer { repository.setEnabled(false) }
+        repository.publish()
+        XCTAssertTrue(store.writtenKeys.isEmpty)
+        store.remove(forKey: key)
+        store.onExternalChange?()
+        XCTAssertTrue(store.writtenKeys.isEmpty)
+        var next = repository.settings
+        next.appearance = .dark
+        try repository.update(next)
+        repository.publish()
+        XCTAssertEqual(store.writtenKeys, [key])
+        let saved = try JSONDecoder().decode(SettingsSyncEnvelope.self, from: XCTUnwrap(store.values[key]))
+        XCTAssertEqual(saved.settings.appearance, .dark)
+    }
+
     func testRemoteServerStillNeedsApprovalAfterRestart() async throws {
         let store = Store(), defaults = InMemoryDefaults()
         do {

@@ -41,10 +41,10 @@ button { border: 0; background: none; padding: 0; cursor: pointer; -webkit-tap-h
 #bar { position: sticky; top: 0; z-index: 1; padding: 10px 0 8px; background: var(--background); }
 header { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 header img { width: 24px; height: 24px; border-radius: 6px; }
-h1 { flex: 1; margin: 0; font: 600 17px/1.2 -apple-system, sans-serif; }
-#lock { color: var(--accent); font-size: 15px; min-height: 32px; padding: 0 4px; }
+h1 { flex: 1; min-width: 0; overflow-wrap: anywhere; margin: 0; font: 600 17px/1.2 -apple-system, sans-serif; }
+#lock { color: var(--accent); font-size: 15px; min-height: 44px; min-width: 44px; max-width: 50%; overflow-wrap: anywhere; padding: 0 4px; }
 #search {
-    width: 100%; margin-top: 8px; height: 36px; padding: 0 10px;
+    width: 100%; margin-top: 8px; min-height: 44px; padding: 0 10px;
     border: 0; border-radius: 10px; background: var(--fill); font-size: 16px; outline: none;
     -webkit-appearance: none; appearance: none;
 }
@@ -60,7 +60,7 @@ h1 { flex: 1; margin: 0; font: 600 17px/1.2 -apple-system, sans-serif; }
 /* One inset-grouped list: rows separated by hairlines, the whole row fills. */
 ul { list-style: none; margin: 4px 0 0; padding: 0; background: var(--cell); border-radius: 10px; overflow: hidden; }
 ul:empty { display: none; }
-#items { max-height: 240px; overflow-y: auto; }
+#items { max-height: clamp(96px, 45dvh, 320px); overflow-y: auto; }
 li { display: flex; align-items: center; min-height: 48px; position: relative; }
 li + li::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; border-top: .5px solid var(--separator); }
 .row {
@@ -73,7 +73,7 @@ button.row:active { background: var(--pressed); }
 .detail { font-size: 13px; color: var(--secondary); margin-top: 1px; }
 li.inert .name { color: var(--secondary); }
 .code {
-    flex: none; display: flex; align-items: center; justify-content: center;
+    flex: none; max-width: 45%; overflow-wrap: anywhere; display: flex; align-items: center; justify-content: center;
     min-width: 44px; min-height: 44px; margin-right: 8px; padding: 0 4px; background: none;
 }
 .code span {

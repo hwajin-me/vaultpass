@@ -247,9 +247,28 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         XCTAssertFalse(model.isPresented)
     }
 
+    func testChangingFromOverwriteToReplaceNeedsANewConfirmation() async throws {
+        let (model, vault) = await overwriteReview(login("mine", password: "old"))
+        let entry = try XCTUnwrap(model.preview?.entries.first)
+        model.chooseAction(.overwrite(itemID: "mine"), for: entry)
+        XCTAssertEqual(model.selection, [entry.id])
+        model.perform()
+        XCTAssertTrue(model.confirmingOverwrite)
+        model.chooseAction(.replace(itemID: "mine"), for: entry)
+        model.confirmingOverwrite = false
+        model.confirmOverwrite()
+        XCTAssertTrue(model.confirmingOverwrite)
+        XCTAssertEqual(model.replaceCount, 1)
+        XCTAssertFalse(model.busy)
+        XCTAssertEqual(vault.createCallCount, 0)
+        XCTAssertEqual(vault.deleteCallCount, 0)
+    }
+
     func testTwoEntriesForOneItemDoNotOverwriteEachOther() async throws {
         let (model, vault) = await overwriteReview(login("mine", password: "old"), entries: 2)
         model.resolveDuplicates(.overwrite)
+        model.perform()
+        XCTAssertTrue(model.confirmingOverwrite)
         model.confirmOverwrite()
         await settle(model)
         XCTAssertEqual(vault.updateCallCount, 1)
@@ -300,6 +319,8 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         let (model, vault, _) = await replaceReview()
         vault.stubbedCreateError = CredentialExchangeError.unavailable
         model.resolveDuplicates(.replace)
+        model.perform()
+        XCTAssertTrue(model.confirmingOverwrite)
         model.confirmOverwrite()
         await settle(model)
         XCTAssertEqual(vault.populatedItems.map(\.id), ["mine"])
@@ -315,6 +336,8 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         let (model, vault, _) = await replaceReview()
         vault.stubbedPermanentDeleteError = CredentialExchangeError.unavailable
         model.resolveDuplicates(.replace)
+        model.perform()
+        XCTAssertTrue(model.confirmingOverwrite)
         model.confirmOverwrite()
         await settle(model)
         XCTAssertEqual(vault.populatedItems.first { $0.id == "mine" }?.isDeleted, true)
@@ -328,6 +351,8 @@ final class CredentialExchangeViewModelTests: XCTestCase {
             $0.origin.attachments = [CredentialImportAttachment(id: "f", fileName: "f.txt", size: 1) { Data([1]) }]
         }
         model.resolveDuplicates(.replace)
+        model.perform()
+        XCTAssertTrue(model.confirmingOverwrite)
         model.confirmOverwrite()
         await settle(model)
         XCTAssertEqual(Set(vault.populatedItems.map(\.id)), ["mine", "theirs"])
@@ -342,6 +367,8 @@ final class CredentialExchangeViewModelTests: XCTestCase {
                 CustomField(name: FieldIntegrations.current.related.fieldName, value: "mine", type: .text, linkedId: nil)])))
         let (model, vault, _) = await replaceReview([linked])
         model.resolveDuplicates(.replace)
+        model.perform()
+        XCTAssertTrue(model.confirmingOverwrite)
         model.confirmOverwrite()
         await settle(model)
         XCTAssertEqual(vault.populatedItems.first { $0.id == "linked" }?.itemMetadata.relatedIDs, ["theirs"])
@@ -349,11 +376,11 @@ final class CredentialExchangeViewModelTests: XCTestCase {
     }
 
     func testReplacingKeepsPasskeysTheOldItemHoldsAndWarnsAboutOthers() async throws {
-        func withPasskey(_ id: String, _ credential: UInt8) -> VaultItem {
+        func withPasskey(_ id: String, _ credential: UInt8, site: String = "a.example") -> VaultItem {
             let base = login(id, password: "x")
             guard case .login(let content) = base.content else { return base }
             var changed = LoginContent(username: content.username, password: content.password, uris: content.uris, totp: nil, notes: nil,
-                                       customFields: [], passkeys: [PasskeySummary(rpId: "a.example", userName: "me", creationDate: nil,
+                                       customFields: [], passkeys: [PasskeySummary(rpId: site, userName: "me", creationDate: nil,
                                                                                     credentialId: Data([credential]))])
             changed.updateContext = content.updateContext
             return VaultItem(id: id, name: "Site", isFavorite: false, isDeleted: false, creationDate: base.creationDate,
@@ -370,6 +397,25 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         await settle(model)
         guard case .login(let stored)? = vault.populatedItems.first?.content else { return XCTFail("No login") }
         XCTAssertEqual(stored.passkeys.map(\.credentialId), [Data([1])])
+        let (differentSite, _, _) = await replaceReview(existing: existing) {
+            $0.replacementDrafts = ["mine": DraftVaultItem(withPasskey("theirs", 1, site: "b.example"))]
+        }
+        differentSite.resolveDuplicates(.replace)
+        differentSite.perform()
+        XCTAssertEqual(differentSite.replacementLoss, "1 passkey")
+
+        // A server response with the right credential ID but wrong site cannot justify deletion.
+        let (partial, partialVault, _) = await replaceReview(existing: existing) {
+            $0.replacementDrafts = ["mine": DraftVaultItem(withPasskey("theirs", 1))]
+        }
+        partialVault.stubbedCreateResult = withPasskey("theirs", 1, site: "b.example")
+        partial.resolveDuplicates(.replace)
+        partial.perform()
+        partial.confirmOverwrite()
+        await settle(partial)
+        XCTAssertEqual(partialVault.createCallCount, 1)
+        XCTAssertEqual(partialVault.deleteCallCount, 0)
+        XCTAssertEqual(partialVault.permanentDeleteCallCount, 0)
         let (other, _, _) = await replaceReview(existing: existing)
         other.resolveDuplicates(.replace)
         other.perform()
@@ -394,6 +440,8 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         model.receive(token: UUID())
         await settle(model)
         model.resolveDuplicates(.replace)
+        model.perform()
+        XCTAssertTrue(model.confirmingOverwrite)
         model.confirmOverwrite()
         await settle(model)
         XCTAssertEqual(Set(vault.populatedItems.map(\.id)), ["a", "b"])
@@ -496,6 +544,8 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         let entry = try XCTUnwrap(model.preview?.entries.first)
         model.resolveDuplicates(.overwrite)
         XCTAssertTrue(model.hidesCurrentSecrets(for: entry))
+        model.perform()
+        XCTAssertTrue(model.confirmingOverwrite)
         model.confirmOverwrite()
         XCTAssertTrue(model.needsMasterPassword)
         XCTAssertEqual(vault.updateCallCount, 0)
@@ -723,6 +773,25 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         XCTAssertFalse(CredentialExchangeViewModel.containsNationalNumber(note("n", "x", revision: .distantPast)))
     }
 
+    func testBulkOverwriteAndReplaceSkipDuplicatesWithoutEligibleTargets() async throws {
+        let vault = MockVaultRepository()
+        vault.populate(items: [login("mine", password: "old")], folders: [], organizations: [], collections: [], syncedAt: Date())
+        var matched = CredentialImportEntry(draft: DraftVaultItem(login("incoming", password: "new")), isDuplicate: true)
+        matched.overwriteTargets = [.init(itemID: "mine", name: "Site")]
+        let unmatched = CredentialImportEntry(draft: draft("Again"), isDuplicate: true, isInBatchDuplicate: true)
+        let fresh = CredentialImportEntry(draft: draft("New"), isDuplicate: false)
+        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: [matched, unmatched, fresh]),
+            exporter: ExportFailureFixture(), create: BulkCreateFixture())
+        model.receive(token: UUID())
+        await settle(model)
+        for action in [CredentialExchangeViewModel.DuplicateHandling.overwrite, .replace] {
+            model.resolveDuplicates(.addNew)
+            XCTAssertEqual(model.selection.count, 3)
+            model.resolveDuplicates(action)
+            XCTAssertEqual(model.selection, [matched.id, fresh.id])
+        }
+    }
+
     func testInBatchDuplicateStatusAndMenuFlags() async throws {
         var dup = CredentialImportEntry(draft: draft("Again"), isDuplicate: true, isInBatchDuplicate: true)
         dup.overwriteTargets = []
@@ -820,6 +889,8 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         model.receive(token: UUID())
         await settle(model)
         model.resolveDuplicates(.replace)
+        model.perform()
+        XCTAssertTrue(model.confirmingOverwrite)
         model.confirmOverwrite()
         await settle(model)
 
@@ -861,6 +932,8 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         model.receive(token: UUID())
         await settle(model)
         model.resolveDuplicates(.replace)
+        model.perform()
+        XCTAssertTrue(model.confirmingOverwrite)
         model.confirmOverwrite()
         await settle(model)
 

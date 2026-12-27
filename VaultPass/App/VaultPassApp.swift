@@ -39,6 +39,8 @@ struct VaultPassApp: App {
         _lifetime = StateObject(wrappedValue: AppLifetimeController(container: c, root: root))
         root.vaultBrowserVM.observeSyncSources(settings: c.settingsSyncViewModel, appleSync: c.credentialExchange.appleSync)
         c.credentialExchange.onImportCompleted = { [weak browser = root.vaultBrowserVM] in
+            // Imports bypass the editor. Request the same coalesced offline/AutoFill refresh.
+            browser?.lastLocalEditAt = Date()
             browser?.refreshItems()
             browser?.refreshCounts()
         }
