@@ -216,3 +216,11 @@ struct UsernameEditFieldRow: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Username Generate Menu", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        ItemEditView(viewModel: data.editor(data.items[0]), isPresented: .constant(true))
+    }
+}
+#endif

@@ -26,3 +26,11 @@ struct SecureNoteEditForm: View {
 
     }
 }
+
+#if DEBUG
+#Preview("SecureNote", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        ItemEditView(viewModel: data.editor(data.items[4]), isPresented: .constant(true))
+    }
+}
+#endif

@@ -284,3 +284,12 @@ nonisolated extension AttachmentBatchItem {
         return false
     }
 }
+
+#if DEBUG
+extension AttachmentBatchViewModel {
+    func stageCanvasFiles() {
+        items = [AttachmentBatchItem(fileURL: URL(fileURLWithPath: "/sample/Notes.txt"), sizeBytes: 240),
+                 AttachmentBatchItem(fileURL: URL(fileURLWithPath: "/sample/Video.mov"), sizeBytes: 900_000_000)]
+    }
+}
+#endif

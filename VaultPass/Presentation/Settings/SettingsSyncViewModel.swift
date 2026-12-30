@@ -439,3 +439,16 @@ extension InterfaceAppearance.Values {
         settings.detailCardAccent = detailCardAccent
     }
 }
+
+#if DEBUG
+extension SettingsSyncViewModel {
+    func showCanvasNotice() { securityNotice = "Security settings changed on another device." }
+}
+
+#Preview("Security notice") {
+    CanvasPreview { data in
+        SettingsChangeNotice(viewModel: data.container.settingsSyncViewModel)
+            .onAppear { data.container.settingsSyncViewModel.showCanvasNotice() }
+    }
+}
+#endif

@@ -33,3 +33,11 @@ struct RootScreen: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("RootScreen") {
+    CanvasPreview(seed: true) { data in
+        NavigationStack { RootScreen(container: data.container, root: data.root, settings: data.container.settingsSyncViewModel) }
+    }
+}
+#endif

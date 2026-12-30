@@ -289,3 +289,20 @@ final class VisibleCodesTracker: ObservableObject {
         }
     }
 }
+
+#if DEBUG
+#Preview("Verification codes") {
+    CanvasPreview { data in
+        let source = ItemListInput.Source(items: [data.items[0]], pane: .verificationCodes)
+        VerificationCodesListView(list: ItemListSnapshot(.init(source: source)), selection: .constant(nil),
+            faviconLoader: data.container.faviconLoader, makeViewModel: { data.container.makeTOTPCodesViewModel() },
+            onCopy: { _ in })
+    }
+}
+
+#Preview("Empty") {
+    CanvasPreview { data in
+        VerificationCodesListView(list: .init(), selection: .constant(nil), faviconLoader: data.container.faviconLoader, makeViewModel: { data.container.makeTOTPCodesViewModel() }, onCopy: { _ in })
+    }
+}
+#endif

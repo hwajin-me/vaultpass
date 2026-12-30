@@ -53,7 +53,13 @@ nonisolated enum FixtureIsolation {
     }
 
     #if DEBUG
-    static let isActive: Bool = isFixture(arguments: CommandLine.arguments)
+    #if VAULTPASS_CANVAS
+    // The local Canvas build remains isolated even when launched directly with Run.
+    static let isCanvas = true
+    #else
+    static let isCanvas = ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+    #endif
+    static let isActive: Bool = isCanvas || isFixture(arguments: CommandLine.arguments)
     /// The fixture's preferences: never `.standard`, never the App Group, never on disk.
     nonisolated(unsafe) static let defaults: UserDefaults = InMemoryDefaults()
     #else

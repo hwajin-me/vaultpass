@@ -119,3 +119,14 @@ struct AttachmentConfirmSheet: View {
             .vaultMutationControl()
     }
 }
+
+#if DEBUG
+private final class CanvasUpload: UploadAttachmentUseCase {
+    func execute(cipherId: String, fileName: String, data: Data) async throws -> Attachment { CanvasData.attachment }
+}
+
+#Preview("Sample file") {
+    let model = AttachmentAddViewModel(cipherId: "sample", uploadUseCase: CanvasUpload(), filePicker: { [] })
+    AttachmentConfirmSheet(viewModel: model).onAppear { model.stageCanvasFiles() }
+}
+#endif

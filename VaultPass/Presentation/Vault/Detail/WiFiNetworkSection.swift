@@ -142,3 +142,9 @@ struct WiFiNetworkSection: View {
         qrImage = nil
     }
 }
+
+#if DEBUG
+#Preview("Wi Fi Network Section") {
+    WiFiNetworkSection(network: .init(ssid: "Studio", password: "sample", security: "WPA", hidden: false), itemID: "sample")
+}
+#endif

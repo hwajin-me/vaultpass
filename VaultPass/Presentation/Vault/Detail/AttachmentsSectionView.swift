@@ -291,3 +291,9 @@ nonisolated enum AttachmentDropReport {
         return "\(head): \(listed)."
     }
 }
+
+#if DEBUG
+#Preview("Attachments Section View") {
+    AttachmentsSectionView(attachments: [CanvasData.attachment])
+}
+#endif

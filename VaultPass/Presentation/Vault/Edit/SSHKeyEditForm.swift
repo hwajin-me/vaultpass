@@ -55,3 +55,11 @@ struct SSHKeyEditForm: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("SSHKey", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        ItemEditView(viewModel: data.editor(data.items[5]), isPresented: .constant(true))
+    }
+}
+#endif

@@ -116,3 +116,9 @@ final class ItemHistoryCommands {
         return true
     }
 }
+
+#if DEBUG
+#Preview("Item History Section") {
+    ItemHistorySection(item: CanvasData.samples[0], hasChangeHistory: true, onShowPasswordHistory: {}, onShowChangeHistory: {})
+}
+#endif

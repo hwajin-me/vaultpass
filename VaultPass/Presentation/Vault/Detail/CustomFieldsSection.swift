@@ -349,3 +349,11 @@ private struct DecodedValueDisclosure: View {
         return dates.isEmpty ? decoded.text : decoded.text + "\n\n" + dates.joined(separator: "\n")
     }
 }
+
+#if DEBUG
+#Preview("Directory fields", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        data.detail(data.items[1])
+    }
+}
+#endif

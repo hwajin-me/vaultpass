@@ -329,3 +329,15 @@ private struct RowActionFocus: ViewModifier {
         if let focus { content.focused(focus, equals: id) } else { content.focused(own) }
     }
 }
+
+#if DEBUG
+#Preview("Field Row View") {
+    FieldRowView(label: "Username", value: "alex@example.com", itemId: "sample")
+        .environment(OptionKeyMonitor())
+}
+
+#Preview("Masked · Dark") {
+    FieldRowView(label: "Password", value: "Sample", itemId: "sample", isMasked: true).preferredColorScheme(.dark)
+        .environment(OptionKeyMonitor())
+}
+#endif

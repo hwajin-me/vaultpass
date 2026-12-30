@@ -791,3 +791,41 @@ struct ItemDetailSection<Content: View, Actions: View>: View {
         #endif
     }
 }
+
+#if DEBUG
+#Preview("Login", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        data.detail(data.items[0])
+    }
+}
+
+#Preview("Card", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        data.detail(data.items[2])
+    }
+}
+
+#Preview("Identity", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        data.detail(data.items[3])
+    }
+}
+
+#Preview("SecureNote", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        data.detail(data.items[4])
+    }
+}
+
+#Preview("SSHKey", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        data.detail(data.items[5])
+    }
+}
+
+#Preview("No selection", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        data.detail(nil)
+    }
+}
+#endif

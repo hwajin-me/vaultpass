@@ -83,3 +83,11 @@ struct TemplateDetailSection: View {
         return url
     }
 }
+
+#if DEBUG
+#Preview("Template Detail Section") {
+    TemplateDetailSection(template: .passport, fields: [
+        CustomField(name: ItemTemplate.passport.prefix + "passportNumber", value: "SAMPLE123", type: .text, linkedId: nil)
+    ], itemID: "sample", onCopy: { _ in })
+}
+#endif

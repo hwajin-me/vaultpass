@@ -196,3 +196,9 @@ struct ItemLabel: View {
             : color.opacity(Opacity.organizationBadge(contrast))
     }
 }
+
+#if DEBUG
+#Preview("Item Label") {
+    ItemLabel(kind: .organization("Atlas"))
+}
+#endif

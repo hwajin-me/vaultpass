@@ -1240,3 +1240,25 @@ private struct PickerNotice: View {
             .task(id: message) { AccessibilityNotification.Announcement(message).post() }
     }
 }
+
+#if DEBUG
+private struct CanvasCredentialVault: CredentialVault {
+    var hasPartialVault: Bool { false }
+    var unlockedAccountID: String? { nil }
+    func unlock(password: Data, scope: CredentialListScope) async throws -> [VaultItem] { [] }
+    func unlockWithBiometrics(scope: CredentialListScope) async throws -> [VaultItem] { [] }
+    func credential(record: String) async throws -> LoginContent { throw CancellationError() }
+    func formItems() async throws -> [VaultItem] { [] }
+    func validate() async throws {}
+    func lock() async {}
+}
+
+#Preview("AutoFill · Locked") {
+    CredentialPickerView(model: CredentialPickerModel(vault: CanvasCredentialVault()), confirmation: nil,
+                         isCurrent: { false }, create: nil, fill: { _, _ in }, unlocked: {}, cancel: {})
+}
+
+#Preview("AutoFill · Offline") {
+    PickerNotice(message: "Open VaultPass to sync this account.")
+}
+#endif

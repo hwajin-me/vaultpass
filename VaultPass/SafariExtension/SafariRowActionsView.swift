@@ -104,3 +104,11 @@ private struct SafariRowActionControls: View {
         if !SafariRevealPress.staysRevealed(wasRevealed: wasRevealed, held: .now - start) { actions.conceal(row) }
     }
 }
+
+#if DEBUG
+#Preview("Login actions") {
+    SafariRowWithActions(row: .canvas, actions: SafariRowActions(.init(
+        message: { _, _, _ in nil }, request: { _ in [:] }
+    ))) { Text("Atlas") }
+}
+#endif

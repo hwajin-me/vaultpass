@@ -165,3 +165,11 @@ private struct GeneratorSettingsForm: View {
         tokenSaved = model.preferences.forwarder.map { model.hasToken(for: $0) } ?? false
     }
 }
+
+#if DEBUG
+#Preview("GeneratorSettings") {
+    CanvasPreview { _ in
+        GeneratorSettingsPane()
+    }
+}
+#endif

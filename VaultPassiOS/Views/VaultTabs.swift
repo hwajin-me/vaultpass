@@ -281,3 +281,15 @@ private struct VerificationSheet: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Sample vault") {
+    CanvasPreview(seed: true) { data in
+        data.browser()
+    }
+}
+
+#Preview("Empty vault") {
+    CanvasPreview(seed: true, empty: true) { $0.browser() }
+}
+#endif

@@ -584,3 +584,29 @@ struct SafariPopoverView: View {
             .accessibilityLabel(text)
     }
 }
+
+#if DEBUG
+@MainActor
+private final class CanvasChannel: SafariFrameChannel {
+    func activeTab() async -> SafariTabID? { nil }
+    func tabs(in window: SafariWindowID) async -> [SafariTabID] { [] }
+    func windows() async -> [SafariWindowID] { [] }
+    func window(of tab: SafariTabID) async -> SafariWindowID? { nil }
+    func info(of tab: SafariTabID) async -> SafariPageInfo? { nil }
+    func send(_ name: String, _ payload: [String: SafariJSON], to tab: SafariTabID,
+              expectedOrigin: String?, timeout: Duration) async throws -> [String: SafariJSON] { [:] }
+    func send(_ name: String, _ payload: [String: SafariJSON], to tab: SafariTabID,
+              expectedOrigin: String?, timeout: Duration,
+              gate: @MainActor () async -> Bool) async throws -> [String: SafariJSON] { [:] }
+    func reload(_ tab: SafariTabID) async throws {}
+    func events() -> AsyncStream<SafariPageEvent> { AsyncStream { $0.finish() } }
+    func broadcast(_ name: String, _ payload: [String: SafariJSON], to tab: SafariTabID,
+                   expectedOrigin: String, window: Duration, expected: Int) async throws -> [[String: SafariJSON]] { [] }
+    func sendToDocument(_ name: String, _ payload: [String: SafariJSON], to tab: SafariTabID,
+                        expectedOrigin: String, timeout: Duration) async throws -> [String: SafariJSON] { [:] }
+}
+
+#Preview("Safari · No tab") {
+    SafariPopoverView(model: SafariPopoverModel(.init(channel: CanvasChannel(), defaults: InMemoryDefaults())))
+}
+#endif

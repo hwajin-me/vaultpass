@@ -134,3 +134,11 @@ private struct SignInRowLayout<Logo: View>: View {
         .contentShape(Rectangle())
     }
 }
+
+#if DEBUG
+#Preview("Sign In Account Row") {
+    CanvasPreview { data in
+        SignInAccountRow(target: data.items[0], account: "alex@example.com", faviconLoader: data.container.faviconLoader, open: {})
+    }
+}
+#endif

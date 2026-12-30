@@ -91,3 +91,11 @@ struct TOTPPromptView: View {
         viewModel.submitTOTP(code: totpCode, rememberDevice: rememberDevice)
     }
 }
+
+#if DEBUG
+#Preview("TOTPPrompt View") {
+    CanvasPreview { data in
+        TOTPPromptView(viewModel: data.root.loginVM)
+    }
+}
+#endif

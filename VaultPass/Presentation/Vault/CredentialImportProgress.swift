@@ -218,3 +218,9 @@ struct CredentialImportCompletionAlert: ViewModifier {
         }
     }
 }
+
+#if DEBUG
+#Preview("Credential Import Progress") {
+    CredentialImportProgressView(progress: CredentialImportProgress(CanvasData.samples.map { (.init(draft: DraftVaultItem($0), isDuplicate: false), "Create") }))
+}
+#endif

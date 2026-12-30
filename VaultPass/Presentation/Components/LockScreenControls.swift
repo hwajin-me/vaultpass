@@ -289,3 +289,9 @@ struct RejectionShake: ViewModifier {
 extension View {
     func rejectionShake(on error: String?) -> some View { modifier(RejectionShake(error: error)) }
 }
+
+#if DEBUG
+#Preview("Lock Screen Controls") {
+    LockAppIcon()
+}
+#endif

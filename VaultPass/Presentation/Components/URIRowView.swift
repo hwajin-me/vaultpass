@@ -84,3 +84,9 @@ extension EnvironmentValues {
         set { self[LoginLinkOpenerKey.self] = newValue }
     }
 }
+
+#if DEBUG
+#Preview("URIRow View") {
+    URIRowView(uri: "https://example.com", itemId: "sample", onCopy: { _ in })
+}
+#endif

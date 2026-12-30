@@ -53,3 +53,11 @@ struct VerificationCodeCard: View {
 
     private var generatesCodes: Bool { !gate.isLocked && gate.hiddenReason == nil }
 }
+
+#if DEBUG
+#Preview("Verification Code Card") {
+    CanvasPreview { data in
+        VerificationCodeCard(item: data.items[0], makeViewModel: { data.container.makeTOTPCodesViewModel() }, onCopy: { _ in })
+    }
+}
+#endif

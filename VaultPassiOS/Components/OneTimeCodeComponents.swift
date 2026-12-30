@@ -139,3 +139,9 @@ struct OneTimeCodeScanControls: View {
         Task { await model.scan(data) }
     }
 }
+
+#if DEBUG
+#Preview("One Time Code Components") {
+    CountdownRingView(period: 30)
+}
+#endif

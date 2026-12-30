@@ -83,6 +83,9 @@ final class AddressLocationCache {
     /// Fix: Korean addresses were never found — a points-of-interest search limited to
     /// `.address` results does not resolve them; the geocoder does.
     static func search(_ address: String) async throws -> AddressCoordinate? {
+        #if DEBUG
+        if FixtureIsolation.isCanvas { return nil }
+        #endif
         if let request = MKGeocodingRequest(addressString: address) {
             do {
                 if let location = try await request.mapItems.first?.location,
@@ -208,3 +211,9 @@ struct AddressMapView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Address Map View") {
+    AddressMapView(address: "Sample Avenue", title: "Office", cacheKey: "sample", cache: AddressLocationCache(lookup: { _ in nil }))
+}
+#endif

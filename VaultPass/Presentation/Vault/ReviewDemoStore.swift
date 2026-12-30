@@ -270,7 +270,7 @@ final class ReviewDemoStore: ObservableObject {
         _ = try? save(draft)
     }
 
-    private static func samples() -> [VaultItem] {
+    static func samples() -> [VaultItem] {
         let now = Date()
         func sample(_ name: String, favorite: Bool = false, _ content: ItemContent) -> VaultItem {
             VaultItem(id: UUID().uuidString, name: name, isFavorite: favorite, isDeleted: false,

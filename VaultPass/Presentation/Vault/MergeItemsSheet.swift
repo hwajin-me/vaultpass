@@ -83,3 +83,11 @@ struct MergeItemsSheet: View {
         .interactiveDismissDisabled(saving)
     }
 }
+
+#if DEBUG
+#Preview("Merge Items Sheet") {
+    CanvasPreview { data in
+        MergeItemsSheet(model: data.vault, items: Array(data.items.prefix(2)))
+    }
+}
+#endif

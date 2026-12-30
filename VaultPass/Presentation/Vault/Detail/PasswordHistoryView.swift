@@ -99,3 +99,9 @@ nonisolated enum PasswordHistoryList {
         count == 1 ? "1 earlier password" : "\(count) earlier passwords"
     }
 }
+
+#if DEBUG
+#Preview("Password History View") {
+    PasswordHistoryView(item: CanvasData.samples[0], entries: [.init(password: "Sample", lastUsedDate: .now)], onCopy: { _ in })
+}
+#endif

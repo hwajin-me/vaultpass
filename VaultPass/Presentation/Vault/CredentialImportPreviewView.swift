@@ -306,3 +306,11 @@ struct CredentialImportOverwriteConfirmation: ViewModifier {
         return parts.joined(separator: "\n\n")
     }
 }
+
+#if DEBUG
+#Preview("Credential Import Preview View") {
+    CanvasPreview { data in
+        CredentialImportPreviewView(model: data.exchange, entry: .init(draft: DraftVaultItem(data.items[0]), isDuplicate: false))
+    }
+}
+#endif

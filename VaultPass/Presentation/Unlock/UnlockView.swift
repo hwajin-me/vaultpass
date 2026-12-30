@@ -267,3 +267,10 @@ struct UnlockView: View {
 
 }
 
+#if DEBUG
+#Preview("Unlock View") {
+    CanvasPreview { data in
+        UnlockView(viewModel: data.unlock)
+    }
+}
+#endif

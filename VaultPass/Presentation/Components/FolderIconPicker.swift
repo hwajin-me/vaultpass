@@ -58,3 +58,9 @@ struct FolderIconPicker: View {
         dismiss()
     }
 }
+
+#if DEBUG
+#Preview("Folder Icon Picker") {
+    FolderIconPicker(folder: Folder(id: "work", name: "Work"))
+}
+#endif

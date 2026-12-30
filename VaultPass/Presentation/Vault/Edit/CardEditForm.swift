@@ -37,3 +37,11 @@ struct CardEditForm: View {
 
     }
 }
+
+#if DEBUG
+#Preview("Card", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        ItemEditView(viewModel: data.editor(data.items[2]), isPresented: .constant(true))
+    }
+}
+#endif

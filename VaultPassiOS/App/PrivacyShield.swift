@@ -81,3 +81,9 @@ private struct PrivacyCover: View {
         .accessibilityLabel("VaultPass is hidden")
     }
 }
+
+#if DEBUG
+#Preview("Privacy Shield") {
+    PrivacyCover()
+}
+#endif

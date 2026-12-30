@@ -135,3 +135,11 @@ struct CredentialExchangeView: View {
         })
     }
 }
+
+#if DEBUG
+#Preview("Credential Exchange View") {
+    CanvasPreview { data in
+        CredentialExchangeView(viewModel: data.exchange)
+    }
+}
+#endif

@@ -143,3 +143,11 @@ nonisolated enum TrashDeletion: Equatable {
             : "Permanently delete \(count) items? This can't be undone."
     }
 }
+
+#if DEBUG
+#Preview("Trash View") {
+    CanvasPreview { data in
+        TrashView(items: data.items, selection: .constant([]), faviconLoader: data.container.faviconLoader, trashCount: data.items.count, onRestore: { _ in }, onPermanentDelete: { _ in }, onEmptyTrash: {})
+    }
+}
+#endif

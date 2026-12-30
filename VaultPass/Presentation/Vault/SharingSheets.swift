@@ -675,3 +675,9 @@ private struct SendSheetBar<Cancel: View, Submit: View>: ViewModifier {
                              confirm: Group { if showsActions { submit } })
     }
 }
+
+#if DEBUG
+#Preview("Sharing Sheets") {
+    ShareItemSheet(item: CanvasData.samples[0], organizations: [], collections: [], onShare: { _, _ in })
+}
+#endif

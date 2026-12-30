@@ -493,3 +493,11 @@ private struct KeyFileExportSheet: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Key File Views", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        ItemEditView(viewModel: data.editor(data.items[5]), isPresented: .constant(true))
+    }
+}
+#endif

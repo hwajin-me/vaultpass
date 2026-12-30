@@ -85,3 +85,11 @@ struct SafariDisplaySettingsSection: View {
         .onChange(of: preferences) { _, next in next.save() }
     }
 }
+
+#if DEBUG
+#Preview("General", traits: .fixedLayout(width: 880, height: 680)) {
+    CanvasPreview { data in
+        data.settings(.general)
+    }
+}
+#endif

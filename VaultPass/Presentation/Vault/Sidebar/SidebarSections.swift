@@ -455,3 +455,9 @@ enum SidebarRename {
         return name
     }
 }
+
+#if DEBUG
+#Preview("Sidebar Sections") {
+    SidebarLabel("Favorites", systemImage: "star")
+}
+#endif

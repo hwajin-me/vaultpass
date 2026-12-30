@@ -241,3 +241,11 @@ struct RemovalUndoToast: View {
         undoManager.setActionName(kind.actionName)
     }
 }
+
+#if DEBUG
+#Preview("Undo removal") {
+    let model = RemovalUndoModel(lifetime: .seconds(300))
+    RemovalUndoToast(model: model, onUndo: {})
+        .onAppear { model.offer(.trashed, itemIDs: ["sample"], restore: { _ in }, finished: { _ in }) }
+}
+#endif

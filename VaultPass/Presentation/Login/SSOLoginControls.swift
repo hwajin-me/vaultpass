@@ -40,3 +40,8 @@ struct SSOLoginControls: View {
 
     private static let hint = "Authenticates in your browser, then asks for your master password to unlock the vault."
 }
+
+#if DEBUG
+#Preview("Organization") { SSOLoginControls(model: .sample()) }
+#Preview("Direct") { SSOLoginControls(model: .sample(direct: true)) }
+#endif

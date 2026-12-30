@@ -455,6 +455,7 @@
 		B73A9B18B4C31E4ABC27EF35 /* SidebarSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7044163F8FD4199B4925DD2 /* SidebarSelection.swift */; };
 		B7C8D9E0F1A24894B8C9D0E1 /* GetLastSyncDateUseCaseImpl.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B7C8D9E0F14894A7B8C9D0 /* GetLastSyncDateUseCaseImpl.swift */; };
 		B829B2FAD4A10495AB2E6C9C /* UITestFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DD1F54F8440612D286DD3AE /* UITestFixtures.swift */; };
+		FEED1230AABBCCDD00000001 /* CanvasPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEED1230AABBCCDD00000000 /* CanvasPreview.swift */; };
 		B8DB5204A765F1A18A5D0853 /* LoginLinkOpener.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87DAE75F1504579311C98F15 /* LoginLinkOpener.swift */; };
 		F8F717C278C89FC32709D54A /* PasskeySetupOpener.swift in Sources */ = {isa = PBXBuildFile; fileRef = A46901B67CC0E08461375455 /* PasskeySetupOpener.swift */; };
 		B9EE648CF0E74C88A8F71C4F /* TOTPSeedParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4F1CA442CEB4D208ED7FCC /* TOTPSeedParser.swift */; };
@@ -1115,6 +1116,7 @@
 		BF077B6CDEF4633D17732516 /* RootScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9697F1F445152F98E78922D3 /* RootScreen.swift */; };
 		BF616CFC87175B6725B26CD6 /* DraftVaultItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2D3E4F506172839A4B5C6D7 /* DraftVaultItem.swift */; };
 		BFB5B65D54F215FE94DECF56 /* UITestFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DD1F54F8440612D286DD3AE /* UITestFixtures.swift */; };
+		FEED1230AABBCCDD00000002 /* CanvasPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEED1230AABBCCDD00000000 /* CanvasPreview.swift */; };
 		C01E69E261F137A046824060 /* Attachment.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1001000000000000000001 /* Attachment.swift */; };
 		C14D90D959DC1CB01F1A8B14 /* CipherMapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0E5C8073B744BF79C30A5E1 /* CipherMapper.swift */; };
 		C18FB3FD822353F3A5C68DBB /* ItemHistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 640215261D52F2BD00867A71 /* ItemHistoryTests.swift */; };
@@ -1703,6 +1705,7 @@
 		9B3612F5D2A73538C5CDED0C /* Presentation/Settings/SoftwareUpdateSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Presentation/Settings/SoftwareUpdateSettingsView.swift; sourceTree = "<group>"; };
 		9D52E01E0A38F29007853C5F /* Presentation/Watchtower/SecurityCheckDismissals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Presentation/Watchtower/SecurityCheckDismissals.swift; sourceTree = "<group>"; };
 		9DD1F54F8440612D286DD3AE /* UITestFixtures.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = UITestFixtures.swift; sourceTree = "<group>"; };
+		FEED1230AABBCCDD00000000 /* CanvasPreview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CanvasPreview.swift; sourceTree = "<group>"; };
 		2E693FE558160912B9B7F107 /* PasswordProtectedExportCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordProtectedExportCrypto.swift; sourceTree = "<group>"; };
 		9E7413FBAF306B7908579A70 /* SendCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SendCrypto.swift; sourceTree = "<group>"; };
 		136C422BAD8DB9FF747116E9 /* BitwardenExportMapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BitwardenExportMapper.swift; sourceTree = "<group>"; };
@@ -2266,6 +2269,7 @@
 				B874785EC6C3A2E003FF990F /* SafariRowAccess.swift */,
 				26E29F8A3C0FD4454467FAAC /* SafariSignInFlow.swift */,
 				9DD1F54F8440612D286DD3AE /* UITestFixtures.swift */,
+				FEED1230AABBCCDD00000000 /* CanvasPreview.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -4313,6 +4317,7 @@
 				4A9486247F451D087DAA5B20 /* TOTPCodeRowView.swift in Sources */,
 				8BD18E51FC7B047503F6FB4F /* CountdownRingView.swift in Sources */,
 				B829B2FAD4A10495AB2E6C9C /* UITestFixtures.swift in Sources */,
+				FEED1230AABBCCDD00000001 /* CanvasPreview.swift in Sources */,
 				71DD2CFC91D400C2EBF1A434 /* AppVisibility.swift in Sources */,
 				EC92BFB78809ACD1946D76CB /* VerificationCodeCard.swift in Sources */,
 				0710CED60B2C5AE731226A72 /* VerificationCodesListView.swift in Sources */,
@@ -4672,6 +4677,7 @@
 				D6305B5876D419B58BCBD804 /* ToolScreens.swift in Sources */,
 				237AB70F71563770E4C9EAD3 /* TransferSupport.swift in Sources */,
 				BFB5B65D54F215FE94DECF56 /* UITestFixtures.swift in Sources */,
+				FEED1230AABBCCDD00000002 /* CanvasPreview.swift in Sources */,
 				BBD6B6B8F8C5FB3D8A39179D /* URIMatchRules.swift in Sources */,
 				E4445728C22A91F505E09D84 /* URIRowView.swift in Sources */,
 				40B215E7EDC3661957E8CF50 /* UnlockUseCase.swift in Sources */,
@@ -5001,11 +5007,6 @@
 				12AA9D3C1DB235871EBDDBD7 /* VaultSelectionIndexTests.swift in Sources */,
 				8752ACF0CA0778A86082EDDD /* ZipFixture.swift in Sources */,
 				2F6314FF2D44F15DEA012F4C /* SafariWebExtensionTests.swift in ? */,
-				1618EC1B9EB4D649F017E68F /* SafariWebJSON.swift in ? */,
-				E41EC3C7B3BE29E9D45ECBCF /* SafariWebVaultSession.swift in ? */,
-				4B86996BE5A8C41C8F647DDF /* SafariFillPlanner.swift in ? */,
-				8229E753502665105374D3CB /* SafariPageAnalysis.swift in ? */,
-				4A2E36A32DC140129207A066 /* SafariPageSnapshot.swift in ? */,
 					);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -5181,10 +5182,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 62;
+				CURRENT_PROJECT_VERSION = 63;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0.24;
+				MARKETING_VERSION = 1.0.25;
 				PRODUCT_BUNDLE_IDENTIFIER = us.myong.vaultpass.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -5198,11 +5199,11 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 62;
+				CURRENT_PROJECT_VERSION = 63;
 				DEAD_CODE_STRIPPING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0.24;
+				MARKETING_VERSION = 1.0.25;
 				PRODUCT_BUNDLE_IDENTIFIER = us.myong.vaultpass.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -5220,11 +5221,11 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 62;
+				CURRENT_PROJECT_VERSION = 63;
 				DEAD_CODE_STRIPPING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0.24;
+				MARKETING_VERSION = 1.0.25;
 				PRODUCT_BUNDLE_IDENTIFIER = us.myong.vaultpass.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -5272,7 +5273,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 62;
+				CURRENT_PROJECT_VERSION = 63;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -5293,7 +5294,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 1.0.24;
+				MARKETING_VERSION = 1.0.25;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -5338,7 +5339,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 62;
+				CURRENT_PROJECT_VERSION = 63;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -5353,7 +5354,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 1.0.24;
+				MARKETING_VERSION = 1.0.25;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -5370,7 +5371,7 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
 				CODE_SIGN_ENTITLEMENTS = VaultPass/VaultPass.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 62;
+				CURRENT_PROJECT_VERSION = 63;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -5402,7 +5403,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0.24;
+				MARKETING_VERSION = 1.0.25;
 				PRODUCT_BUNDLE_IDENTIFIER = us.myong.vaultpass;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -5429,7 +5430,7 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
 				CODE_SIGN_ENTITLEMENTS = VaultPass/VaultPass.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 62;
+				CURRENT_PROJECT_VERSION = 63;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -5461,7 +5462,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0.24;
+				MARKETING_VERSION = 1.0.25;
 				PRODUCT_BUNDLE_IDENTIFIER = us.myong.vaultpass;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -5483,10 +5484,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 62;
+				CURRENT_PROJECT_VERSION = 63;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0.24;
+				MARKETING_VERSION = 1.0.25;
 				PRODUCT_BUNDLE_IDENTIFIER = us.myong.vaultpass.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -5972,6 +5973,190 @@
 			};
 			name = Release;
 		};
+		FEED1230CCDD000000000000 /* Debug-Canvas */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 63;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 1.0.25;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG VAULTPASS_CANVAS $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = "Debug-Canvas";
+		};
+		FEED1230CCDD000000000001 /* Debug-Canvas */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_APP_SANDBOX = YES;
+				SKIP_INSTALL = YES;
+				ASSETCATALOG_COMPILER_APPICON_NAME = VaultPass_V3;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
+				CURRENT_PROJECT_VERSION = 63;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_INCOMING_NETWORK_CONNECTIONS = NO;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				ENABLE_PREVIEWS = YES;
+				ENABLE_RESOURCE_ACCESS_AUDIO_INPUT = NO;
+				ENABLE_RESOURCE_ACCESS_BLUETOOTH = NO;
+				ENABLE_RESOURCE_ACCESS_CALENDARS = NO;
+				ENABLE_RESOURCE_ACCESS_CAMERA = NO;
+				ENABLE_RESOURCE_ACCESS_CONTACTS = NO;
+				ENABLE_RESOURCE_ACCESS_LOCATION = NO;
+				ENABLE_RESOURCE_ACCESS_PRINTING = NO;
+				ENABLE_RESOURCE_ACCESS_USB = NO;
+				ENABLE_USER_SELECTED_FILES = readwrite;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = VaultPass/Info.plist;
+				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
+				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
+				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
+				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphonesimulator*]" = YES;
+				"INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphoneos*]" = YES;
+				"INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphonesimulator*]" = YES;
+				"INFOPLIST_KEY_UIStatusBarStyle[sdk=iphoneos*]" = UIStatusBarStyleDefault;
+				"INFOPLIST_KEY_UIStatusBarStyle[sdk=iphonesimulator*]" = UIStatusBarStyleDefault;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.0.25;
+				PRODUCT_BUNDLE_IDENTIFIER = us.myong.vaultpass.canvas;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = macosx;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				XROS_DEPLOYMENT_TARGET = 26.2;
+			};
+			name = "Debug-Canvas";
+		};
+		FEED1230CCDD000000000002 /* Debug-Canvas */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_APP_SANDBOX = YES;
+				SKIP_INSTALL = YES;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = SafariExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = us.myong.vaultpass.canvas.safari;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = macosx;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = "Debug-Canvas";
+		};
+		FEED1230CCDD000000000003 /* Debug-Canvas */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_APP_SANDBOX = YES;
+				SKIP_INSTALL = YES;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = CredentialProvider/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = VaultPass;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "us.myong.vaultpass.canvas.credential-provider";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = macosx;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = "Debug-Canvas";
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -5979,6 +6164,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				D8D82C5203A69E28E50A4627 /* Debug */,
+				FEED1230CCDD000000000003 /* Debug-Canvas */,
 				FE35EA93BF3B1775062C33E7 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -5997,6 +6183,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				434D9EC32F670B9E00052BCB /* Debug */,
+				FEED1230CCDD000000000000 /* Debug-Canvas */,
 				434D9EC42F670B9E00052BCB /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -6006,6 +6193,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				434D9EC62F670B9E00052BCB /* Debug */,
+				FEED1230CCDD000000000001 /* Debug-Canvas */,
 				434D9EC72F670B9E00052BCB /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -6024,6 +6212,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				F73B5C7ED6F64B139CBDF7D8 /* Debug */,
+				FEED1230CCDD000000000002 /* Debug-Canvas */,
 				110D4FBDD20A4C679F9F4355 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;

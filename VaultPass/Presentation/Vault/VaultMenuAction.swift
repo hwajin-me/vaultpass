@@ -180,3 +180,9 @@ nonisolated extension VaultMenuAction {
         self == .favorite && item.isFavorite ? "star.slash" : symbol
     }
 }
+
+#if DEBUG
+#Preview("Vault Menu Action") {
+    VaultItemActions(item: CanvasData.samples[0], readOnly: false, perform: { _ in })
+}
+#endif

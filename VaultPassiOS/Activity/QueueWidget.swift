@@ -160,3 +160,20 @@ private struct SyncPanel: View {
         .accessibilityValue(small && !island && !context.isStale ? context.state.stepLabel : "")
     }
 }
+
+#if DEBUG
+#Preview("Queue", as: .content, using: QueueAttributes(token: "sample", total: 10)) {
+    QueueWidget()
+} contentStates: {
+    QueueAttributes.ContentState(count: 4, paused: false, stopping: false)
+    QueueAttributes.ContentState(count: 6, paused: true, stopping: false)
+}
+
+#Preview("Sync", as: .content, using: ManualSyncAttributes()) {
+    ManualSyncWidget()
+} contentStates: {
+    ManualSyncAttributes.ContentState.downloading
+    ManualSyncAttributes.ContentState.processing
+    ManualSyncAttributes.ContentState.saving
+}
+#endif

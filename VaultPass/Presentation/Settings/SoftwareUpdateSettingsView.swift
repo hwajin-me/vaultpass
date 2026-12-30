@@ -201,3 +201,22 @@ private struct AutomaticUpdateToggle: View {
 }
 
 #endif
+
+#if DEBUG && !APP_STORE
+private struct CanvasUpdateService: SoftwareUpdateService {
+    let canVerifyUpdates = false
+    let installationSource = InstallationSource.direct
+    func check(current: SemanticVersion, includePrereleases: Bool) async throws -> UpdateCheckResult { .upToDate }
+    func prepare(_ update: AvailableUpdate, current: SemanticVersion,
+                 progress: @escaping @Sendable (Double) -> Void) async throws -> URL { throw CancellationError() }
+    func install(_ verifiedApp: URL, current: SemanticVersion) throws -> URL { throw CancellationError() }
+    func relaunch(_ app: URL) throws {}
+    func save(_ verifiedApp: URL, to destination: URL, current: SemanticVersion) throws { throw CancellationError() }
+    func discard(_ preparedApp: URL) {}
+    func removeLeftovers() {}
+}
+
+#Preview("Updates") {
+    SoftwareUpdatePane(viewModel: .init(service: CanvasUpdateService(), currentVersion: .init(major: 1, minor: 0, patch: 0)))
+}
+#endif

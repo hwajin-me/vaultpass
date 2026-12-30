@@ -118,3 +118,9 @@ struct CallingCodePicker: View {
                          }) { PickerOptionRow(option: $0) }
     }
 }
+
+#if DEBUG
+#Preview("Country Field") {
+    CountryField(label: "Country", value: .constant("KR"))
+}
+#endif

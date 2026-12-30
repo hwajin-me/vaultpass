@@ -70,3 +70,9 @@ struct TemplateEditSection: View {
         })
     }
 }
+
+#if DEBUG
+#Preview("Template Edit Section") {
+    TemplateEditSection(template: .passport, fields: .constant([]))
+}
+#endif

@@ -220,3 +220,13 @@ nonisolated final class ProgressRelay: @unchecked Sendable {
         }
     }
 }
+
+#if DEBUG
+extension AttachmentAddViewModel {
+    func stageCanvasFiles() {
+        fileName = "Recovery instructions.pdf"
+        fileSizeBytes = 2048
+        isConfirming = true
+    }
+}
+#endif

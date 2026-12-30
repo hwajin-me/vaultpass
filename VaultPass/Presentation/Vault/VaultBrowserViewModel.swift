@@ -1027,3 +1027,10 @@ struct VaultSyncShortcuts: AppShortcutsProvider {
                     shortTitle: "Sync Vault", systemImageName: "arrow.triangle.2.circlepath")
     }
 }
+
+#if DEBUG
+#Preview("Moving items") {
+    let work = ItemWork("Moving items", total: 10)
+    ItemWorkHUD(work: work).onAppear { work.advance(by: 4) }
+}
+#endif

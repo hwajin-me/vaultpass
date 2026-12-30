@@ -372,3 +372,11 @@ struct MenuBarContent: View {
         showFeedback(action.copiedLabel.map { "Copied \($0)" } ?? "Copied", announce: false)
     }
 }
+
+#if DEBUG
+#Preview("Menu Bar Content") {
+    CanvasPreview { data in
+        MenuBarContent(root: data.root, search: data.container.searchVaultUseCase, generator: PasswordGeneratorViewModel(provider: CryptographicRandomnessProvider()), generateCode: data.container.generateTOTPCodeUseCase, faviconLoader: data.container.faviconLoader, quitCompletely: {})
+    }
+}
+#endif

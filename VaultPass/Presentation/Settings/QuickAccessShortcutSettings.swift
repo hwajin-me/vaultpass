@@ -151,3 +151,11 @@ struct QuickAccessShortcutSection: View {
 
     private func stopRecording() { status.stopRecording() }
 }
+
+#if DEBUG
+#Preview("General", traits: .fixedLayout(width: 880, height: 680)) {
+    CanvasPreview { data in
+        data.settings(.general)
+    }
+}
+#endif

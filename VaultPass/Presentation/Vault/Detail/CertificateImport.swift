@@ -162,3 +162,9 @@ nonisolated extension CertificateFile {
         return tags
     }
 }
+
+#if DEBUG
+#Preview("Certificate Import") {
+    CertificateImport(draft: .constant(DraftVaultItem(CanvasData.samples[0])))
+}
+#endif

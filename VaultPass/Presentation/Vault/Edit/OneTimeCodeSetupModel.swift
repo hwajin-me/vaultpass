@@ -234,3 +234,11 @@ final class OneTimeCodeScanModel: ObservableObject {
         messageIsError = true
     }
 }
+
+#if DEBUG
+#Preview("One Time Code Setup Model") {
+    CanvasPreview { data in
+        OneTimeCodePreview(seed: UITestFixtures.rfcSeed, generator: data.container.generateTOTPCodeUseCase)
+    }
+}
+#endif

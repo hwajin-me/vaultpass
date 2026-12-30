@@ -50,3 +50,11 @@ struct SecureNoteDetailView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("SecureNote", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        data.detail(data.items[4])
+    }
+}
+#endif

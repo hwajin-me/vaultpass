@@ -162,3 +162,12 @@ struct AttachmentBatchSheet: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Sample files") {
+    CanvasPreview { data in
+        let model = data.container.makeBatchAttachmentViewModel(for: "sample")
+        AttachmentBatchSheet(viewModel: model).onAppear { model.stageCanvasFiles() }.disabled(true)
+    }
+}
+#endif

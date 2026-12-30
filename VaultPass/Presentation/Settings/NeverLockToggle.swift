@@ -106,3 +106,13 @@ struct AutoFillWithoutVerificationSettings: View {
         Task { await authRepository.refreshAutoFillGrant(expires: nil) }
     }
 }
+
+#if DEBUG
+#Preview("NeverLockToggle") {
+    CanvasPreview { data in
+        Form {
+            NeverLockToggle(authRepository: data.container.authRepository, isOn: .constant(false))
+        }
+    }
+}
+#endif

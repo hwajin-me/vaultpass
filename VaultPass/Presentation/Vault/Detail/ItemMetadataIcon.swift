@@ -115,3 +115,9 @@ struct ItemMetadataIcon: View {
         let icon: ItemMetadata.Icon
     }
 }
+
+#if DEBUG
+#Preview("Item Metadata Icon") {
+    ItemMetadataIcon(icon: .symbol("star.fill"), load: nil)
+}
+#endif

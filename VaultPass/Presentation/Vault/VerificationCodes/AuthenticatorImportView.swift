@@ -563,3 +563,11 @@ struct AuthenticatorImportSheet: View {
     }
     #endif
 }
+
+#if DEBUG
+#Preview("Authenticator Import View") {
+    CanvasPreview { data in
+        AuthenticatorImportSheet(model: .init(create: data.container.createVaultItemUseCase, edit: data.container.editVaultItemUseCase), items: data.items, itemsRevision: 1, readOnly: false, canEdit: { _ in true })
+    }
+}
+#endif

@@ -307,3 +307,11 @@ struct SignInChoiceRow: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Item Link Fields", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        ItemEditView(viewModel: data.editor(data.items[0]), isPresented: .constant(true))
+    }
+}
+#endif

@@ -356,3 +356,10 @@ private extension URIMatchType {
     }
 }
 
+#if DEBUG
+#Preview("Login", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        ItemEditView(viewModel: data.editor(data.items[0]), isPresented: .constant(true))
+    }
+}
+#endif

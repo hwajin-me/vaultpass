@@ -45,3 +45,9 @@ struct SignOutConfirmation: ViewModifier {
         }
     }
 }
+
+#if DEBUG
+#Preview("Account Row") {
+    AccountRow(account: LockedFixture.accounts[0])
+}
+#endif

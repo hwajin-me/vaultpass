@@ -73,3 +73,9 @@ struct AttachmentRowView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Attachment Row View") {
+    AttachmentRowView(attachment: CanvasData.attachment)
+}
+#endif

@@ -56,3 +56,9 @@ struct AboutView: View {
         .frame(width: Spacing.authWindowWidth, height: ControlMetrics.editorMinHeight)
     }
 }
+
+#if DEBUG
+#Preview("About View") {
+    AboutView()
+}
+#endif

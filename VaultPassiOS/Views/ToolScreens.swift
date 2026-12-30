@@ -127,3 +127,21 @@ private struct SendRow: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+#if DEBUG
+#Preview("SecurityCheckScreen") {
+    CanvasPreview(seed: true) { data in
+        NavigationStack { SecurityCheckScreen(vault: data.vault) }
+    }
+}
+
+#Preview("SendsScreen") {
+    CanvasPreview(seed: true) { data in
+        NavigationStack { SendsScreen(vault: data.vault, list: data.vault.sendList) }
+    }
+}
+
+#Preview("Generator") {
+    GeneratorScreen().environment(\.randomnessProvider, CryptographicRandomnessProvider())
+}
+#endif

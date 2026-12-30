@@ -183,3 +183,9 @@ struct AccountNamesEditor: View {
         #endif
     }
 }
+
+#if DEBUG
+#Preview("Account Switcher Model") {
+    AccountAvatar(account: LockedFixture.accounts[0], size: 48)
+}
+#endif

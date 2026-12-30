@@ -188,3 +188,14 @@ struct SafariRowIconView: View {
         }
     }
 }
+
+#if DEBUG
+extension SafariPopoverModel.Row {
+    static let canvas = Self(id: "sample", itemID: "sample", kind: .login, title: "Atlas",
+                             subtitle: "alex@example.com", requestID: "sample", favorite: true)
+}
+
+#Preview("Site icon") {
+    SafariRowIconView(row: .canvas)
+}
+#endif

@@ -14,7 +14,7 @@ struct VaultPassMobileApp: App {
     init() {
         #if DEBUG
         // The Safari extension's test vault for XCUITest (SafariFixture); cleared on any other launch.
-        SafariFixture.apply()
+        if !FixtureIsolation.isCanvas { SafariFixture.apply() }
         #endif
         let container = AppContainer()
         let root = RootViewModel(container: container)

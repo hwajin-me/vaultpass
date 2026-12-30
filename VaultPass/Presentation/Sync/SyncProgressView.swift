@@ -37,3 +37,9 @@ struct SyncProgressView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
+
+#if DEBUG
+#Preview("Sync Progress View") {
+    SyncProgressView(message: "Syncing vault…")
+}
+#endif

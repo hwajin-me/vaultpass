@@ -125,3 +125,11 @@ private struct FieldIntegrationSection: View {
         if next != current { viewModel.edit { $0.fieldIntegrations = next } }
     }
 }
+
+#if DEBUG
+#Preview("CustomFieldSettings") {
+    CanvasPreview { data in
+        CustomFieldSettingsPane(viewModel: data.container.settingsSyncViewModel)
+    }
+}
+#endif

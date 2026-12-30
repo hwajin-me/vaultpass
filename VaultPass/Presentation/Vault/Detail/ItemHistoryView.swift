@@ -294,3 +294,9 @@ struct ItemHistoryView: View {
         dismiss()
     }
 }
+
+#if DEBUG
+#Preview("Item History View") {
+    ItemHistoryView(model: .init(itemID: "sample", passwordHistory: [.init(password: "Sample", lastUsedDate: .now)], repository: nil), itemName: "Atlas", onCopy: { _ in })
+}
+#endif

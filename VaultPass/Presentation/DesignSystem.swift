@@ -1034,3 +1034,9 @@ enum DetailCardPalette {
         return values.detailCardStyle == "tinted" ? accent(values.detailCardAccent) : nil
     }
 }
+
+#if DEBUG && os(macOS)
+#Preview("Design System") {
+    VaultPassExtensionIcon()
+}
+#endif

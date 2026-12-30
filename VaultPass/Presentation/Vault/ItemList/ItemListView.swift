@@ -375,3 +375,15 @@ private struct ListResizeLayout: ViewModifier {
         .clipped()
     }
 }
+
+#if DEBUG
+#Preview("Sample vault", traits: CanvasData.vaultLayout) {
+    CanvasPreview(seed: true) { data in
+        data.browser()
+    }
+}
+
+#Preview("Empty vault", traits: CanvasData.vaultLayout) {
+    CanvasPreview(seed: true, empty: true) { $0.browser() }
+}
+#endif

@@ -216,3 +216,11 @@ struct MonogramTile: View {
             .accessibilityHidden(true)
     }
 }
+
+#if DEBUG
+#Preview("Item Row View") {
+    CanvasPreview { data in
+        ItemRowView(row: ItemListRow(item: data.items[0], orgName: "Atlas"), faviconLoader: data.container.faviconLoader, searchQuery: "Atlas")
+    }
+}
+#endif

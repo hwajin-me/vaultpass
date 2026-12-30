@@ -56,3 +56,15 @@ struct SafariAutoSubmitToggle: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("SafariInlineMenuToggle") {
+    CanvasPreview { _ in
+        Form {
+            SafariInlineMenuToggle()
+            SafariPasskeyAutoSignInToggle()
+            SafariAutoSubmitToggle()
+        }
+    }
+}
+#endif

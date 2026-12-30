@@ -68,3 +68,11 @@ struct AccountsSettingsView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Accounts", traits: .fixedLayout(width: 880, height: 680)) {
+    CanvasPreview { data in
+        data.settings(.accounts)
+    }
+}
+#endif

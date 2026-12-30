@@ -242,3 +242,17 @@ final class LoginViewModel: ObservableObject {
         }
     }
 }
+
+#if DEBUG
+extension LoginViewModel {
+    static func sample(error: Bool = false, direct: Bool = false) -> LoginViewModel {
+        let model = LoginViewModel(loginUseCase: LockedFixtureLogin())
+        model.serverURL = "https://vault.example.com"
+        model.email = "alex@example.com"
+        model.ssoAvailable = true
+        model.ssoDirect = direct
+        if error { model.errorMessage = "The server is offline. Try again later." }
+        return model
+    }
+}
+#endif

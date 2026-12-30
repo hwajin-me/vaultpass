@@ -72,3 +72,11 @@ struct AccountFooterView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Account Footer View") {
+    CanvasPreview { data in
+        AccountFooterView()
+    }
+}
+#endif

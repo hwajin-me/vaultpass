@@ -282,3 +282,11 @@ private struct AllSearchesScreen: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 }
+
+#if DEBUG
+#Preview("SearchScreen") {
+    CanvasPreview(seed: true) { data in
+        NavigationStack { SearchScreen(vault: data.vault) }
+    }
+}
+#endif

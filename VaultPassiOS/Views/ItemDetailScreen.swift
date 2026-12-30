@@ -142,3 +142,11 @@ struct ItemDetailScreen: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("ItemDetailScreen") {
+    CanvasPreview(seed: true) { data in
+        NavigationStack { ItemDetailScreen(vault: data.vault, itemID: data.items[0].id) }
+    }
+}
+#endif

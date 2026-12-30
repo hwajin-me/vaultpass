@@ -202,3 +202,12 @@ struct VaultSearchFilterMenu: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Review Demo View") {
+    ReviewDemoView()
+        #if os(macOS)
+        .environment(OptionKeyMonitor())
+        #endif
+}
+#endif

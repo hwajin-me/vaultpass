@@ -110,3 +110,26 @@ extension DetailRenderTests {
         }
     }
 }
+
+#if DEBUG
+extension DetailRenderTests {
+    func testCanvasIsIsolatedAndCoversEveryItemType() {
+        let data = CanvasData(empty: false)
+        XCTAssertTrue(data.container.isIsolated)
+        XCTAssertTrue(CanvasData(empty: true).items.isEmpty)
+        XCTAssertEqual(Set(data.items.map(\.id)).count, data.items.count)
+        let types = data.items.map { ItemListRow(item: $0, orgName: nil).type }
+        XCTAssertEqual(Set(types), Set(ItemType.allCases))
+    }
+
+    /// Resolving a masked field needs the same Option-key monitor as the main window.
+    func testCanvasHostsMaskedFields() {
+        let host = NSHostingView(rootView: CanvasPreview { _ in
+            MaskedFieldView(label: "Password", value: "Sample", itemId: "sample")
+        })
+        host.frame = NSRect(x: 0, y: 0, width: 680, height: 780)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(host.fittingSize.height, 0)
+    }
+}
+#endif

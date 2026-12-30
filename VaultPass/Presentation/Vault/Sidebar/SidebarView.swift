@@ -703,3 +703,11 @@ extension SidebarView: Equatable {
         }
     }
 }
+
+#if DEBUG
+#Preview("Sample vault", traits: CanvasData.vaultLayout) {
+    CanvasPreview(seed: true) { data in
+        data.browser()
+    }
+}
+#endif

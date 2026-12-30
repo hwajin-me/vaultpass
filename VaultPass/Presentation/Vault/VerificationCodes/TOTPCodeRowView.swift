@@ -336,3 +336,20 @@ struct VaultSkeletonIdentity: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("TOTPCode Row View") {
+    TOTPCodeRowView(itemId: "sample", name: "Atlas", state: .unavailable, showsName: true, currentCopyValue: { nil }, onCopy: { _ in })
+}
+
+#Preview("Loading") {
+    VaultListSkeleton(showsCodes: true)
+}
+#endif
+
+#if DEBUG
+#Preview("Expiring") {
+    TOTPCodeRowView(itemId: "sample", name: "Atlas", state: .code(.init(digits: "012345", period: 30, secondsRemaining: 3)),
+                    showsName: true, currentCopyValue: { nil }, onCopy: { _ in })
+}
+#endif

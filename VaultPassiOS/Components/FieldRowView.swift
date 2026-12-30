@@ -187,3 +187,13 @@ struct RowGlassButtonStyle: ButtonStyle {
             .contentShape(.rect)
     }
 }
+
+#if DEBUG
+#Preview("Field Row View") {
+    FieldRowView(label: "Username", value: "alex@example.com", itemId: "sample")
+}
+
+#Preview("Masked · Dark") {
+    FieldRowView(label: "Password", value: "Sample", itemId: "sample", isMasked: true).preferredColorScheme(.dark)
+}
+#endif

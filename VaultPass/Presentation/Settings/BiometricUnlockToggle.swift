@@ -61,3 +61,13 @@ struct BiometricUnlockToggle: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("BiometricUnlockToggle") {
+    CanvasPreview { data in
+        Form {
+            BiometricUnlockToggle(authRepository: data.container.authRepository)
+        }
+    }
+}
+#endif

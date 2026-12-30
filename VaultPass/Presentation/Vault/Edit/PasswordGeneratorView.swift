@@ -334,3 +334,9 @@ private struct GeneratedValueSelection: ViewModifier {
         if revealed { content.textSelection(.enabled) } else { content.textSelection(.disabled) }
     }
 }
+
+#if DEBUG
+#Preview("Password Generator View") {
+    PasswordGeneratorView(viewModel: .init(provider: CryptographicRandomnessProvider()), targetValue: .constant(nil))
+}
+#endif

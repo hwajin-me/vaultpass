@@ -122,3 +122,10 @@ private struct SelectableWhenRevealed: ViewModifier {
         if revealed { content.textSelection(.enabled) } else { content.textSelection(.disabled) }
     }
 }
+
+#if DEBUG
+#Preview("Masked Field View") {
+    MaskedFieldView(label: "Password", value: "Sample only", itemId: "sample")
+        .environment(OptionKeyMonitor())
+}
+#endif

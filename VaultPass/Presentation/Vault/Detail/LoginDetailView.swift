@@ -348,3 +348,11 @@ extension EnvironmentValues {
         set { self[PasskeySetupKey.self] = newValue }
     }
 }
+
+#if DEBUG
+#Preview("Login", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        data.detail(data.items[0])
+    }
+}
+#endif

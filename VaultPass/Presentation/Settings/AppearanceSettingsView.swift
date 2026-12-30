@@ -158,3 +158,11 @@ private struct ThemeSwatch: View {
             .accessibilityHidden(true)
     }
 }
+
+#if DEBUG
+#Preview("Appearance", traits: .fixedLayout(width: 880, height: 680)) {
+    CanvasPreview { data in
+        data.settings(.appearance)
+    }
+}
+#endif

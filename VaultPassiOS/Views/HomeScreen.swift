@@ -379,3 +379,11 @@ struct NewItemPicker: View {
         .buttonStyle(.plain)
     }
 }
+
+#if DEBUG
+#Preview("HomeScreen") {
+    CanvasPreview(seed: true) { data in
+        NavigationStack { HomeScreen(vault: data.vault, sends: data.vault.sendList) }
+    }
+}
+#endif

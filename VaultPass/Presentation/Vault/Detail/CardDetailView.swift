@@ -72,3 +72,11 @@ struct CardDetailView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Card", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        data.detail(data.items[2])
+    }
+}
+#endif

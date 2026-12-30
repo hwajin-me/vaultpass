@@ -205,3 +205,11 @@ private struct VaultContextSection: View {
         return context.sources.filter { !ids.contains($0.accountID) }
     }
 }
+
+#if DEBUG
+#Preview("Vaultcontexts", traits: .fixedLayout(width: 880, height: 680)) {
+    CanvasPreview { data in
+        data.settings(.vaultContexts)
+    }
+}
+#endif

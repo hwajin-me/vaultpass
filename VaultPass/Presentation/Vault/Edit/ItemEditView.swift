@@ -522,3 +522,35 @@ nonisolated enum EditorInitialFocus: Equatable {
         isCreating || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .name : .none
     }
 }
+
+#if DEBUG
+#Preview("Login", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        ItemEditView(viewModel: data.editor(data.items[0]), isPresented: .constant(true))
+    }
+}
+
+#Preview("Card", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        ItemEditView(viewModel: data.editor(data.items[2]), isPresented: .constant(true))
+    }
+}
+
+#Preview("Identity", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        ItemEditView(viewModel: data.editor(data.items[3]), isPresented: .constant(true))
+    }
+}
+
+#Preview("SecureNote", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        ItemEditView(viewModel: data.editor(data.items[4]), isPresented: .constant(true))
+    }
+}
+
+#Preview("SSHKey", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        ItemEditView(viewModel: data.editor(data.items[5]), isPresented: .constant(true))
+    }
+}
+#endif

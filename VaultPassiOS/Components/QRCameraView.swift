@@ -8,7 +8,12 @@ struct QRCameraSheet: View {
     let onCode: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    @State private var permission = AVCaptureDevice.authorizationStatus(for: .video)
+    @State private var permission: AVAuthorizationStatus
+
+    init(onCode: @escaping (String) -> Void, permission: AVAuthorizationStatus? = nil) {
+        self.onCode = onCode
+        _permission = State(initialValue: permission ?? AVCaptureDevice.authorizationStatus(for: .video))
+    }
 
     var body: some View {
         NavigationStack {
@@ -102,3 +107,9 @@ struct QRCameraView: UIViewRepresentable {
         }
     }
 }
+
+#if DEBUG
+#Preview("Camera access off") {
+    QRCameraSheet(onCode: { _ in }, permission: .denied)
+}
+#endif

@@ -430,3 +430,11 @@ private struct SyncSettings: View {
         .navigationDestination(item: $openedItem) { ItemDetailScreen(vault: vault, itemID: $0) }
     }
 }
+
+#if DEBUG
+#Preview("SettingsScreen") {
+    CanvasPreview(seed: true) { data in
+        NavigationStack { SettingsScreen(container: data.container, settings: data.container.settingsSyncViewModel, vault: data.vault) }
+    }
+}
+#endif

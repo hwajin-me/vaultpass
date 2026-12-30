@@ -49,3 +49,9 @@ struct MasterPasswordPrompt: View {
         bytes.wipe()
     }
 }
+
+#if DEBUG
+#Preview("Master Password Prompt") {
+    MasterPasswordPrompt(count: 3, error: "Incorrect password", busy: false, verify: { _ in }, cancel: {})
+}
+#endif

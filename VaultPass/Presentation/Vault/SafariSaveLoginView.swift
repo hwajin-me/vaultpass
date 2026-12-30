@@ -125,3 +125,11 @@ struct SafariSaveLoginView: View {
 private extension Optional where Wrapped == String {
     var orEmpty: String { self ?? "" }
 }
+
+#if DEBUG
+#Preview("Safari Save Login View") {
+    CanvasPreview { data in
+        SafariSaveLoginView(model: .init(origin: "https://example.com", username: "alex", password: "sample", generated: false, candidates: data.items, create: data.container.createVaultItemUseCase, edit: data.container.editVaultItemUseCase, verifyPassword: { _ in }, isWritable: { true }, isCurrent: { true }, copy: { _ in }))
+    }
+}
+#endif

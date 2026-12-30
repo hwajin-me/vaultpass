@@ -335,3 +335,11 @@ private struct AppleSyncSideBySide: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Apple Sync View") {
+    CanvasPreview { data in
+        if let model = data.container.credentialExchange.appleSync { AppleSyncView(viewModel: model) }
+    }
+}
+#endif

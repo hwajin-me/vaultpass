@@ -134,3 +134,8 @@ struct DetailLayoutSheet: View {
         #endif
     }
 }
+
+#if DEBUG
+#Preview("Login sections") { Form { DetailLayoutEditor(type: .login) } }
+#Preview("Card sections") { Form { DetailLayoutEditor(type: .card) } }
+#endif

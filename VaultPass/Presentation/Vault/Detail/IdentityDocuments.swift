@@ -108,3 +108,9 @@ struct DocumentExpiryRow: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Identity Documents") {
+    DocumentExpiryRow(expiry: .init(state: .expired, date: .now, label: "Passport", isOnlyExpiry: true))
+}
+#endif

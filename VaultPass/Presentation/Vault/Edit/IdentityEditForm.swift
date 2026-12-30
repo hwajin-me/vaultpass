@@ -133,3 +133,11 @@ struct IdentityEditForm: View {
         return field.warning(for: value)
     }
 }
+
+#if DEBUG
+#Preview("Identity", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        ItemEditView(viewModel: data.editor(data.items[3]), isPresented: .constant(true))
+    }
+}
+#endif

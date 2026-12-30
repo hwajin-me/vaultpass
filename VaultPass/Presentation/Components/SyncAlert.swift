@@ -356,3 +356,9 @@ struct SyncAlertsSection: View {
         "Unnamed \(SyncIssueDiagnostics.itemType(failure)?.displayName ?? "Item")"
     }
 }
+
+#if DEBUG
+#Preview("Sync Alert") {
+    AlertBadge()
+}
+#endif

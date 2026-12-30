@@ -1636,3 +1636,16 @@ private final class ImportActivity {
     }
 }
 #endif
+
+#if DEBUG
+extension CredentialExchangeViewModel {
+    func stageCanvasImport(_ items: [VaultItem]) {
+        let sample = CredentialImportPreview(entries: items.enumerated().map { index, item in
+            CredentialImportEntry(draft: DraftVaultItem(item), isDuplicate: index == 1)
+        }, pending: [])
+        mode = .importing
+        preview = sample
+        applyDefaults(sample)
+    }
+}
+#endif

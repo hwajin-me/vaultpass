@@ -182,4 +182,17 @@ struct LoginView: View {
     }
 }
 
+#if DEBUG
+#Preview("Login View") {
+    CanvasPreview { data in
+        LoginView(viewModel: data.root.loginVM)
+    }
+}
+#endif
 
+#if DEBUG
+#Preview("Offline · Dark") {
+    CanvasPreview { _ in LoginView(viewModel: .sample(error: true)) }
+        .preferredColorScheme(.dark)
+}
+#endif

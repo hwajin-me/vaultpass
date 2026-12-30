@@ -93,3 +93,9 @@ struct BiometricEnrollmentPromptView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Biometric Enrollment Prompt View") {
+    BiometricEnrollmentPromptView(reason: .firstTime, onEnable: {}, onDismiss: {})
+}
+#endif

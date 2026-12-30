@@ -112,3 +112,9 @@ struct DetailSectionCard<Content: View>: View {
         return !title.trimmingCharacters(in: .whitespaces).isEmpty
     }
 }
+
+#if DEBUG
+#Preview("Card Background") {
+    DetailSectionCard("Profile") { Text("Alex Reed") }
+}
+#endif

@@ -314,3 +314,11 @@ struct VaultExportView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Credential Exchange Hub View") {
+    CanvasPreview { data in
+        CredentialExchangeHubView(viewModel: data.container.credentialExchange)
+    }
+}
+#endif

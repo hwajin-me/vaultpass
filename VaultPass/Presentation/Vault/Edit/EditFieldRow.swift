@@ -287,3 +287,9 @@ struct PasswordStrengthMeter: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Edit Field Row") {
+    EditFieldRow(label: "Name", text: .constant("Alex Reed"))
+}
+#endif

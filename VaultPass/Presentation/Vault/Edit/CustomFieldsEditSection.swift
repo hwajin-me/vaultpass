@@ -772,3 +772,11 @@ private struct CustomFieldKindMenuItems: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Custom Fields Edit Section", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        ItemEditView(viewModel: data.editor(data.items[1]), isPresented: .constant(true))
+    }
+}
+#endif

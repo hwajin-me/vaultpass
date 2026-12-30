@@ -232,3 +232,11 @@ struct CredentialImportScreen: View {
         .disabled(model.busy)
     }
 }
+
+#if DEBUG
+#Preview("CredentialImportScreen") {
+    CanvasPreview(seed: true) { data in
+        NavigationStack { CredentialImportScreen(model: data.exchange) }
+    }
+}
+#endif

@@ -481,3 +481,11 @@ struct SecurityCategoryView: View {
     }
 }
 #endif
+
+#if DEBUG
+#Preview("Security Check View") {
+    CanvasPreview(seed: true) { data in
+        SecurityCheckView(dependencies: data.container.makeSecurityCheckDependencies(), access: SecurityCheckAccess(mode: data.vault.accessMode), openItem: { _ in })
+    }
+}
+#endif

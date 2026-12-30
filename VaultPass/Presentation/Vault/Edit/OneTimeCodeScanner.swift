@@ -214,3 +214,9 @@ struct OneTimeCodeScanControls: View {
         return true
     }
 }
+
+#if DEBUG
+#Preview("Scan controls") {
+    OneTimeCodeScanControls(detector: VisionQRCodeDetector(), apply: { _ in })
+}
+#endif

@@ -270,3 +270,9 @@ extension View {
     }
     #endif
 }
+
+#if DEBUG
+#Preview("Option Picker") {
+    PickerValueLabel(text: "Work")
+}
+#endif

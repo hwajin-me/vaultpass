@@ -84,3 +84,11 @@ struct SSHKeyDetailView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("SSHKey", traits: CanvasData.itemLayout) {
+    CanvasPreview { data in
+        data.detail(data.items[5])
+    }
+}
+#endif

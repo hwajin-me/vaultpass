@@ -399,3 +399,23 @@ extension View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Login") {
+    CanvasPreview { data in
+        LoginScreen(model: data.root.loginVM)
+    }
+}
+
+#Preview("TwoStep") {
+    CanvasPreview { data in
+        TwoStepScreen(model: data.root.loginVM)
+    }
+}
+
+#Preview("Unlock") {
+    CanvasPreview { data in
+        UnlockScreen(model: data.unlock)
+    }
+}
+#endif

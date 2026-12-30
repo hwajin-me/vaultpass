@@ -510,3 +510,11 @@ private struct CodeValue: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("ItemsScreen") {
+    CanvasPreview(seed: true) { data in
+        NavigationStack { ItemsScreen(vault: data.vault) }
+    }
+}
+#endif

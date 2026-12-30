@@ -90,3 +90,11 @@ extension Image {
         #endif
     }
 }
+
+#if DEBUG
+#Preview("Favicon View") {
+    CanvasPreview { data in
+        FaviconView(domain: nil, itemType: .login, loader: data.container.faviconLoader)
+    }
+}
+#endif

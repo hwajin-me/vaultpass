@@ -540,3 +540,9 @@ extension EnvironmentValues {
         set { self[ItemFaviconLoaderKey.self] = newValue }
     }
 }
+
+#if DEBUG
+#Preview("Item Icon Editor") {
+    ItemIconPreview(value: "star.fill", fallbackSymbol: "key", size: 48)
+}
+#endif

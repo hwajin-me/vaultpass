@@ -675,3 +675,23 @@ private struct ImportExportSection: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("General", traits: .fixedLayout(width: 880, height: 680)) {
+    CanvasPreview { data in
+        data.settings(.general)
+    }
+}
+
+#Preview("Security", traits: .fixedLayout(width: 880, height: 680)) {
+    CanvasPreview { data in
+        data.settings(.security)
+    }
+}
+
+#Preview("Sync", traits: .fixedLayout(width: 880, height: 680)) {
+    CanvasPreview { data in
+        data.settings(.sync)
+    }
+}
+#endif
