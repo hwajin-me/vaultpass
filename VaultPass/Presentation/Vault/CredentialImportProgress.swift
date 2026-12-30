@@ -44,6 +44,8 @@ final class CredentialImportProgress {
     /// Files that did not arrive, by item; set when the run ends.
     var problems: [PendingCredentialImport] = []
     private(set) var isRunning = true
+    var foregroundOnly = false
+    private var started = 0
     var isStopping = false
     @ObservationIgnored private let index: [String: Row]
 
@@ -63,12 +65,17 @@ final class CredentialImportProgress {
     var canStop: Bool { isRunning && !isStopping && !isLinking }
 
     func handle(_ event: CredentialImportEvent) {
+        guard isRunning else { return }
         switch event {
         case .started(let id):
+            guard !isLinking, index[id]?.state == .waiting else { return }
+            started += 1
             current = index[id]
             current?.state = .working
         case .finished(let id, let outcome):
-            index[id]?.state = switch outcome {
+            guard let row = index[id], row.state == .working else { return }
+            if current === row { current = nil }
+            row.state = switch outcome {
             case .done: .done
             case .doneWithProblems: .doneWithProblems
             case .failed: .failed
@@ -85,7 +92,7 @@ final class CredentialImportProgress {
         if isLinking, isRunning { return "Finishing…" }
         if isStopping, isRunning { return "Stopping after this item…" }
         if !isRunning { return "\(completed) of \(rows.count) items processed" }
-        return "Importing \(min(completed + 1, rows.count)) of \(rows.count)"
+        return "Importing \(max(started, 1)) of \(rows.count)"
     }
 }
 
@@ -102,6 +109,9 @@ struct CredentialImportProgressView: View {
         VStack(alignment: .leading, spacing: Spacing.headerGap) {
             VStack(alignment: .leading, spacing: Spacing.headerGap) {
                 Text(progress.title).font(Typography.sectionHeader).monospacedDigit()
+                if progress.foregroundOnly && progress.isRunning {
+                    Text("Keep VaultPass open until the import finishes.").font(.footnote)
+                }
                 ProgressView(value: Double(progress.completed), total: Double(max(progress.rows.count, 1)))
                     .accessibilityLabel("Import progress")
                     .accessibilityValue("\(progress.completed) of \(progress.rows.count)")
@@ -131,7 +141,7 @@ struct CredentialImportProgressView: View {
                     }
                     Section("Items") { ForEach(progress.rows) { CredentialImportProgressRow(row: $0) } }
                 }
-                    .onScrollPhaseChange { _, phase in if phase == .interacting { follows = false } }
+                    .onScrollPhaseChange { _, phase in if phase == .tracking || phase == .interacting { follows = false } }
                     .onChange(of: progress.current?.id) { _, id in
                         // Large batches can advance many rows per frame. Keep the text live
                         // without continuously moving the list or interrupting manual scrolling.

@@ -1131,6 +1131,15 @@ final class CredentialExchangeViewModel: ObservableObject {
         let progress = CredentialImportProgress(work.map { ($0.entry, title(for: $0.action, in: $0.entry)) })
         self.progress = progress
         defer { progress.finish() }
+        #if os(iOS)
+        let activity = ImportActivity()
+        activity.start(progress) { [weak self, weak progress] in
+            guard let self, let progress, self.progress === progress else { return }
+            self.stopImport()
+        }
+        var succeeded = false
+        defer { activity.finish(succeeded && !Task.isCancelled) }
+        #endif
         let generation = await vault.sessionGeneration
         let applier = CredentialImportApplier(vault: vault, create: create, merger: merger, uploader: uploader,
                                               processIcon: { try await AttachmentIconService.processOffMain($0) },
@@ -1145,10 +1154,20 @@ final class CredentialExchangeViewModel: ObservableObject {
         do {
             try await applier.apply(work, options: options, generation: generation, shouldStop: { stopRequested }) { event in
                 progress.handle(event)
+                #if os(iOS)
+                activity.update(progress)
+                #endif
             }
         } catch { failure = error }
+        progress.handle(.linking)
+        #if os(iOS)
+        activity.update(progress, force: true)
+        #endif
         await vault.endBulkChanges()
         let result = applier.result
+        #if os(iOS)
+        succeeded = failure == nil && !result.wasStopped && result.failed.isEmpty && result.attachmentFailures.isEmpty
+        #endif
         completed = start + result.appliedCount
         passkeyMergeConfirmed = false
         pendingOverwrite = nil
@@ -1245,6 +1264,7 @@ final class CredentialExchangeViewModel: ObservableObject {
 
     /// Ends the run after the item being written; what was written stays.
     func stopImport() {
+        guard progress?.canStop == true else { return }
         stopRequested = true
         progress?.isStopping = true
     }
@@ -1552,3 +1572,67 @@ nonisolated struct ImportReviewComparator: SortComparator {
         return result == .orderedAscending ? .orderedDescending : result == .orderedDescending ? .orderedAscending : .orderedSame
     }
 }
+
+#if os(iOS)
+import BackgroundTasks
+
+/// iOS presents the continued task as a Live Activity. Never publish item metadata.
+@MainActor
+private final class ImportActivity {
+    private let id = (Bundle.main.bundleIdentifier ?? "us.myong.vaultpass") + ".import." + UUID().uuidString
+    private var job: BGContinuedProcessingTask?
+    private var submitted = false
+    private var lastUpdate = ContinuousClock.now
+
+    func start(_ progress: CredentialImportProgress, stop: @escaping @MainActor () -> Void) {
+        let scheduler = BGTaskScheduler.shared
+        guard scheduler.register(forTaskWithIdentifier: id, using: .main, launchHandler: { [weak self, weak progress] task in
+            MainActor.assumeIsolated {
+                guard let self, self.submitted, let progress, progress.isRunning,
+                      let task = task as? BGContinuedProcessingTask else {
+                    task.setTaskCompleted(success: false)
+                    return
+                }
+                self.job = task
+                task.expirationHandler = { [weak self] in
+                    Task { @MainActor in
+                        guard let self, self.submitted else { return }
+                        stop()
+                        self.finish(false)
+                    }
+                }
+                task.progress.totalUnitCount = Int64(progress.rows.count + 1)
+                self.update(progress, force: true)
+            }
+        }) else { progress.foregroundOnly = true; return }
+        let request = BGContinuedProcessingTaskRequest(identifier: id, title: "Importing items", subtitle: "Preparing…")
+        request.strategy = .fail
+        do {
+            try scheduler.submit(request)
+            submitted = true
+        } catch {
+            // The review stays open for foreground processing.
+            progress.foregroundOnly = true
+        }
+    }
+
+    func update(_ progress: CredentialImportProgress, force: Bool = false) {
+        guard let job, force || ContinuousClock.now - lastUpdate >= .milliseconds(500) else { return }
+        lastUpdate = .now
+        job.progress.completedUnitCount = Int64(progress.completed)
+        job.updateTitle("Importing items", subtitle: progress.title)
+    }
+
+    func finish(_ success: Bool) {
+        guard submitted else { return }
+        submitted = false
+        if let job {
+            if success { job.progress.completedUnitCount = job.progress.totalUnitCount }
+            job.setTaskCompleted(success: success)
+            self.job = nil
+        } else {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
+        }
+    }
+}
+#endif

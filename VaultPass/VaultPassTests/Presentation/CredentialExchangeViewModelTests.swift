@@ -107,6 +107,19 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         XCTAssertFalse(model.isPresented)
     }
 
+    func testDeferredReplacementProgress() {
+        let entries = ["A", "B"].map { CredentialImportEntry(draft: draft($0), isDuplicate: false) }
+        let run = CredentialImportProgress(entries.map { ($0, "Replace") })
+        for entry in entries { run.handle(.started(entryID: entry.id)) }
+        XCTAssertEqual(run.title, "Importing 2 of 2")
+        XCTAssertEqual(run.completed, 0)
+        run.handle(.linking)
+        XCTAssertFalse(run.canStop)
+        run.finish()
+        run.handle(.finished(entryID: entries[0].id, .done))
+        XCTAssertEqual(run.completed, 0)
+    }
+
     func testImport5000ItemsPublishesOneBulkPreviewRemoval() async {
         let entries = (0..<5000).map { CredentialImportEntry(draft: draft("Item \($0)"), isDuplicate: false) }
         let model = CredentialExchangeViewModel(vault: MockVaultRepository(),
