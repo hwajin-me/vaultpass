@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.23
+
+- Keep folder moves and passkey removal in order with other edits to the same item. Wait for offline cache writes before clearing all accounts.
+- Stop pending Safari retries when the vault locks. Respect Reduce Motion in iPhone and iPad selection mode and when navigating Mac Safari results.
+- Improve import review, Safari search and settings sync.
+
 ## 1.0.22
 
 - Fix a Mac crash on the lock screen when Touch ID started again while the window was animating.

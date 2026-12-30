@@ -343,11 +343,14 @@ actor EncryptedVaultCache {
         do { try await revokeCredentials(removeAll: true) } catch { revocationError = error }
         generation &+= 1
         let directory = try location.directory
-        if FileManager.default.fileExists(atPath: directory.path) {
-            for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-                where Self.isSnapshotFile(file.lastPathComponent) {
-                try FileManager.default.removeItem(at: file)
-            }
+        // Keep snapshot removal and key deletion in the same transaction as writers.
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                               attributes: [.posixPermissions: 0o700])
+        let lock = try await acquireWriteLock(in: directory)
+        defer { close(lock) }
+        for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            where Self.isSnapshotFile(file.lastPathComponent) {
+            try FileManager.default.removeItem(at: file)
         }
         // Earlier versions' files would otherwise migrate back after sign-out.
         for folder in try location.legacyDirectories where folder.standardizedFileURL != directory.standardizedFileURL {

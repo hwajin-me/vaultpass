@@ -15,7 +15,7 @@ function element() {
         append(node) { this.children.push(node); },
         replaceChildren() { this.children = []; },
         addEventListener(name, fn) { this.events[name] = fn; },
-        setAttribute(key, value) { this[key] = value; }, focus() {}
+        setAttribute(key, value) { this[key] = value; }, focus() { this.focusCount = (this.focusCount ?? 0) + 1; }
     };
 }
 const nodes = {};
@@ -116,3 +116,10 @@ console.log('PASS pagination, prefix, replacement, off-site search and lock');
     assert.equal(document.body.dataset.state, 'locked');
     console.log('PASS Safari biometric progress, success and cancellation');
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+// A sparse next page must focus its first row only once across scan slices.
+input('');
+context.show({status: 'unlocked', items: rows.map((row, i) => ({...row, matched: i <= 50}))});
+nodes.more.events.click();
+drain();
+assert.equal(nodes.items.children[50].focusCount, 1);

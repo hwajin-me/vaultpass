@@ -90,6 +90,22 @@ final class VaultMutationSafetyTests: XCTestCase {
         return first
     }
 
+    func testBulkMoveWaitsForTheItemWriter() async throws {
+        let repository = await repository(MockVaultPassAPIClient())
+        let item = try await repository.create(note("Moving"))
+        let generation = await repository.sessionGeneration
+        let lease = try await repository.acquireItem(item.id, generation: generation)
+        let move = Task { try await repository.moveItemsToFolder(itemIds: [item.id, item.id], folderId: "folder") }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        move.cancel()
+        await repository.releaseItem(lease)
+        do {
+            try await move.value
+            XCTFail("A move must wait for the current writer and honor cancellation")
+        } catch is CancellationError {}
+        try await repository.moveItemsToFolder(itemIds: [item.id], folderId: "folder")
+    }
+
     func testQueuedWriterCancelledWhileWaitingGivesUpAndItemStaysUsable() async throws {
         let api = MockVaultPassAPIClient()
         let repository = await repository(api)

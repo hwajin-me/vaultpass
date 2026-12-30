@@ -270,3 +270,32 @@ function bridge() {
 test('the bridge tells the page script that nothing answers its own requests', () => {
     assert.equal(bridge().safari.extension.repliesOnly, true);
 });
+
+test('locking during the retry tab check stops the pending page request', async () => {
+    let queries = 0, sends = 0, ui;
+    ui = await popup([], null, {
+        tabs: {
+            query: async () => {
+                if (++queries === 4) await ui.lock.click();
+                return [{id: 1, url: 'https://example.org'}];
+            },
+            sendMessage: async () => { sends++; return sends === 1 ? undefined : {}; }
+        },
+        scripting: {executeScript: async () => [{result: true}]},
+        runtime: {sendNativeMessage: async (_, {action}) => {
+            if (action === 'list') return {items: [{id: '1', name: 'One', matched: true}]};
+            if (action === 'lock') return {status: 'locked'};
+            return {status: 'step', name: 'check'};
+        }}
+    });
+    await ui.items.children[0].children[0].click();
+    assert.equal(queries, 4);
+    assert.equal(sends, 1);
+    assert.equal(ui.items.children.length, 0);
+});
+
+test('a locked reply takes precedence over a stale listing', async () => {
+    const ui = await popup([], null, {runtime: {sendNativeMessage: async () => ({status: 'locked', items: [{name: 'Old', matched: true}]})}});
+    assert.equal(ui.items.children.length, 0);
+    assert.equal(ui.status.textContent, '');
+});

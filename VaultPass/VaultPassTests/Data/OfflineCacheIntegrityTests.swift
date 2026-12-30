@@ -35,6 +35,22 @@ final class OfflineCacheIntegrityTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: object).write(to: file)
     }
 
+    func testFullWipeWaitsForSnapshotWriter() async throws {
+        try await cache.write(snapshot("original"))
+        let fd = open(directory.appendingPathComponent("snapshot.lock").path, O_RDWR)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        XCTAssertEqual(flock(fd, LOCK_EX | LOCK_NB), 0)
+        let store = try XCTUnwrap(cache)
+        let wipe = Task { try await store.wipe() }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(flock(fd, LOCK_UN), 0)
+        try await wipe.value
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
     func testWrittenSnapshotVerifies() async throws {
         try await cache.write(snapshot("a"))
         let read = try await cache.read(accountID: "account")

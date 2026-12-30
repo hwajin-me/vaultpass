@@ -4,6 +4,7 @@ import SwiftUI
 /// The Safari toolbar popover. Keyboard: type to search, ↓ moves into the list, ↑/↓ choose,
 /// Return fills, Escape closes (or cancels a question).
 struct SafariPopoverView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: SafariPopoverModel
     @State private var selection: String?
     @FocusState private var focus: Focus?
@@ -440,7 +441,9 @@ struct SafariPopoverView: View {
         guard !rows.isEmpty else { return }
         let current = selection.flatMap { id in rows.firstIndex { $0.id == id } }
         let next = current.map { min(max($0 + offset, 0), rows.count - 1) } ?? 0
-        selection = rows[next].id
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+            selection = rows[next].id
+        }
     }
 
     private func rowView(_ row: SafariPopoverModel.Row) -> some View {

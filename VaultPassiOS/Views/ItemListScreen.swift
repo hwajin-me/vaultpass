@@ -29,6 +29,7 @@ struct ItemListScreen: View {
     let selection: SidebarSelection
     let tab: VaultCoordinator.Tab
     @Environment(VaultCoordinator.self) private var coordinator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editMode = EditMode.inactive
     @State private var selected: Set<String> = []
     @State private var mergePresented = false
@@ -168,7 +169,7 @@ struct ItemListScreen: View {
             if selection != .verificationCodes {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu("Sort and Filter", systemImage: "ellipsis") {
-                        Button("Select Items", systemImage: "checkmark.circle") { withAnimation { editMode = .active } }
+                        Button("Select Items", systemImage: "checkmark.circle") { withAnimation(reduceMotion ? nil : .default) { editMode = .active } }
                             .disabled(vault.isReadOnly || vault.list.rowsByID.isEmpty || vault.list.pane != selection || vault.isGlobalSearch)
                         ListOptionsMenu()
                     }
@@ -217,7 +218,7 @@ struct ItemListScreen: View {
 
     private func stopSelecting() {
         selected = []
-        withAnimation { editMode = .inactive }
+        withAnimation(reduceMotion ? nil : .default) { editMode = .inactive }
     }
 }
 

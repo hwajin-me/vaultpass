@@ -8,8 +8,11 @@ extension VaultRepositoryImpl: PasskeyRemovalRepository {
     /// Uses the effective item/organization key (Bitwarden whitepaper §4). Normal
     /// update enforces write access; no private key is decrypted to remove an entry.
     func removePasskey(itemId: String, credentialId: Data) async throws {
-        try await accessState?.requireWritable()
         let generation = sessionGeneration
+        let lease = try await acquireItem(itemId, generation: generation)
+        defer { releaseItem(lease) }
+        try await accessState?.requireWritable()
+        guard generation == sessionGeneration else { throw VaultError.vaultLocked }
         let item = try await itemDetail(id: itemId)
         guard let context = item.content.updateContext else { throw PasskeyError.invalidStoredCredential }
         let vaultKeys = try await crypto.currentKeys()
@@ -25,7 +28,7 @@ extension VaultRepositoryImpl: PasskeyRemovalRepository {
             creationDate: item.creationDate, revisionDate: item.revisionDate, content: content, reprompt: item.reprompt,
             attachments: item.attachments, folderId: item.folderId, organizationId: item.organizationId, collectionIds: item.collectionIds)
         guard generation == sessionGeneration else { throw VaultError.vaultLocked }
-        _ = try await update(DraftVaultItem(draftItem))
+        _ = try await updateHoldingLease(DraftVaultItem(draftItem), generation: generation)
     }
 }
 

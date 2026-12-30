@@ -53,6 +53,7 @@ async function toPage(tab, message) {
         // Locked or cancelled meanwhile, or another page now: nothing is sent again.
         if (epoch !== lockEpoch) return undefined;
         if ((await unchanged(tab)).url !== tab.url) throw Error('expired');
+        if (epoch !== lockEpoch) return undefined;
     }
 }
 
@@ -195,8 +196,17 @@ function scanPage(query, focusIndex) {
 }
 /** Only a listing or a lost session changes the rows on screen. */
 function show(reply) {
-    if (reply.items) { limit = pageSize; previousQuery = ""; searchIndex = new WeakMap(); rows = reply.items; document.body.dataset.state = 'unlocked'; }
-    else if (['locked', 'openApp'].includes(reply.status) || document.body.dataset.state === 'loading') { rows = []; document.body.dataset.state = 'locked'; }
+    const lostSession = ['locked', 'openApp'].includes(reply.status);
+    if (lostSession || (!reply.items && document.body.dataset.state === 'loading')) {
+        rows = [];
+        document.body.dataset.state = 'locked';
+    } else if (reply.items) {
+        limit = pageSize;
+        previousQuery = '';
+        searchIndex = new WeakMap();
+        rows = reply.items;
+        document.body.dataset.state = 'unlocked';
+    }
     status(reply.reason?.replaceAll('-', '_') || (reply.status === 'locked' ? '' : reply.status));
     // A status-only reply must not discard keyboard focus or rebuild paginated rows.
     if (reply.items || document.body.dataset.state === 'locked') render();

@@ -193,7 +193,7 @@ final class SafariPopoverModel {
     /// Logins with a passkey for this site, when the page takes one: shown above the list. The
     /// sign-in itself is macOS's AutoFill sheet, so these rows explain instead of filling.
     var passkeyRows: [Row] {
-        offer.passkey == nil ? [] : Array(rows.filter { $0.kind == .login && $0.passkey }.prefix(3))
+        offer.passkey == nil ? [] : Array(rows.lazy.filter { $0.kind == .login && $0.passkey }.prefix(3))
     }
     /// "Sign in with passkey", the top row: the vault holds a passkey for this site and the
     /// page offers its own passkey sign-in (`SafariPageSnapshot.passkey`). Choosing it starts

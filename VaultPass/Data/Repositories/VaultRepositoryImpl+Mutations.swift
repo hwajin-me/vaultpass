@@ -493,11 +493,20 @@ extension VaultRepositoryImpl {
     /// a revision the server may have advanced is recovered by the save's conflict retry.
     func moveItemsToFolder(itemIds: [String], folderId: String?) async throws {
         let generation = sessionGeneration
-        try await accessState?.requireWritable()
-        guard generation == sessionGeneration else { throw VaultError.vaultLocked }
         let moved = Set(itemIds)
+        guard !moved.isEmpty else { return }
+        // Use the same lock order as bulk delete, including for overlapping batches.
+        let ordered = moved.sorted()
+        var leases: [ItemLease] = []
+        defer { for lease in leases { releaseItem(lease) } }
+        for id in ordered {
+            leases.append(try await acquireItem(id, generation: generation))
+        }
+        try await accessState?.requireWritable()
+        try Task.checkCancellation()
+        guard generation == sessionGeneration else { throw VaultError.vaultLocked }
         guard !items.contains(where: { moved.contains($0.id) && $0.isCertificate }) else { throw VaultError.readOnlyItem }
-        try await apiClient.moveCiphersToFolder(ids: itemIds, folderId: folderId)
+        try await apiClient.moveCiphersToFolder(ids: ordered, folderId: folderId)
         guard generation == sessionGeneration else { throw VaultError.vaultLocked }
         for index in items.indices where moved.contains(items[index].id) {
             items[index] = items[index].with(folderId: .some(folderId))
