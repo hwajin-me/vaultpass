@@ -34,7 +34,6 @@ PROFILE_DIR="${PROFILE_DIR:-$HOME/Library/Application Support/VaultPassRelease}"
 APP_PROFILE="${APP_PROFILE:-$PROFILE_DIR/app.provisionprofile}"
 EXT_PROFILE="${EXT_PROFILE:-$PROFILE_DIR/ext.provisionprofile}"
 SAFARI_PROFILE="${SAFARI_PROFILE:-$PROFILE_DIR/safari.provisionprofile}"
-NOTARY_PROFILE_SET="${NOTARY_PROFILE:-}"   # set: the caller chose a profile, never substitute it
 NOTARY_PROFILE="${NOTARY_PROFILE:-vaultpass}"
 SIGN_ONLY="${SIGN_ONLY:-0}"
 NOTARY_AUTH=(--keychain-profile "$NOTARY_PROFILE")
@@ -100,15 +99,14 @@ fi
 if [ "$SIGN_ONLY" != 1 ]; then
     # Notary credentials belong to the Apple ID, not the app: a profile saved under the old
     # name still works. Used only when none is saved under the new name.
-    if ! xcrun notarytool history "${NOTARY_AUTH[@]}" >/dev/null 2>&1 && [ -z "${NOTARY_PROFILE_SET:-}" ] &&
-        xcrun notarytool history --keychain-profile prizm >/dev/null 2>&1; then
-        echo "! Using the notary profile saved as \"prizm\". Save it as \"$NOTARY_PROFILE\" once with:" >&2
-        echo "  xcrun notarytool store-credentials $NOTARY_PROFILE --apple-id <Apple ID> --team-id $TEAM_ID" >&2
-        NOTARY_AUTH=(--keychain-profile prizm)
+    if ! NOTARY_ERROR=$(xcrun notarytool history "${NOTARY_AUTH[@]}" 2>&1 >/dev/null); then
+        case "$NOTARY_ERROR" in
+            *keychainLocked*|*"User interaction is not allowed"*)
+                fail "Cannot access notary profile $NOTARY_PROFILE. Unlock the default keychain in the session running this script. $NOTARY_ERROR"
+                ;;
+        esac
+        fail "Notary profile $NOTARY_PROFILE could not be verified. $NOTARY_ERROR"
     fi
-    xcrun notarytool history "${NOTARY_AUTH[@]}" >/dev/null 2>&1 ||
-        fail "No notarytool credentials saved as \"$NOTARY_PROFILE\". Save them once with:
-  xcrun notarytool store-credentials $NOTARY_PROFILE --apple-id <Apple ID> --team-id $TEAM_ID"
 fi
 
 # A profile must belong to this team, name this bundle ID exactly, be a Developer ID
@@ -217,7 +215,12 @@ fi
 
 echo "▸ Notarizing…"
 ditto -c -k --keepParent "$APP" "$WORK/upload.zip"
-OUT=$(xcrun notarytool submit "$WORK/upload.zip" "${NOTARY_AUTH[@]}" --wait --output-format json)
+# Set NOTARY_S3_ACCELERATION=0 if the accelerated upload endpoint times out.
+NOTARY_UPLOAD=()
+if [ "${NOTARY_S3_ACCELERATION:-1}" = 0 ]; then
+    NOTARY_UPLOAD+=(--no-s3-acceleration)
+fi
+OUT=$(xcrun notarytool submit "$WORK/upload.zip" "${NOTARY_AUTH[@]}" ${NOTARY_UPLOAD[@]+"${NOTARY_UPLOAD[@]}"} --wait --output-format json)
 ID=$(plutil -extract id raw - <<<"$OUT")
 STATUS=$(plutil -extract status raw - <<<"$OUT")
 if [ "$STATUS" != "Accepted" ]; then

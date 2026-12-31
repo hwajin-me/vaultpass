@@ -1,0 +1,148 @@
+--- a/VaultPass/VaultPassTests/Presentation/CredentialExchangeViewModelTests.swift
++++ b/VaultPass/VaultPassTests/Presentation/CredentialExchangeViewModelTests.swift
+@@ -4,6 +4,104 @@
+ 
+ @MainActor
+ final class CredentialExchangeViewModelTests: XCTestCase {
++
++    func testAuditMissingSignIn() async throws {
++        let (model, vault, _) = await replaceReview { $0.origin.signInSourceID = "absent" }
++        model.resolveDuplicates(.replace)
++        model.perform()
++        XCTAssertTrue(model.confirmingOverwrite)
++        model.confirmOverwrite()
++        await settle(model)
++        XCTAssertEqual(vault.createCallCount, 1)
++        XCTAssertEqual(vault.permanentDeleteCallCount, 0)
++    }
++
++    func testAuditBatch() async throws {
++        let vault = MockVaultRepository()
++        vault.storesCreations = true
++        vault.storesUpdates = true
++        let original = login("mine", password: "old")
++        func row(_ id: String, _ body: String) -> VaultItem {
++            var content = ItemContent.secureNote(SecureNoteContent(notes: body, customFields: []))
++            content.updateContext = original.content.updateContext
++            return VaultItem(id: id, name: "Work", isFavorite: false, isDeleted: false, creationDate: .distantPast, revisionDate: .distantPast, content: content)
++        }
++        vault.populate(items: [row("A", "mine")], folders: [], organizations: [], collections: [], syncedAt: Date())
++        let batch = CredentialImportBatch(drafts: [DraftVaultItem(row("B", "other")), DraftVaultItem(row("C", "other"))], pending: [])
++        let p = try await CredentialImportReview.preview(batch, vault: vault, generation: vault.sessionGeneration)
++        XCTAssertEqual(p.entries.map(\.isInBatchDuplicate), [false, true])
++        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: p.entries),
++            exporter: ExportFailureFixture(), create: CreateVaultItemUseCaseImpl(repository: vault))
++        model.receive(token: UUID())
++        await settle(model)
++        model.resolveDuplicates(.replace)
++        model.perform()
++        if model.confirmingOverwrite {
++            model.confirmOverwrite()
++        }
++        await settle(model)
++        XCTAssertTrue(vault.populatedItems.contains { $0.id == "A" })
++        XCTAssertEqual(vault.permanentDeleteCallCount, 0)
++    }
++
++    func testAuditResumeLink() async throws { try await auditLink(interrupt: true) }
++    func testAuditControl() async throws { try await auditLink(interrupt: false) }
++    private func auditLink(interrupt: Bool) async throws {
++        @MainActor final class Writer: CreateVaultItemUseCase {
++            let vault = MockVaultRepository()
++            var stop: () -> Void = {}
++            func execute(draft: DraftVaultItem) async throws -> VaultItem {
++                let item = try await vault.create(draft)
++                if vault.createCallCount == 1 { stop() }
++                return item
++            }
++        }
++        let writer = Writer()
++        let vault = writer.vault
++        vault.storesUpdates = true
++        vault.storesCreations = true
++        var a = CredentialImportEntry(draft: draft("A"), isDuplicate: false)
++        var b = CredentialImportEntry(draft: draft("B"), isDuplicate: false)
++        a.origin.sourceItemID = "a"
++        a.origin.relatedSourceIDs = ["b"]
++        b.origin.sourceItemID = "b"
++        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: [a, b]),
++            exporter: ExportFailureFixture(), create: writer)
++        if interrupt { writer.stop = { [weak model] in model?.stopImport() } }
++        model.receive(token: UUID())
++        await settle(model)
++        model.perform()
++        await settle(model)
++        if interrupt {
++            XCTAssertEqual(vault.createCallCount, 1)
++            model.returnToReview()
++            model.perform()
++            await settle(model)
++        }
++        XCTAssertEqual(vault.createCallCount, 2)
++        let target = try XCTUnwrap(vault.populatedItems.first { $0.name == "B" })
++        XCTAssertEqual(vault.populatedItems.first { $0.name == "A" }?.itemMetadata.relatedIDs, [target.id])
++    }
++
++    func testAuditURLLess() async throws {
++        func item(_ id: String, _ password: String) -> VaultItem {
++            let content = ItemContent.login(LoginContent(username: "user", password: password, uris: [], totp: nil, notes: nil, customFields: []))
++            return VaultItem(id: id, name: "Site", isFavorite: false, isDeleted: false, creationDate: .distantPast, revisionDate: .distantPast, content: content)
++        }
++        let vault = MockVaultRepository()
++        let batch = CredentialImportBatch(drafts: [DraftVaultItem(item("a", "first"))], pending: [])
++        let p = try await CredentialImportReview.preview(batch, vault: vault, generation: vault.sessionGeneration)
++        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: p.entries),
++            exporter: ExportFailureFixture(), create: CreateVaultItemUseCaseImpl(repository: vault))
++        model.receive(token: UUID())
++        await settle(model)
++        vault.populate(items: [item("b", "second")], folders: [], organizations: [], collections: [], syncedAt: Date())
++        let revised = try await CredentialImportReview.preview(batch, vault: vault, generation: vault.sessionGeneration)
++        XCTAssertEqual(revised.entries.first?.isDuplicate, true)
++        model.perform()
++        await settle(model)
++        XCTAssertEqual(vault.createCallCount, 0)
++    }
+     func testEmptyExportReviewNamesEverySkippedKind() {
+         XCTAssertEqual(CredentialExchangeViewModel.exportSummary(items: []),
+             "Exports: 0 logins, 0 cards, 0 secure notes, 0 identities, 0 SSH keys and 0 passkeys. Skips: 0 attachments. Anything that cannot be converted is listed after the export.")
+--- a/VaultPass/VaultPassTests/Domain/CredentialImportMergeTests.swift
++++ b/VaultPass/VaultPassTests/Domain/CredentialImportMergeTests.swift
+@@ -56,8 +56,38 @@
+             discardIcon: { _, id in uploader.discarded.append(id) }, folders: [])
+         try await applier.apply([(entry: theirs, action: .overwrite(itemID: "mine"))], options: .init(), generation: vault.sessionGeneration) { _ in }
+         return applier.result
++    }
++
++
++    func testAuditSection() throws {
++        func make(_ names: [String]) -> [CustomField] {
++            var layout = CustomFieldSectionDraft([])
++            for name in names {
++                let index = layout.addSection(named: name)
++                layout.appendField(DraftCustomField(field("PIN", name == "Work" ? "11" : "22")), section: index)
++            }
++            return layout.fields().map(\.customField)
++        }
++        let old = login(fields: make(["Work", "Home"]))
++        let src = entry(login("theirs", fields: make(["Home", "Work"])))
++        let changes = differences(old, src)
++        guard let out = CredentialImportMerge.applying(Set(changes.map(\.key)), of: changes, from: src, to: old, configuration: .init()) else { return }
++        let layout = CustomFieldSectionDraft(out.metadataFields)
++        let pairs = layout.entries.compactMap { e in e.section.map { layout.sections[$0] + "=" + (e.field.value ?? "") } }
++        XCTAssertEqual(pairs.sorted(), ["Home=22", "Work=11"])
++    }
++
++    func testAuditIncompleteBlob() {
++        let f = CredentialImportAttachment(id: "a", fileName: "report", size: 16, load: { Data(count: 16) })
++        let old = Attachment(id: "x", fileName: "report", encryptedKey: "", size: 81, sizeName: "", url: nil, isUploadIncomplete: true)
++        XCTAssertEqual(CredentialImportAttachment.missing([f], from: [old]).count, 1)
+     }
+ 
++    func testAuditPaddedSize() {
++        let f = CredentialImportAttachment(id: "a", fileName: "report", size: 31, load: { Data(count: 31) })
++        let old = Attachment(id: "x", fileName: "report", encryptedKey: "", size: CredentialImportAttachment.encryptedSize(16), sizeName: "", url: nil, isUploadIncomplete: false)
++        XCTAssertEqual(CredentialImportAttachment.missing([f], from: [old]).count, 1)
++    }
+     func testContentsGiveEveryWebsiteAUniqueRowEvenForEquivalentURLs() {
+         let incoming = entry(login(uris: ["https://a.example", "https://A.example:443/", "https://b.example"]))
+         let rows = CredentialImportMerge.contents(of: incoming).filter { $0.label == "Website" }
