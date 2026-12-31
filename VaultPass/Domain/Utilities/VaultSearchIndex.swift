@@ -516,7 +516,7 @@ nonisolated extension VaultSearchIndex {
             hasher.combine(login.username)
             hasher.combine(login.uris.map(\.uri))
             hasher.combine(login.notes?.utf8.count)
-            hasher.combine(item.hasTOTPSeed)
+            hasher.combine(item.hasSearchableCode)
             for passkey in login.passkeys {
                 hasher.combine(passkey.rpId)
                 hasher.combine(passkey.userName)
@@ -645,7 +645,7 @@ nonisolated extension VaultSearchIndex {
         for attachment in attachments { add(.attachment, attachment.fileName) }
         add(.itemType, typeText[typeKey])
         let flags = Flags(isFavorite: item.isFavorite, isShared: item.organizationId != nil,
-                          hasOneTimeCode: item.hasTOTPSeed, hasPasskey: hasPasskey,
+                          hasOneTimeCode: item.hasSearchableCode, hasPasskey: hasPasskey,
                           hasAttachment: !attachments.isEmpty, isReprompt: item.reprompt != 0)
         add(.label, labels(flags))
         let created = creationText ?? dateText(item.creationDate)
@@ -872,5 +872,14 @@ nonisolated enum VaultConcealedSearch {
         case .sshKey: break
         }
         return values.filter { !$0.isEmpty }
+    }
+}
+
+private extension VaultItem {
+    /// AutoFill listings retain the validation result but omit the seed. In the full
+    /// vault a malformed, nonempty seed is still searchable so it can be corrected.
+    nonisolated var hasSearchableCode: Bool {
+        guard case .login(let login) = content else { return false }
+        return login.hasUsableOneTimeCode || hasTOTPSeed
     }
 }

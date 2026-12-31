@@ -1,5 +1,6 @@
 import AuthenticationServices
 import SwiftUI
+import ImageIO
 import LocalAuthentication
 import os.log
 
@@ -20,6 +21,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     private let vault = OfflineCredentialVault(sharesHistory: true)
     private lazy var model = CredentialPickerModel(vault: vault)
     private var mode = Mode.password
+    private var insertingCodeAsText = false
     private var passwordDraft: DraftVaultItem?
     private var allowsPasswordFallback = false
     private var requestToken = UUID()
@@ -77,6 +79,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         passwordDraft = nil
         searchToRemember = nil
         self.mode = mode
+        insertingCodeAsText = false
         completed = false
         self.allowsPasswordFallback = allowsPasswordFallback
         passkeyParameters = parameters
@@ -204,12 +207,21 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         showPicker()
     }
 
-    private func finishCode(record: String?) async {
+    #if os(iOS)
+    // Generic AutoFill requests carry no site or selected record. Always show the picker.
+    override func prepareInterfaceForUserChoosingTextToInsert() {
+        begin(.oneTimeCode, services: [])
+        insertingCodeAsText = true
+        showPicker()
+    }
+    #endif
+
+    private func finishCode(record: String?, confirmed: Bool = false) async {
         guard !completing, !completed else { return }
         let token = requestToken
         completing = true
         defer { if token == requestToken { completing = false } }
-        let code = await model.oneTimeCode(record: record, services: model.services)
+        let code = await model.oneTimeCode(record: record, services: model.services, confirmed: confirmed)
         guard token == requestToken, !completed else { return }
         guard let code else {
             if model.unlocked { model.error = "No usable one-time code for this login. Check its authenticator key in VaultPass." }
@@ -217,6 +229,14 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         }
         guard !completed else { return }
         completed = true
+        #if os(iOS)
+        if insertingCodeAsText {
+            _ = await extensionContext.completeRequest(withTextToInsert: code)
+            guard token == requestToken else { return }
+            model.clear()
+            return
+        }
+        #endif
         _ = await extensionContext.completeOneTimeCodeRequest(using: ASOneTimeCodeCredential(code: code))
         guard token == requestToken else { return }
         model.clear()
@@ -276,7 +296,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             searchToRemember = model.search
             switch mode {
             case .oneTimeCode:
-                await finishCode(record: item.id)
+                await finishCode(record: item.id, confirmed: confirmed)
             case .passkeyRegistration:
                 await finishPasskey(record: item.id)
             case .passkeyAssertion where model.matchesPasskey(item):
@@ -399,12 +419,12 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     }
 
     private func showPicker() {
-        configureModel()
+        configureModel(interactive: true)
         presentPicker()
     }
 
     /// What the model needs for this request, with or without a picker on screen.
-    private func configureModel() {
+    private func configureModel(interactive: Bool = false) {
         model.oneTimeCodes = mode == .oneTimeCode
         let identity = passkeyRequest?.credentialIdentity as? ASPasskeyCredentialIdentity
         let passkeys = mode == .passkeyAssertion
@@ -420,7 +440,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             : CredentialListScope(services: model.services, passkeyRelyingParty: model.passkeyRP,
                                   oneTimeCodes: model.oneTimeCodes,
                                   // The picker's search looks through every login (CredentialPickerQuery.searchesAllLogins).
-                                  listsOthers: !model.oneTimeCodes && model.requestedRecord == nil
+                                  listsOthers: interactive
                                       && (model.passkeyRP == nil || model.passwordsAllowed))
         // "Fill without verification": everything this request can fill must be allowed. Saving a
         // new login or creating a passkey changes the vault and always asks.
@@ -502,6 +522,24 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 @MainActor @Observable
 final class CredentialPickerModel {
     private let vault: any CredentialVault
+    private var artwork: PickerArtwork?
+
+    fileprivate func icon(for item: VaultItem) async -> Image? {
+        guard unlocked, let offline = vault as? OfflineCredentialVault,
+              let account = offline.unlockedAccountID, case .login(let login) = item.content else { return nil }
+        let attempt = generation
+        if artwork == nil { artwork = PickerArtwork(account: account) }
+        let reader = artwork
+        let (metadata, attachments) = await offline.pickerIcon(record: item.id)
+        guard attempt == generation, !Task.isCancelled, unlocked else { return nil }
+        let custom = ItemIconAttachment.icon(metadata: metadata, attachments: attachments)
+        if case .symbol(let symbol) = custom { return Image(systemName: symbol) }
+        let host = ItemAutomaticIcon.websiteHost(in: login.uris.map(\.uri))
+        guard let image = await reader?.image(item: item.id, icon: custom, host: host),
+              attempt == generation, !Task.isCancelled, unlocked else { return nil }
+        return Image(decorative: image, scale: 1)
+    }
+
     private(set) var items: [VaultItem] = []
     private var expiresAt: Date?
     private var timeout: Task<Void, Never>?
@@ -673,6 +711,14 @@ final class CredentialPickerModel {
             // Ranked before the list appears: no empty flash, and a record already chosen in
             // QuickType can be completed as soon as this call returns.
             await publish(startRanking(result))
+            // QuickType supplies only the origin. A path rule, removed code or stale
+            // identity can leave no match. Only the interactive picker may switch to
+            // manual selection. Clear the binding before completeAfterUnlock runs.
+            if attempt == generation, !Task.isCancelled, listScope.listsOthers,
+               passkeyRP == nil, requestedRecord != nil, ranked.isEmpty {
+                requestedRecord = nil
+                await publish(startRanking(result))
+            }
             guard attempt == generation, !Task.isCancelled else {
                 if attempt == generation { ranked = [] }
                 await vault.lock()
@@ -715,6 +761,7 @@ final class CredentialPickerModel {
     /// strings cannot promise physical zeroization; no plaintext is persisted.
     func clear() {
         generation += 1
+        artwork = nil
         busy = false
         timeout?.cancel(); timeout = nil
         rankingTask?.cancel(); rankingTask = nil; rankingID &+= 1
@@ -725,10 +772,11 @@ final class CredentialPickerModel {
         silentKinds = []
         lockBarrier.schedule { [vault] in await vault.lock() }
     }
-    func oneTimeCode(record: String?, services: [String]) async -> String? {
+    func oneTimeCode(record: String?, services: [String], confirmed: Bool = false) async -> String? {
         guard unlocked, let record, let item = items.first(where: { $0.id == record }),
               item.reprompt == 0, !item.isDeleted, case .login(let metadata) = item.content,
-              CredentialSelectionPolicy.matches(record: record, requestedRecord: requestedRecord, uris: metadata.uris, services: services) else { return nil }
+              (confirmed && requestedRecord == nil)
+                || (!services.isEmpty && CredentialSelectionPolicy.matches(record: record, requestedRecord: requestedRecord, uris: metadata.uris, services: services)) else { return nil }
         let attempt = generation
         do {
             let login = try await vault.credential(record: record)
@@ -797,6 +845,65 @@ private struct PasswordConfirmation {
     let site: String
     let user: String
     let save: () -> Void
+}
+
+/// Reads only artwork the app already cached, serially and at thumbnail resolution.
+private actor PickerArtwork {
+    let account: String
+    private let keychain = KeychainServiceImpl()
+    private lazy var disk = FaviconDiskCache.sharedDirectory().map { FaviconDiskCache(keychain: keychain, directory: $0) }
+    private lazy var server: String? = {
+        guard let data = try? keychain.read(key: KeychainKey.user(account, "serverEnvironment")),
+              let environment = try? JSONDecoder().decode(ServerEnvironment.self, from: data) else { return nil }
+        return FaviconDiskCache.iconsBase(for: environment)?.absoluteString
+    }()
+
+    init(account: String) { self.account = account }
+
+    func image(item: String, icon: ItemMetadata.Icon?, host: String?) -> CGImage? {
+        guard !Task.isCancelled, let disk else { return nil }
+        let custom: FaviconDiskCache.Entry?
+        switch icon {
+        case .attachment(let id):
+            custom = disk.read(host: id, server: FaviconDiskCache.attachmentNamespace(account: account, item: item))
+        case .url(let url): custom = disk.read(host: url.absoluteString, server: "custom-icon")
+        default: custom = nil
+        }
+        if let custom, let image = thumbnail(custom.data) { return image }
+        guard let host, let server, let entry = disk.readWebsite(host: host, server: server) else { return nil }
+        return thumbnail(entry.data)
+    }
+
+    private func thumbnail(_ data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 128,
+            kCGImageSourceCreateThumbnailWithTransform: true
+        ] as CFDictionary)
+    }
+}
+
+private struct PickerRowIcon: View {
+    let model: CredentialPickerModel
+    let item: VaultItem
+    let fallback: String
+    @State private var artwork: Image?
+
+    var body: some View {
+        Group {
+            if let artwork {
+                artwork.resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: Spacing.headerGap))
+            } else {
+                Image(systemName: fallback)
+            }
+        }
+        .task(id: item.id) {
+            artwork = nil
+            let loaded = await model.icon(for: item)
+            if !Task.isCancelled { artwork = loaded }
+        }
+    }
 }
 
 fileprivate struct CredentialPickerView: View {
@@ -958,8 +1065,12 @@ fileprivate struct CredentialPickerView: View {
                         Button("Fill") { fill(item, true) }
                         Button("Cancel", role: .cancel) {}
                     } message: { _ in
-                        Text(model.requestedApp.map { "This login is not saved for \($0.name ?? $0.id). Fill it only if this app is where you use it. To skip this question, add the app ID \($0.id) to the login in VaultPass." }
+                        if model.oneTimeCodes && model.services.isEmpty {
+                            Text("The destination is unknown. Only insert this code if you trust the app or website requesting it.")
+                        } else {
+                            Text(model.requestedApp.map { "This login is not saved for \($0.name ?? $0.id). Fill it only if this app is where you use it. To skip this question, add the app ID \($0.id) to the login in VaultPass." }
                              ?? "This login is not saved for this website. Fill it only if you trust this site.")
+                        }
                     }
                 } else {
                     #if os(macOS)
@@ -1080,7 +1191,7 @@ fileprivate struct CredentialPickerView: View {
             if entry.reason.isUnmatched { unmatched = item } else { fill(item, false) }
         } label: {
             HStack(spacing: Spacing.itemRowGap) {
-                Image(systemName: model.matchesPasskey(item) ? "person.badge.key.fill" : model.oneTimeCodes ? "timer" : "key.fill")
+                PickerRowIcon(model: model, item: item, fallback: model.matchesPasskey(item) ? "person.badge.key.fill" : model.oneTimeCodes ? "timer" : "key.fill")
                     .font(Typography.listSubtitle)
                     .foregroundStyle(.tint)
                     .frame(width: Spacing.itemRowIconSize, height: Spacing.itemRowIconSize)

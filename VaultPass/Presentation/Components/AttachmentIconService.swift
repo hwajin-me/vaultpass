@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 @MainActor
 final class AttachmentIconService {
     static let shared = AttachmentIconService()
+    var savePickerIcon: ((CGImage, String, String) -> Void)?
     var upload: (any UploadAttachmentUseCase)?
     var download: (any DownloadAttachmentUseCase)?
     var delete: (any DeleteAttachmentUseCase)?
@@ -250,6 +251,7 @@ final class AttachmentIconService {
     func prime(item: VaultItem, id: String, data: Data) {
         guard data.count <= Limits.iconBytes, let thumbnail = Self.makeThumbnail(data) else { return }
         let image = PlatformImage(retinaImage: thumbnail)
+        savePickerIcon?(thumbnail, item.id, id)
         cache.setObject(image, forKey: Self.cacheKey(item: item, id: id) as NSString,
                         cost: thumbnail.bytesPerRow * thumbnail.height)
     }
@@ -308,6 +310,7 @@ final class AttachmentIconService {
                 return nil
             }
             let image = PlatformImage(retinaImage: thumbnail)
+            savePickerIcon?(thumbnail, item.id, id)
             cache.setObject(image, forKey: key as NSString, cost: thumbnail.bytesPerRow * thumbnail.height)
             return image
         } catch is CancellationError {

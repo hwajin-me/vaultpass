@@ -44,6 +44,45 @@ final class AutoFillTests: XCTestCase {
             credential: ASPasswordCredential(user: "alice", password: "")))
     }
 
+    func testGitHubCodePickerSearchAndQuickTypeBinding() {
+        func login(_ name: String, _ url: String, code: Bool = true) -> VaultItem {
+            VaultItem(id: name, name: name, isFavorite: false, isDeleted: false,
+                      creationDate: .distantPast, revisionDate: .distantPast,
+                      content: .login(LoginContent(username: "alice", password: nil,
+                                                   uris: [LoginURI(uri: url, matchType: nil)], totp: nil,
+                                                   notes: nil, customFields: [], hasUsableOneTimeCode: code)))
+        }
+        let items = [login("GitHub", "https://github.com/login"), login("Work", "https://other.test"),
+                     login("Work password", "https://github.com", code: false)]
+        var query = CredentialPickerQuery(services: ["https://github.com/sessions/two-factor/app"], oneTimeCodes: true)
+        XCTAssertEqual(query.ranked(items).map(\.id), ["GitHub"])
+        query.search = "work"
+        let results = query.ranked(items)
+        XCTAssertEqual(results.map(\.id), ["Work"])
+        XCTAssertTrue(results.first?.reason.isUnmatched == true)
+        query.requestedRecord = "Work"
+        XCTAssertTrue(query.ranked(items).isEmpty)
+        query = CredentialPickerQuery(oneTimeCodes: true)
+        XCTAssertEqual(Set(query.ranked(items).map(\.id)), ["GitHub", "Work"])
+    }
+
+    func testCodeSearchWithRedactedSeedAndMissingSite() {
+        let login = LoginContent(username: "alice", password: nil,
+                                 uris: [LoginURI(uri: "https://github.com/login", matchType: .exact)],
+                                 totp: nil, notes: nil, customFields: [], hasUsableOneTimeCode: true)
+        let item = VaultItem(id: "gh", name: "GitHub", isFavorite: false, isDeleted: false,
+                             creationDate: .distantPast, revisionDate: .distantPast, content: .login(login))
+        var query = CredentialPickerQuery(oneTimeCodes: true)
+        XCTAssertTrue(query.ranked([item]).first?.reason.isUnmatched == true)
+        query.search = "has:otp"
+        XCTAssertEqual(query.ranked([item]).map(\.id), ["gh"])
+        query = CredentialPickerQuery(services: ["https://github.com"], requestedRecord: "gh", oneTimeCodes: true)
+        XCTAssertTrue(query.ranked([item]).isEmpty)
+        query.requestedRecord = nil
+        query.search = "GitHub has:otp"
+        XCTAssertTrue(query.ranked([item]).first?.reason.isUnmatched == true)
+    }
+
     func testPickerQueryFiltersOrdersAndStopsWhenCancelled() async {
         func login(_ id: String, _ uri: String, user: String, passkeys: [PasskeySummary] = []) -> VaultItem {
             VaultItem(id: id, name: id, isFavorite: false, isDeleted: false, creationDate: .distantPast, revisionDate: .distantPast,
@@ -253,6 +292,22 @@ final class AutoFillTests: XCTestCase {
         XCTAssertEqual(try ungrouped.legacyDirectories, [])
     }
 
+    func testGitHubCodeIdentityUsesSavedOrigin() async {
+        let store = FakeCredentialIdentityStore()
+        let sync = CredentialIdentitySync(store: store)
+        let login = LoginContent(username: "alice", password: nil,
+                                 uris: [.init(uri: "https://github.com/login", matchType: nil)],
+                                 totp: "JBSWY3DPEHPK3PXP", notes: nil, customFields: [])
+        let item = VaultItem(id: "github", name: "GitHub", isFavorite: false, isDeleted: false,
+                             creationDate: .distantPast, revisionDate: .distantPast, content: .login(login))
+        await sync.replace(items: [item], expectedGeneration: await sync.currentGeneration())
+        let records = await store.records
+        XCTAssertEqual(records.filter(\.oneTimeCode), [
+            CredentialIdentityRecord(service: "https://github.com", username: "alice",
+                                     recordIdentifier: "github", oneTimeCode: true)
+        ])
+    }
+
     func testIdentityStoreReceivesOnlyIdentifiersAndClears() async throws {
         let store = FakeCredentialIdentityStore()
         let sync = CredentialIdentitySync(store: store)
@@ -402,7 +457,7 @@ final class OfflineCredentialVaultTests: XCTestCase {
         }
         let encKey = try EncString.encrypt(data: keys.toData(), keys: stretched).toString()
         func encrypted(_ string: String) throws -> String { try EncString.encrypt(data: Data(string.utf8), keys: keys).toString() }
-        let cipher: [String: Any] = ["id": "cipher", "type": 1, "favorite": false, "name": try encrypted("Example"), "login": ["username": try encrypted("alice"), "password": try encrypted("vault-password"), "uris": [["uri": try encrypted("https://example.com"), "match": 1]]],
+        let cipher: [String: Any] = ["id": "cipher", "type": 1, "favorite": false, "name": try encrypted("Example"), "login": ["username": try encrypted("alice"), "password": try encrypted("vault-password"), "totp": try encrypted("JBSWY3DPEHPK3PXP"), "uris": [["uri": try encrypted("https://example.com"), "match": 1]]],
             "fields": [["type": 1, "name": try encrypted("PIN"), "value": try encrypted("SECRET-PIN")],
                        ["type": 0, "name": try encrypted("vaultpass:priority"), "value": try encrypted("4")]]]
         let payload = try JSONSerialization.data(withJSONObject: ["profile": ["id": "account", "email": "user@example.com", "key": encKey], "ciphers": [cipher, ["id": "bad", "type": 1, "favorite": false, "name": "malformed"], ["id": "deleted", "type": 1, "favorite": false, "name": "malformed", "deletedDate": "2026-12-01T00:00:00Z"], ["id": "reprompt", "type": 1, "favorite": false, "name": "malformed", "reprompt": 1]]])
@@ -442,6 +497,12 @@ final class OfflineCredentialVaultTests: XCTestCase {
         guard case .login(let other) = try XCTUnwrap(searchable.first).content else { return XCTFail("Missing login") }
         XCTAssertEqual(other.username, "alice")
         XCTAssertNil(other.password)
+        let codes = try await vault.unlockWithBiometrics(scope: CredentialListScope(
+            services: ["https://unrelated.test"], oneTimeCodes: true, listsOthers: true))
+        guard case .login(let code) = try XCTUnwrap(codes.first).content else { return XCTFail("Missing code") }
+        XCTAssertTrue(code.hasUsableOneTimeCode)
+        XCTAssertNil(code.totp)
+        XCTAssertNil(code.password)
         let picked = try await vault.credential(record: "cipher")
         XCTAssertEqual(picked.password, "vault-password")
         keychain.seed(key: KeychainKey.activeUserId, value: "another-account")

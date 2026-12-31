@@ -217,6 +217,15 @@ final class OfflineCredentialVault: CredentialVault {
         }
     }
 
+    /// Resolve only the visible row's artwork, without opening passwords or OTP keys.
+    func pickerIcon(record: String) async -> (ItemMetadata.Icon?, [Attachment]) {
+        let nonce = attempt
+        guard let session, session.expires > Date() else { return (nil, []) }
+        let result = await worker.pickerIcon(record: record, names: SharedPreferences.fieldIntegrations().readNames(.icon))
+        guard nonce == attempt, !Task.isCancelled else { return (nil, []) }
+        return result
+    }
+
     func credential(record: String) async throws -> LoginContent {
         do {
             let nonce = attempt
@@ -503,6 +512,7 @@ private actor OfflineCredentialDecryptor {
                     guard let uri = raw.uri else { return nil }
                     return LoginURI(uri: try text(uri, keys: effective), matchType: raw.match.flatMap(URIMatchType.init(rawValue:)))
                 }
+                if scope.oneTimeCodes && !scope.includesAll && rawLogin.totp == nil { continue }
                 let hasPasskeys = !(rawLogin.fido2Credentials ?? []).isEmpty
                 let uriMatch = scope.includesAll
                     || scope.services.contains { service in uris.contains { $0.matches(service: service) } }
@@ -518,7 +528,7 @@ private actor OfflineCredentialDecryptor {
                 guard uriMatch || summaries.contains(where: { PasskeyRPID.matches($0.rpId, scope.passkeyRelyingParty) }) || scope.listsOthers else { continue }
                 let name = try text(cipher.name, keys: effective)
                 var usableCode = false
-                if scope.includesAll || (scope.oneTimeCodes && candidate) {
+                if scope.includesAll || scope.oneTimeCodes {
                     usableCode = try rawLogin.totp.map { try text($0, keys: effective) }.flatMap { try? TOTPSeedParser.parse($0) } != nil
                 }
                 let login = LoginContent(username: username, password: nil, uris: uris, totp: nil, notes: nil,
@@ -647,6 +657,21 @@ private actor OfflineCredentialDecryptor {
                 return nil
             }
         }
+    }
+
+    func pickerIcon(record: String, names: [String]) -> (ItemMetadata.Icon?, [Attachment]) {
+        guard let entry = entries[record] else { return (nil, []) }
+        var values: [String: String] = [:]
+        for field in entry.cipher.fields ?? [] where field.type == 0 {
+            guard let key = field.name, let name = try? text(key, keys: entry.keys),
+                  names.contains(name), values[name] == nil, let raw = field.value,
+                  let value = try? text(raw, keys: entry.keys).trimmingCharacters(in: .whitespacesAndNewlines),
+                  !value.isEmpty else { continue }
+            values[name] = value
+        }
+        let icon = names.compactMap { values[$0] }.first.flatMap(ItemMetadata.parseIcon)
+        let attachments = (entry.cipher.attachments ?? []).compactMap { try? AttachmentMapper().map($0, cipherKey: entry.keys) }
+        return (icon, attachments)
     }
 
     func credential(record: String) throws -> LoginContent {

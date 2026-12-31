@@ -435,6 +435,18 @@ extension SafariWebExtensionTests {
 }
 
 extension SafariWebExtensionTests {
+    @MainActor func testGitHubOffersCodeFromRedactedListing() async {
+        let vault = WebVaultFake()
+        vault.login = LoginContent(username: "alice", password: nil,
+                                   uris: [LoginURI(uri: "https://github.com/login", matchType: nil)],
+                                   totp: nil, notes: nil, customFields: [], hasUsableOneTimeCode: true)
+        let service = SafariWebVaultSession(vault: vault, now: { Date() })
+        let reply = await service.respond(["action": "unlock", "url": "https://github.com/sessions/two-factor/app", "tab": 1])
+        let rows = reply["items"] as? [[String: Any]]
+        XCTAssertEqual(rows?.first?["matched"] as? Bool, true)
+        XCTAssertEqual(rows?.first?["code"] as? Bool, true)
+    }
+
     @MainActor func testSiteListingReusesRankingWithoutGrantingOtherSites() async {
         let vault = WebVaultFake()
         let service = SafariWebVaultSession(vault: vault, now: { Date() })

@@ -19,7 +19,7 @@ nonisolated struct CredentialListScope: Sendable, Equatable {
     var includesAll = false
     /// Also lists the other logins with only their name, username and addresses, so the picker's
     /// search finds a login saved without this site or app. Their passwords are decrypted only
-    /// when the user picks one and confirms; codes and passkeys stay limited to the candidates.
+    /// when the user picks one and confirms; the code picker validates seeds without retaining them in the list.
     var listsOthers = false
     /// Also keeps the vault's cards and identities, still encrypted, for `formItems()` (Safari's
     /// in-field menu on iPhone and iPad). Nothing of them is decrypted by the listing.
@@ -326,9 +326,9 @@ nonisolated struct CredentialPickerQuery: Sendable {
 
     /// A search looks through every login, not only the ones saved for this site or app:
     /// the login may have been saved without one. Not for a QuickType record (bound to one
-    /// login) and not for one-time codes or passkey-only requests.
+    /// login) or for passkey-only requests.
     var searchesAllLogins: Bool {
-        !VaultSearchQuery(search).isEmpty && requestedRecord == nil && !oneTimeCodes && (passkeyRP == nil || passwordsAllowed)
+        !VaultSearchQuery(search).isEmpty && requestedRecord == nil && (passkeyRP == nil || passwordsAllowed)
     }
 
     func ranked(_ items: [VaultItem]) -> [LoginMatchRanking.Ranked] {
@@ -342,6 +342,11 @@ nonisolated struct CredentialPickerQuery: Sendable {
             if Task.isCancelled { return [] }
             guard case .login(let login) = item.content, hits.map({ $0[item.id] != nil }) ?? true,
                   !oneTimeCodes || login.hasUsableOneTimeCode else { continue }
+            // An iOS text insertion request has no verified destination.
+            if oneTimeCodes && services.isEmpty && requestedRecord == nil {
+                others.append(item)
+                continue
+            }
             if matchesPasskey(item) {
                 passkeyIDs.insert(item.id)
             } else {

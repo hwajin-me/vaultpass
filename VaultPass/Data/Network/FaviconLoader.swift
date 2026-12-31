@@ -30,8 +30,6 @@ import os.log
 /// - Failures are silent; callers fall back to an SF Symbol (FR-009).
 actor FaviconLoader {
 
-    static let bitwardenCloudIcons = URL(string: "https://icons.bitwarden.net")!
-    static let bitwardenEUIcons = URL(string: "https://icons.bitwarden.eu")!
     /// Icon service images are small; anything bigger is not an icon.
     static let maximumBytes = 512 * 1024
     static let maximumMissingEntries = 2_000
@@ -109,17 +107,7 @@ actor FaviconLoader {
 
     /// The icon service for an account's server, or nil when icons must not be requested.
     nonisolated static func iconsBase(for environment: ServerEnvironment) -> URL? {
-        let base: URL
-        if let override = environment.overrides?.icons {
-            base = override
-        } else {
-            switch environment.base.host?.lowercased() {
-            case "bitwarden.com", "vault.bitwarden.com", "api.bitwarden.com": base = bitwardenCloudIcons
-            case "bitwarden.eu", "vault.bitwarden.eu", "api.bitwarden.eu": base = bitwardenEUIcons
-            default: base = environment.iconsURL
-            }
-        }
-        return base.scheme?.lowercased() == "https" ? base : nil
+        FaviconDiskCache.iconsBase(for: environment)
     }
 
     /// Call when the signed-in account is known (sign-in, unlock) and with nil on sign-out.

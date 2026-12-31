@@ -19,6 +19,13 @@ final class FaviconDiskCacheTests: XCTestCase {
     private let png = Data("a small icon".utf8)
     private let server = "https://vault.example.org/icons"
 
+    func testPickerReadsCachedWebsiteWithoutCaseOrPathMismatch() {
+        makeCache().write(png, host: "github.com", server: server)
+        let picker = makeCache()
+        XCTAssertEqual(picker.readWebsite(host: "GitHub.COM.", server: server)?.data, png)
+        XCTAssertNil(picker.readWebsite(host: "github.com", server: "https://other.example/icons"))
+    }
+
     func testAnIconSurvivesANewInstance() {
         makeCache().write(png, host: "github.com", server: server)
         XCTAssertEqual(makeCache().read(host: "github.com", server: server)?.data, png, "a relaunch reads the saved icon")

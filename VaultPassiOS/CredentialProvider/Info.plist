@@ -26,6 +26,8 @@
 		<dict>
 			<key>ASCredentialProviderExtensionCapabilities</key>
 			<dict>
+				<key>ProvidesTextToInsert</key>
+				<true/>
 				<key>ProvidesOneTimeCodes</key>
 				<true/>
 				<key>ProvidesPasskeys</key>

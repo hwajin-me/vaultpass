@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import ImageIO
 import os
 
 /// An encrypted copy of list icons on disk, so a vault's icons show as soon as it is unlocked
@@ -50,9 +51,66 @@ nonisolated final class FaviconDiskCache: @unchecked Sendable {
 
     /// Application Support, not Caches: the system empties Caches when space is short, and the
     /// icons then disappeared. The folder is excluded from backups when it is created.
+    static func sharedDirectory() -> URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.us.myong.vaultpass")?
+            .appendingPathComponent("Library/Application Support/VaultPass/Icons", isDirectory: true)
+    }
+
+    /// Only the main app migrates the existing encrypted files. The provider is a reader.
     static func defaultDirectory() -> URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+        let local = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("VaultPass/Icons", isDirectory: true)
+        guard let shared = sharedDirectory() else { return local }
+        let fm = FileManager.default
+        if let local, fm.fileExists(atPath: local.path), !fm.fileExists(atPath: shared.path) {
+            do {
+                try fm.createDirectory(at: shared.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.moveItem(at: local, to: shared)
+            } catch {
+                Logger(subsystem: "com.vaultpass", category: "FaviconDiskCache").error("Icon migration unavailable")
+                return local
+            }
+        }
+        return shared
+    }
+
+    static let bitwardenCloudIcons = URL(string: "https://icons.bitwarden.net")!
+    static let bitwardenEUIcons = URL(string: "https://icons.bitwarden.eu")!
+    static func iconsBase(for environment: ServerEnvironment) -> URL? {
+        let base: URL
+        if let override = environment.overrides?.icons {
+            base = override
+        } else {
+            switch environment.base.host?.lowercased() {
+            case "bitwarden.com", "vault.bitwarden.com", "api.bitwarden.com": base = bitwardenCloudIcons
+            case "bitwarden.eu", "vault.bitwarden.eu", "api.bitwarden.eu": base = bitwardenEUIcons
+            default: base = environment.iconsURL
+            }
+        }
+        return base.scheme?.lowercased() == "https" ? base : nil
+    }
+
+    func readWebsite(host: String, server: String) -> Entry? {
+        var normalized = host.lowercased()
+        while normalized.hasSuffix(".") { normalized.removeLast() }
+        return read(host: normalized, server: server)
+    }
+
+    func saveAttachmentThumbnail(_ image: CGImage, item: String, id: String) {
+        let generation = currentEpoch
+        guard let accountData = try? keychain.read(key: KeychainKey.activeUserId),
+              let account = String(data: accountData, encoding: .utf8), !account.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            let data = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return }
+            CGImageDestinationAddImage(destination, image, nil)
+            guard CGImageDestinationFinalize(destination) else { return }
+            self.write(data as Data, host: id, server: Self.attachmentNamespace(account: account, item: item), epoch: generation)
+        }
+    }
+
+    static func attachmentNamespace(account: String, item: String) -> String {
+        "attachment:\(account.utf8.count):\(account):\(item)"
     }
 
     static func defaultLegacyDirectory() -> URL? {

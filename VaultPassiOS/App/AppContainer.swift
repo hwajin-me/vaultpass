@@ -191,7 +191,12 @@ final class AppContainer: ObservableObject {
         let iconDisk = stores.network != nil ? nil : FaviconDiskCache.defaultDirectory().map {
             FaviconDiskCache(keychain: keychain, directory: $0, legacyDirectory: FaviconDiskCache.defaultLegacyDirectory())
         }
-        if let iconDisk, !AppDefaults.isTesting { Task.detached(priority: .background) { iconDisk.performMaintenance() } }
+        if let iconDisk, !AppDefaults.isTesting {
+            AttachmentIconService.shared.savePickerIcon = { image, item, id in
+                iconDisk.saveAttachmentThumbnail(image, item: item, id: id)
+            }
+            Task.detached(priority: .background) { iconDisk.performMaintenance() }
+        }
         metadataIconLoader = MetadataIconLoader(disk: iconDisk, refusesNetwork: isolated)
         faviconLoader = stores.network.map { FaviconLoader(session: $0) } ?? FaviconLoader(disk: iconDisk)
         vaultStore = vault
