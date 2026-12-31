@@ -173,7 +173,7 @@ nonisolated enum LoginMatchRanking {
     }
 
     private static func host(of service: String) -> String? {
-        guard let host = URLComponents(string: service.contains("://") ? service : "https://" + service)?.host else { return nil }
+        guard let host = URLComponents(string: LoginLink.webAddress(service))?.host else { return nil }
         return PublicSuffixList.canonicalHost(host)
     }
 }

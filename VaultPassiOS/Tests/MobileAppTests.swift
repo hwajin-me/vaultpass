@@ -1,3 +1,4 @@
+import CoreImage
 import SwiftUI
 import UserNotifications
 import XCTest
@@ -124,6 +125,20 @@ final class KeychainPlatformTests: XCTestCase {
 /// The item actions iOS adds on top of the shared view model.
 @MainActor
 final class VaultCoordinatorTests: XCTestCase {
+    func testImportedNetworkAndContactActions() throws {
+        let fields = [CustomField(name: "SSID", value: " 카페;5G ", type: .text, linkedId: nil),
+                      CustomField(name: "Wi-Fi Password", value: "p;q", type: .hidden, linkedId: nil)]
+        let network = try XCTUnwrap(WiFiNetwork(customFields: fields))
+        let image = try XCTUnwrap(WiFiQRCode.image(payload: network.payload)?.cgImage)
+        let detector = try XCTUnwrap(CIDetector(ofType: CIDetectorTypeQRCode, context: CIContext(),
+                                               options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]))
+        let decoded = detector.features(in: CIImage(cgImage: image)).first as? CIQRCodeFeature
+        XCTAssertEqual(decoded?.messageString, #"WIFI:T:WPA;S: 카페\;5G ;P:p\;q;;"#)
+        XCTAssertEqual(LoginLink.webURL("example.org/?next=https://example.net")?.host, "example.org")
+        XCTAssertEqual(CustomFieldKind.email.actionURL("a+tag@example.org")?.absoluteString, "mailto:a+tag@example.org")
+        XCTAssertEqual(CustomFieldKind.phone.actionURL("010-1234-5678 내선 42")?.absoluteString, "tel:01012345678")
+    }
+
     private func makeCoordinator() -> VaultCoordinator {
         let container = AppContainer()
         return VaultCoordinator(container: container, vault: container.makeVaultBrowserViewModel())

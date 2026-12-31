@@ -97,7 +97,7 @@ nonisolated struct SignInWithFields: Equatable, Sendable {
             return login.uris.contains { uri in
                 // The cheap check first: this runs over the whole vault.
                 guard uri.uri.range(of: domain, options: .caseInsensitive) != nil,
-                      let host = URLComponents(string: uri.uri.contains("://") ? uri.uri : "https://" + uri.uri)?.host?.lowercased()
+                      let host = URLComponents(string: LoginLink.webAddress(uri.uri))?.host?.lowercased()
                 else { return false }
                 return host == domain || host.hasSuffix("." + domain)
             }

@@ -214,6 +214,15 @@ final class CustomFieldSectionsTests: XCTestCase {
 
     // MARK: Detail
 
+    func testGroupedPositionsPreserveDuplicateNamesAndHiddenRows() {
+        let fields = [field("Work · Phone", "1"), field("Work · Phone", "2"), field("Other", "3"),
+                      field("Home · Phone", "4"), field("Home · Phone", "5")]
+        let groups = CustomFieldsSection.groups(fields, hiding: [0, 4], configuration: FieldIntegrationSettings()).groups
+        XCTAssertEqual(groups.map(\.positions), [[2], [1], [3]])
+        XCTAssertEqual(groups.map(\.inferredLabels), [false, true, true])
+        for group in groups { XCTAssertEqual(group.fields, group.positions.map { fields[$0] }) }
+    }
+
     func testDetailGroupsFollowTheSavedOrder() {
         var draft = CustomFieldSectionDraft(grouped())
         draft.addSection(named: "Empty")

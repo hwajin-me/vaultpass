@@ -21,6 +21,8 @@ struct CustomFieldsSection: View {
     /// The fields to render (one section's); nil renders every visible field of `fields`.
     var shown: [CustomField]? = nil
     var shownPositions: [Int]? = nil
+    var preparedFields: [DraftCustomField]? = nil
+    var inferredLabels: Bool? = nil
     let onCopy: (String) -> Void
 
     /// Positions of the fields the custom field list shows: not read by an enabled feature
@@ -50,6 +52,8 @@ struct CustomFieldsSection: View {
         let section: Int?
         let title: String
         let fields: [CustomField]
+        let positions: [Int]
+        let inferredLabels: Bool
         var id: String { section.map { "section-\($0)" } ?? "ungrouped" }
     }
 
@@ -62,25 +66,25 @@ struct CustomFieldsSection: View {
         let visible = visibleIndices(fields, hiding: hiding, configuration: configuration)
         let layout = CustomFieldSections.layout(fields)
         var result: [FieldGroup] = []
-        let ungrouped = layout.positions(in: nil, among: visible)
-        if !ungrouped.isEmpty { result.append(FieldGroup(section: nil, title: "Custom Fields", fields: ungrouped.map { fields[$0] })) }
+        let bySection = Dictionary(grouping: visible) { layout.member[$0] }
+        let ungrouped = bySection[nil] ?? []
+        if !ungrouped.isEmpty { result.append(FieldGroup(section: nil, title: "Custom Fields", fields: ungrouped.map { fields[$0] }, positions: ungrouped, inferredLabels: false)) }
         for (index, name) in layout.names.enumerated() {
-            let members = layout.positions(in: index, among: visible)
+            let members = bySection[index] ?? []
             guard !members.isEmpty else { continue }
             let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
             result.append(FieldGroup(section: index, title: title.isEmpty ? CustomFieldSections.untitledName : title,
-                                fields: members.map { fields[$0] }))
+                                fields: members.map { fields[$0] }, positions: members, inferredLabels: layout.usedFallback))
         }
         return (result, layout.problem)
     }
 
     var body: some View {
         let positions = shownPositions ?? Self.visibleIndices(fields)
-        // Parsed once per redraw, not once per row.
-        let entries = CustomFieldSectionDraft(fields.map(DraftCustomField.init)).entries
-        let layout = CustomFieldSections.layout(fields)
+        let entries = preparedFields ?? CustomFieldSectionDraft(fields.map(DraftCustomField.init)).entries.map(\.field)
+        let layout = inferredLabels == nil ? CustomFieldSections.layout(fields) : nil
         ForEach(positions, id: \.self) { index in
-            customFieldRow(fields[index], draftField: entries[index].field, isSectionMember: layout.usedFallback && layout.member[index] != nil)
+            customFieldRow(fields[index], draftField: entries[index], isSectionMember: inferredLabels ?? (layout?.usedFallback == true && layout?.member[index] != nil))
         }
     }
 
@@ -114,7 +118,7 @@ struct CustomFieldsSection: View {
                 value:  kind.formatted(raw, country: country),
                 itemId: itemId,
                 isMultiLine: kind.isMultiLine,
-                url: kind == .url ? URL(string: raw) : kind == .email ? URL(string: "mailto:" + raw) : kind == .phone ? URL(string: "tel:" + kind.canonical(raw)) : nil,
+                url: kind.actionURL(raw),
                 monospacedValue: kind.prefersMonospaced,
                 onCopy: { _ in onCopy(useful) }
             )
@@ -230,6 +234,8 @@ struct CustomFieldGroupSections: View {
 
     var body: some View {
         let grouped = CustomFieldsSection.groups(fields, hiding: hiding)
+        // Resolve rich kinds once, even when there are many small sections.
+        let prepared = CustomFieldSectionDraft(fields.map(DraftCustomField.init)).entries.map(\.field)
         ForEach(grouped.groups) { group in
             ItemDetailSection(headerTitle(group), onTitleTap: { toggle(group.id) }, headerActions: {
                 HStack(spacing: Spacing.headerGap) {
@@ -246,14 +252,13 @@ struct CustomFieldGroupSections: View {
                     .accessibilityLabel("\(collapsed.contains(group.id) ? "Expand" : "Collapse") \(group.title)")
                     Group {
                         Button {
-                            let draft = CustomFieldSectionDraft(fields.map(DraftCustomField.init))
-                            let positions = CustomFieldSections.layout(fields).positions(in: group.section, among: CustomFieldsSection.visibleIndices(fields, hiding: hiding))
+                            let positions = group.positions
                             let lines = positions.compactMap { position -> String? in
                                 let field = fields[position]
-                                let kind = draft.entries[position].field.kind ?? CustomFieldKind.fallback(field.type)
+                                let kind = prepared[position].kind ?? CustomFieldKind.fallback(field.type)
                                 guard field.type != .hidden, field.type != .linked, kind.storageType != .hidden else { return nil }
                                 let value = kind == .json ? field.value ?? "" : LegacyCustomFieldNormalizer.normalize(field.value ?? "").value
-                                return "\(CustomFieldSections.layout(fields).usedFallback && group.section != nil ? InternalFieldName.label(CustomFieldSections.displayLabel(field.name)) : InternalFieldName.label(field.name)): \(value)"
+                                return "\(group.inferredLabels ? InternalFieldName.label(CustomFieldSections.displayLabel(field.name)) : InternalFieldName.label(field.name)): \(value)"
                             }
                             onCopy(lines.joined(separator: "\n"))
                         } label: {
@@ -269,12 +274,15 @@ struct CustomFieldGroupSections: View {
                 }
             }) {
                 if !collapsed.contains(group.id) {
-                    CustomFieldsSection(fields: fields, itemId: itemId, content: content, shown: group.fields, shownPositions: CustomFieldSections.layout(fields).positions(in: group.section, among: CustomFieldsSection.visibleIndices(fields, hiding: hiding)), onCopy: onCopy)
+                    CustomFieldsSection(fields: fields, itemId: itemId, content: content, shown: group.fields, shownPositions: group.positions,
+                                        preparedFields: prepared, inferredLabels: group.inferredLabels, onCopy: onCopy)
                 }
             }
         }
-        .onAppear {
-            Self.report(grouped.problem, itemId: itemId)
+        .onChange(of: itemId, initial: true) { _, id in
+            let saved = (demoPreferences ?? AppDefaults.store).stringArray(forKey: "customFieldSections.collapsed." + id) ?? []
+            collapsed = Set(saved)
+            Self.report(grouped.problem, itemId: id)
         }
     }
 

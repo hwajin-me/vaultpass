@@ -27,6 +27,21 @@ final class VaultMutationSafetyTests: XCTestCase {
         var count: Int { lock.lock(); defer { lock.unlock() }; return value }
     }
 
+    func testImportNeverDeletesForGoodAfterFailedTrashRefresh() async throws {
+        let api = MockVaultPassAPIClient()
+        let store = await repository(api)
+        let original = try await store.create(note("Original"))
+        api.fetchCipherError = URLError(.timedOut)
+        try await store.deleteItem(id: original.id, expectedRevision: original.revisionDate)
+        let trashed = try await store.itemDetail(id: original.id)
+        XCTAssertTrue(trashed.isDeleted)
+        do {
+            try await store.permanentDeleteItem(id: trashed.id, expectedRevision: trashed.revisionDate)
+            XCTFail("Unconfirmed Trash must not be purged")
+        } catch VaultError.revisionConflict {}
+        XCTAssertEqual(api.permanentDeleteCallCount, 0)
+    }
+
     func testRepeatedCreateOfOneDraftMakesOneItem() async throws {
         let api = MockVaultPassAPIClient()
         let repository = await repository(api)
@@ -191,10 +206,12 @@ final class VaultMutationSafetyTests: XCTestCase {
 
 @MainActor
 final class CredentialReimportTests: XCTestCase {
-    func testReimportOfNotesAndPasskeysIsMarkedDuplicate() async throws {
+    private final class Preserved: CipherPreservedState { let hasUnreadableFields = false }
+    func testReimportMatchesLivePasskeyAndNoteButIgnoresTrash() async throws {
+        var editable = ItemContent.secureNote(.init(notes: "body", customFields: []))
+        editable.updateContext = CipherUpdateContext(state: Preserved())
         let existingNote = VaultItem(id: "n", name: "Wi-Fi", isFavorite: false, isDeleted: true,
-            creationDate: .distantPast, revisionDate: .distantPast,
-            content: .secureNote(.init(notes: "body", customFields: [])))
+            creationDate: .distantPast, revisionDate: .distantPast, content: editable)
         let passkey = PasskeySummary(rpId: "example.com", userName: "a", creationDate: Date(),
                                      credentialId: Data([7]), userHandle: Data([1]))
         let existingLogin = VaultItem(id: "l", name: "Site", isFavorite: false, isDeleted: false,
@@ -212,7 +229,14 @@ final class CredentialReimportTests: XCTestCase {
             creationDate: Date(), revisionDate: Date(), content: .secureNote(.init(notes: "body", customFields: [])))
         service.batch.drafts = [DraftVaultItem(reimportedLogin), DraftVaultItem(reimportedNote)]
         let preview = try await ImportCredentialsUseCaseImpl(service: service, vault: vault).execute(token: UUID())
-        XCTAssertEqual(preview.entries.map(\.isDuplicate), [true, true])
+        XCTAssertEqual(preview.entries.map(\.isDuplicate), [true, false])
+        XCTAssertTrue(preview.entries[1].overwriteTargets.isEmpty)
+        let active = VaultItem(id: "active", name: existingNote.name, isFavorite: false, isDeleted: false,
+                               creationDate: .distantPast, revisionDate: .distantPast, content: existingNote.content)
+        vault.populate(items: [existingNote, active, existingLogin], folders: [], organizations: [], collections: [], syncedAt: Date())
+        let next = try await ImportCredentialsUseCaseImpl(service: service, vault: vault).execute(token: UUID())
+        XCTAssertEqual(next.entries.map(\.isDuplicate), [true, true])
+        XCTAssertEqual(next.entries[1].overwriteTargets.map(\.itemID), ["active"])
     }
 }
 

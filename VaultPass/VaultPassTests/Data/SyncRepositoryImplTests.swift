@@ -26,6 +26,39 @@ final class SyncRepositoryImplTests: XCTestCase {
         )
     }
 
+    func testOldImportCannotBlockOrReleaseTheNextSession() async throws {
+        let first = UUID(), second = UUID()
+        try await sut.beginImportWrites(first, generation: mockVault.sessionGeneration)
+        await mockVault.clearVault()
+        let generation = await mockVault.sessionGeneration
+        try await sut.beginImportWrites(second, generation: generation)
+        await sut.endImportWrites(first)
+        do {
+            try await sut.beginImportWrites(UUID(), generation: generation)
+            XCTFail("The current session still owns the barrier")
+        } catch SyncError.syncInProgress {}
+        await sut.endImportWrites(second)
+    }
+
+    func testImportDefersSyncAndReleasesExactlyOnce() async throws {
+        let id = UUID()
+        let generation = await mockVault.sessionGeneration
+        let fetched = expectation(description: "one deferred download")
+        fetched.assertForOverFulfill = true
+        mockAPI.syncHook = { fetched.fulfill() }
+        try await sut.beginImportWrites(id, generation: generation)
+        await sut.endImportWrites(UUID())
+        for _ in 0..<3 {
+            do {
+                _ = try await sut.sync(progress: { _ in })
+                XCTFail("A full sync must not publish during an import")
+            } catch SyncError.syncInProgress {}
+        }
+        await sut.endImportWrites(id)
+        await sut.endImportWrites(id)
+        await fulfillment(of: [fetched], timeout: 2)
+    }
+
     func testLegacySnapshotRequiresOnlineUnlock() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

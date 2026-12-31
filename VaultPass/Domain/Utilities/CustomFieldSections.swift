@@ -166,12 +166,16 @@ nonisolated struct CustomFieldSections: Equatable, Sendable {
                 return String(field.name[..<separator.lowerBound])
             }
             let counts = Dictionary(grouping: prefixes, by: { $0 }).mapValues(\.count)
+            var sectionIndices: [String: Int] = [:]
             for (index, field) in fields.enumerated() {
                 guard let separator = field.name.range(of: " · ", options: .backwards) else { continue }
                 let section = String(field.name[..<separator.lowerBound])
                 guard !section.isEmpty, counts[section, default: 0] >= 2 else { continue }
-                if !layout.names.contains(section) { layout.names.append(section) }
-                layout.member[index] = layout.names.firstIndex(of: section)
+                if sectionIndices[section] == nil {
+                    sectionIndices[section] = layout.names.count
+                    layout.names.append(section)
+                }
+                layout.member[index] = sectionIndices[section]
             }
             return layout
         }

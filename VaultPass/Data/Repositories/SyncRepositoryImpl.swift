@@ -19,7 +19,7 @@ import os.log
 /// but the remaining ciphers are still stored.
 ///
 /// Concurrent calls: the second caller receives `SyncError.syncInProgress`.
-actor SyncRepositoryImpl: SyncRepository {
+actor SyncRepositoryImpl: SyncRepository, ImportSyncBarrier {
 
     // MARK: - Dependencies
 
@@ -34,6 +34,31 @@ actor SyncRepositoryImpl: SyncRepository {
     // MARK: - State
 
     private var isSyncing = false
+    private var importOwner: (id: UUID, generation: UInt64)?
+    private var needsSyncAfterImport = false
+
+    // The same actor admits full sync and import. Never wait on the import from a
+    // sync callback: the import itself can be awaiting that callback.
+    func beginImportWrites(_ token: UUID, generation: UInt64) async throws {
+        guard generation == (await vaultRepository.sessionGeneration) else { throw VaultError.vaultLocked }
+        try Task.checkCancellation()
+        // A cancelled transfer may still be unwinding after a vault switch.
+        if let owner = importOwner, owner.generation != generation { importOwner = nil }
+        guard !isSyncing, importOwner == nil else { throw SyncError.syncInProgress }
+        importOwner = (token, generation)
+        needsSyncAfterImport = false
+    }
+
+    func endImportWrites(_ token: UUID) async {
+        guard let owner = importOwner, owner.id == token else { return }
+        importOwner = nil
+        guard needsSyncAfterImport else { return }
+        needsSyncAfterImport = false
+        Task {
+            guard owner.generation == (await vaultRepository.sessionGeneration), !isSyncing else { return }
+            _ = try? await self.sync(progress: { _ in })
+        }
+    }
     private var refreshTask: Task<SyncResult, Error>?
     private var refreshID: UUID?
     private let credentialIdentities: CredentialIdentitySync?
@@ -139,7 +164,7 @@ actor SyncRepositoryImpl: SyncRepository {
     }
 
     func restoreSnapshot() async throws -> SyncResult? {
-        guard !isSyncing else { return nil }
+        guard !isSyncing, importOwner == nil else { return nil }
         let cryptoGeneration = await crypto.sessionGeneration
         let vaultGeneration = await vaultRepository.sessionGeneration
         guard let snapshot = try await verifiedSnapshot() else { return nil }
@@ -191,6 +216,17 @@ actor SyncRepositoryImpl: SyncRepository {
 
     private func sync(progress: @Sendable @escaping (String) -> Void, drainPending: Bool, snapshot: EncryptedVaultSnapshot? = nil, nested: Bool = false) async throws -> SyncResult {
         let identityGeneration = await credentialIdentities?.currentGeneration()
+        if let owner = importOwner {
+            let current = await vaultRepository.sessionGeneration
+            if importOwner?.id == owner.id, current != owner.generation {
+                importOwner = nil
+                needsSyncAfterImport = false
+            }
+            if importOwner != nil {
+                needsSyncAfterImport = true
+                throw SyncError.syncInProgress
+            }
+        }
         guard nested || !isSyncing else {
             logger.info("sync() called while already in progress")
             throw SyncError.syncInProgress
@@ -451,6 +487,8 @@ actor SyncRepositoryImpl: SyncRepository {
         if let accountIDProvider, try await accountIDProvider() != accountID {
             throw SyncError.sessionChanged
         }
+        // Detect writes made during decryption before touching the offline snapshot or keys.
+        guard await vaultRepository.localMutationCount == localMutations else { throw SyncError.localChangesDuringSync }
         let syncedAt = cachedRevision ?? Date()
         if cachedRevision == nil {
             if let offlineCache, let accountID {

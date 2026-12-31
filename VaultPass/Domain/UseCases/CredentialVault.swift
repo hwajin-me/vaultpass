@@ -119,7 +119,7 @@ extension LoginURI {
         }
         guard LoginLink.classify(service) == .web else { return nil }
         func normalized(_ value: String) -> URL? {
-            guard var parts = URLComponents(string: value.contains("://") ? value : "https://" + value) else { return nil }
+            guard var parts = URLComponents(string: LoginLink.webAddress(value)) else { return nil }
             parts.scheme = parts.scheme?.lowercased()
             parts.host = parts.host?.lowercased()
             // Path slashes are significant for exact and starts-with rules (`/admin/` must not
@@ -141,7 +141,7 @@ extension LoginURI {
         // in Bitwarden. The reverse stays refused above (a saved https:// never fills http://).
         func savedPort(_ saved: URL) -> Int? {
             if let explicit = saved.port { return explicit }
-            if !uri.contains("://") { return requested.scheme == "http" ? 80 : 443 }
+            if !LoginLink.hasSchemePrefix(uri) { return requested.scheme == "http" ? 80 : 443 }
             if requested.port == nil { return port(requested) }
             return port(saved)
         }
@@ -199,7 +199,7 @@ extension LoginURI {
     /// App links and identifiers are never searched; an address with user info never matches.
     private nonisolated func patternMatch(service: String, patterns: URIPatternMatcher) -> LoginURIMatch? {
         guard LoginLink.classify(service) == .web,
-              var parts = URLComponents(string: service.contains("://") ? service : "https://" + service),
+              var parts = URLComponents(string: LoginLink.webAddress(service)),
               parts.user == nil, parts.password == nil,
               let host = parts.host, !host.isEmpty else { return nil }
         parts.scheme = parts.scheme?.lowercased()
@@ -399,19 +399,37 @@ nonisolated enum LoginLink: Equatable {
         return networkSchemes.contains(value[..<colon].lowercased())
     }
 
+    /// A scheme in the path or query belongs to the value, not to the outer address.
+    static func hasSchemePrefix(_ value: String) -> Bool {
+        guard let colon = value.firstIndex(where: { ":/?#".contains($0) }), value[colon] == ":" else { return false }
+        return value[colon...].hasPrefix("://")
+    }
+
+    static func webAddress(_ value: String) -> String {
+        hasSchemePrefix(value) ? value : "https://" + value
+    }
+
+    static func webURL(_ value: String) -> URL? {
+        guard classify(value) == .web else { return nil }
+        return URL(string: webAddress(value))
+    }
+
     static func classify(_ value: String) -> LoginLink {
         guard !value.isEmpty, !value.contains(where: { $0.isWhitespace || $0.isNewline }) else { return .rejected }
         let scheme: String
-        if let colon = value.firstIndex(of: ":") {
+        if let colon = value.prefix(while: { !"/?#".contains($0) }).firstIndex(of: ":") {
             let candidate = String(value[..<colon])
             // Script, local-file and system handlers stay refused. (ssh, sftp, vnc, smb, afp, ftp
             // and telnet are allowed as deep links; see `networkSchemes`.)
             if ["nfs", "cifs", "applescript", "shortcuts", "x-apple.systempreferences", "file", "blob", "about", "livescript", "mocha", "jar", "view-source", "javascript", "data", "vbscript", "otpauth"].contains(candidate.lowercased()) { return .rejected }
             let afterColon = value[value.index(after: colon)...]
+            // tel:1234 is a contact action, not a host named "tel" on port 1234.
+            if ["tel", "sms", "mailto"].contains(candidate.lowercased()) { return .deepLink }
+            if ["http", "https"].contains(candidate.lowercased()), !afterColon.hasPrefix("//") { return .rejected }
             if !afterColon.hasPrefix("//"),
                candidate.contains(".") || candidate.lowercased() == "localhost" || afterColon.first?.isNumber == true {
                 guard let url = URL(string: "https://" + value), url.host?.isEmpty == false,
-                      url.user == nil, url.password == nil, url.port != nil else { return .rejected }
+                      url.user == nil, url.password == nil, let port = url.port, (1...65535).contains(port) else { return .rejected }
                 return .web
             }
             guard candidate.range(of: "^[A-Za-z][A-Za-z0-9+.-]*$", options: .regularExpression) != nil else { return .rejected }
@@ -419,14 +437,16 @@ nonisolated enum LoginLink: Equatable {
         } else {
             // Imported app identifiers may look like a single-label web host.
             guard UUID(uuidString: value) == nil,
-                  let url = URL(string: "https://" + value), url.host?.isEmpty == false else { return .rejected }
+                  let url = URL(string: "https://" + value), url.host?.isEmpty == false,
+                  url.user == nil, url.password == nil else { return .rejected }
             return .web
         }
         guard URL(string: value) != nil else { return .rejected }
         switch scheme {
         case "androidapp", "iosapp": return .mobileApp
         case "http", "https":
-            guard let url = URL(string: value), url.host?.isEmpty == false, url.user == nil, url.password == nil else { return .rejected }
+            guard let url = URL(string: value), url.host?.isEmpty == false, url.user == nil, url.password == nil,
+                  url.port.map({ (1...65535).contains($0) }) ?? true else { return .rejected }
             return .web
         default: return .deepLink
         }
@@ -477,7 +497,7 @@ nonisolated enum PasskeySetupOffer {
 
     /// The host the button names, so the user sees where it goes before trusting the page.
     static func host(of website: String) -> String? {
-        URL(string: website.contains("://") ? website : "https://" + website)?.host
+        URL(string: LoginLink.webAddress(website))?.host
     }
 }
 

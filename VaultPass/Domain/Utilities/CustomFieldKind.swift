@@ -97,12 +97,42 @@ nonisolated enum CustomFieldKind: String, CaseIterable, Sendable, Hashable {
         default: return value
         }
     }
+    /// Construct only the action appropriate to the field. Keep the stored string intact.
+    func actionURL(_ raw: String) -> URL? {
+        switch self {
+        case .phone:
+            guard let phone = PhoneNumber(parsing: raw) else { return nil }
+            return URL(string: "tel:" + (phone.e164 ?? phone.national))
+        case .email:
+            var address = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if address.lowercased().hasPrefix("mailto:") {
+                guard let decoded = String(address.dropFirst(7)).removingPercentEncoding else { return nil }
+                address = decoded
+            }
+            let parts = address.split(separator: "@", omittingEmptySubsequences: false)
+            guard parts.count == 2, !parts[0].isEmpty, !parts[0].hasPrefix("."), !parts[0].hasSuffix("."),
+                  !address.contains(".."),
+                  parts[0].allSatisfy({ $0.isLetter || $0.isNumber || ".!$%&'*+/=^_~{|}-".contains($0) }),
+                  parts[1].split(separator: ".", omittingEmptySubsequences: false).allSatisfy({ label in
+                      !label.isEmpty && !label.hasPrefix("-") && !label.hasSuffix("-")
+                          && label.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
+                  }),
+                  let encoded = address.addingPercentEncoding(withAllowedCharacters: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".@+-_"))) else { return nil }
+            return URL(string: "mailto:" + encoded)
+        case .url:
+            let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if value.lowercased().hasPrefix("tel:") { return Self.phone.actionURL(value) }
+            if value.lowercased().hasPrefix("mailto:") { return Self.email.actionURL(value) }
+            return LoginLink.webURL(value)
+        default: return nil
+        }
+    }
+
     func validationMessage(_ value: String, country: String? = nil) -> String? {
         guard !value.isEmpty else { return nil }
         let valid: Bool
         switch self {
-        case .email: valid = value.range(of: "^[^@\\s]+@[^@\\s]+$", options: .regularExpression) != nil
-        case .url: valid = !value.contains(where: \.isWhitespace) && URL(string: value)?.scheme != nil
+        case .email, .url: valid = actionURL(value) != nil
         case .date: valid = Self.isoDate(value) != nil
         case .monthYear: valid = Self.isoDate(value + "-01") != nil
         case .number, .percentage: valid = Self.decimal(value) != nil

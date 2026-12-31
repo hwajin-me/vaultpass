@@ -40,7 +40,7 @@ nonisolated struct PhoneNumber: Equatable, Sendable {
         if text.lowercased().hasPrefix("tel:") { text.removeFirst(4) }
         // Extension first, so its digits can never join the main number.
         var extensionDigits: String?
-        if let match = text.range(of: #"(?i)\s*(?:ext\.?|extension|x|#|내선|,|;)\s*([0-9]{1,10})\s*$"#, options: .regularExpression) {
+        if let match = text.range(of: #"(?i)\s*(?:;ext=|ext\.?|extension|x|#|내선|,|;)\s*([0-9]{1,10})\s*$"#, options: .regularExpression) {
             extensionDigits = String(text[match].filter { $0.isASCII && $0.isNumber })
             text.removeSubrange(match)
         }

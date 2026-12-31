@@ -74,6 +74,10 @@ nonisolated enum CredentialImportMerge {
             }
             compare(.builtIn(slot.id), slot.label, current, received, secret: slot.isSecret)
         }
+        if let template = ItemTemplate.parse(theirs.metadataFields.map(\.customField), configuration: configuration) {
+            let current = ItemTemplate.parse(existing.metadataFields, configuration: configuration)
+            compare(.builtIn("itemTemplate"), "Item Type", current?.rawValue, template.rawValue, secret: false)
+        }
         result += websites(mine, theirs)
         result += customFields(mine, entry: entry, existing: existing, configuration: configuration)
         if let link = linkDifference(existing, origin: entry.origin, configuration: configuration, links: links) { result.append(link) }
@@ -84,9 +88,11 @@ nonisolated enum CredentialImportMerge {
                                 received: missingTags.joined(separator: ", "), isSecret: false))
         }
 
-        let files = CredentialImportAttachment.missing(entry.origin.attachments, from: existing.attachments)
+        let files = CredentialImportAttachment.missing(entry.origin.attachments, from: existing.attachments,
+                                                       verified: entry.verifiedMatches(for: existing))
         if !files.isEmpty {
-            result.append(.init(key: .attachments, label: "Attached files", current: nil,
+            let unverified = files.contains { file in existing.attachments.contains(where: file.isCandidate) }
+            result.append(.init(key: .attachments, label: unverified ? "Attached files (verify before upload)" : "Attached files", current: nil,
                                 received: files.map(\.fileName).joined(separator: "\n"), isSecret: false))
         }
         // Only for an item without one: an icon chosen in VaultPass is never replaced.
@@ -161,6 +167,11 @@ nonisolated enum CredentialImportMerge {
         for field in chosen {
             switch field.key {
             case .name: draft.name = theirs.name
+            case .builtIn("itemTemplate"):
+                if let template = ItemTemplate.parse(theirs.metadataFields.map(\.customField), configuration: configuration) {
+                    ItemMetadata.set(configuration.itemType.fieldName, value: template.rawValue,
+                                     in: &draft.metadataFields, configuration: configuration)
+                }
             case .builtIn(let id): slots[id]?.copy(theirs.content, &draft.content)
             case .website(let key, _): writeWebsite(key, change: field.change, from: theirs, to: &draft)
             case .tags:
@@ -340,11 +351,46 @@ nonisolated enum CredentialImportMerge {
                                                                configuration: FieldIntegrationSettings())
     }
 
-    /// The fields that are compared and written, numbered among themselves. Both steps use this
-    /// list: numbered over all fields, an addition could land on a field the preview left out.
-    /// A linked field stores which other field it copies, never a value of its own.
-    private static func comparable(_ fields: [DraftCustomField], except own: Set<String>) -> [Numbered] {
-        numbered(fields) { !own.contains($0.name) && $0.type != .linked && !$0.customField.isItemTagStorage }
+    private struct SectionKey: Hashable {
+        let name: String
+        let occurrence: Int
+    }
+    private struct FieldSlot: Hashable {
+        let section: SectionKey?
+        let name: String
+    }
+    private struct FieldIdentity: Hashable {
+        let slot: FieldSlot
+        let occurrence: Int
+    }
+
+    /// The UI uses name/occurrence keys. Allocate them jointly, so a section reorder
+    /// cannot pair fields in different sections even when labels repeat.
+    private static func paired(_ mine: [DraftCustomField], _ theirs: [DraftCustomField],
+                               except own: Set<String>) -> (current: [Numbered], received: [Numbered]) {
+        var keys: [FieldIdentity: CredentialImportField.Key] = [:]
+        var counts: [String: Int] = [:]
+        func project(_ fields: [DraftCustomField]) -> [Numbered] {
+            let layout = CustomFieldSectionDraft(fields)
+            var seen: [FieldSlot: Int] = [:]
+            var sectionCounts: [String: Int] = [:]
+            let sections = layout.sections.map { name in
+                defer { sectionCounts[name, default: 0] += 1 }
+                return SectionKey(name: name, occurrence: sectionCounts[name, default: 0])
+            }
+            return layout.entries.enumerated().compactMap { position, entry in
+                let field = entry.field
+                guard !own.contains(field.name), field.type != .linked, !field.customField.isItemTagStorage else { return nil }
+                let slot = FieldSlot(section: entry.section.map { sections[$0] }, name: field.name)
+                let id = FieldIdentity(slot: slot, occurrence: seen[slot, default: 0])
+                seen[slot, default: 0] += 1
+                let key = keys[id] ?? .custom(name: field.name, occurrence: counts[field.name, default: 0])
+                if keys[id] == nil { keys[id] = key; counts[field.name, default: 0] += 1 }
+                return Numbered(position: position, key: key, field: field)
+            }
+        }
+        let current = project(mine)
+        return (current, project(theirs))
     }
 
     /// Names VaultPass uses for its own data, which another app's item cannot speak for. "Sign in
@@ -363,7 +409,7 @@ nonisolated enum CredentialImportMerge {
     private static func customFields(_ mine: DraftVaultItem, entry: CredentialImportEntry, existing: VaultItem,
                                      configuration: FieldIntegrationSettings) -> [CredentialImportField] {
         let own = ownNames(configuration, existing: existing, origin: entry.origin)
-        let current = comparable(mine.metadataFields, except: own), received = comparable(entry.draft.metadataFields, except: own)
+        let (current, received) = paired(mine.metadataFields, entry.draft.metadataFields, except: own)
         let currentByKey = Dictionary(current.map { ($0.key, $0.field) }, uniquingKeysWith: { first, _ in first })
         let receivedKeys = Set(received.filter { filled($0.field.value) != nil }.map(\.key))
         var result: [CredentialImportField] = []
@@ -373,7 +419,12 @@ nonisolated enum CredentialImportMerge {
             let oldValue = filled(old?.canonicalValue)
             // The same text that the source hides and VaultPass shows is a difference too.
             let becomesHidden = oldValue == value && item.field.type == .hidden && old?.type == .text
-            guard oldValue != value || becomesHidden else { continue }
+            let formatChanged = old.map { old in
+                (old.type != .hidden || item.field.type == .hidden) &&
+                    (old.type != item.field.type || old.kind != item.field.kind ||
+                     old.choices != item.field.choices || old.country != item.field.country)
+            } ?? false
+            guard oldValue != value || formatChanged else { continue }
             result.append(.init(key: item.key, label: label(item.field) + (becomesHidden ? " (will be hidden)" : ""), current: oldValue, received: value,
                                 isSecret: isSecret(item.field) || old.map(isSecret) == true))
         }
@@ -388,8 +439,9 @@ nonisolated enum CredentialImportMerge {
                                           to draft: inout DraftVaultItem) {
         let custom = chosen.filter { if case .custom = $0.key { true } else { false } }
         guard !custom.isEmpty else { return }
-        let positions = Dictionary(comparable(draft.metadataFields, except: own).map { ($0.key, $0.position) }, uniquingKeysWith: { first, _ in first })
-        let sources = Dictionary(comparable(theirs.metadataFields, except: own).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let pair = paired(draft.metadataFields, theirs.metadataFields, except: own)
+        let positions = Dictionary(pair.current.map { ($0.key, $0.position) }, uniquingKeysWith: { first, _ in first })
+        let sources = Dictionary(pair.received.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         let sourceLayout = CustomFieldSectionDraft(theirs.metadataFields)
         var layout = CustomFieldSectionDraft(draft.metadataFields)
         // A layout this version cannot read (damaged, or from a newer one) is kept as stored:
@@ -418,7 +470,11 @@ nonisolated enum CredentialImportMerge {
             } else if !isReadable {
                 plain.append(DraftCustomField(source.field.customField))
             } else {
-                append(source.field, section: sourceLayout.section(of: source.position).map { sourceLayout.sections[$0] }, to: &layout)
+                let section = sourceLayout.section(of: source.position).map { index in
+                    let name = sourceLayout.sections[index]
+                    return SectionKey(name: name, occurrence: sourceLayout.sections.prefix(index).filter { $0 == name }.count)
+                }
+                append(source.field, section: section, to: &layout)
             }
         }
         for position in removed.sorted(by: >) {
@@ -429,15 +485,18 @@ nonisolated enum CredentialImportMerge {
 
     /// Adds a field in the section it has in the source, or without one when the item's layout
     /// has no room left for it.
-    private static func append(_ source: DraftCustomField, section name: String?, to layout: inout CustomFieldSectionDraft) {
+    private static func append(_ source: DraftCustomField, section: SectionKey?, to layout: inout CustomFieldSectionDraft) {
         var field = DraftCustomField(source.customField)
         field.kind = source.kind
         field.choices = source.choices
         field.country = source.country
         var grouped = layout
-        if let name {
-            let index = grouped.sections.firstIndex { $0 == name } ?? grouped.addSection(named: name)
-            grouped.appendField(field, section: index)
+        if let section {
+            var matches = grouped.sections.indices.filter { grouped.sections[$0] == section.name }
+            while matches.count <= section.occurrence, let added = grouped.addSection(named: section.name) {
+                matches.append(added)
+            }
+            grouped.appendField(field, section: matches.indices.contains(section.occurrence) ? matches[section.occurrence] : nil)
         } else {
             grouped.appendField(field, section: nil)
         }

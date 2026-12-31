@@ -4,6 +4,236 @@ import XCTest
 
 @MainActor
 final class CredentialExchangeViewModelTests: XCTestCase {
+
+    func testHistoryReadFinishingAfterLockIsDiscarded() async {
+        let history = HistoryFixture([.init(date: Date(), direction: .sent, counterpart: "fixture",
+                                            outcome: .handedOff, marks: [])])
+        let model = CredentialExchangeViewModel(vault: MockVaultRepository(), importer: PreviewFixture(entries: []),
+            exporter: ExportFailureFixture(), create: BulkCreateFixture(), history: history,
+            destination: { [destination = self.scope] in destination })
+        await history.onRead { model.locked() }
+        await model.loadHistory()
+        XCTAssertTrue(model.history.isEmpty)
+        XCTAssertEqual(model.accessBlock, .locked)
+    }
+
+    func testTrashCompletionCannotReappearAfterLock() async throws {
+        let model = CredentialExchangeViewModel(vault: MockVaultRepository(), importer: PreviewFixture(entries: []),
+                                               exporter: ExportFailureFixture(), create: BulkCreateFixture())
+        let finished = expectation(description: "Simulated file action")
+        model.trashCompletedFile(.init(url: URL(fileURLWithPath: "/fixture")) { _ in
+            model.locked()
+            finished.fulfill()
+        })
+        await fulfillment(of: [finished], timeout: 2)
+        XCTAssertNil(model.completion)
+    }
+
+    func testPausedLinkRetriesOnlyTheLink() async throws {
+        let vault = MockVaultRepository()
+        vault.storesCreations = true
+        vault.storesUpdates = true
+        vault.stubbedUpdateError = URLError(.networkConnectionLost)
+        var first = CredentialImportEntry(draft: draft("First"), isDuplicate: false)
+        var second = CredentialImportEntry(draft: draft("Second"), isDuplicate: false)
+        first.origin.relatedSourceIDs = ["second"]
+        second.origin.sourceItemID = "second"
+        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: [first, second]),
+            exporter: ExportFailureFixture(), create: CreateVaultItemUseCaseImpl(repository: vault))
+        model.receive(token: UUID())
+        await settle(model)
+        model.perform()
+        await settle(model)
+        XCTAssertEqual(vault.createCallCount, 2)
+        XCTAssertEqual(model.selection, [first.id])
+        vault.stubbedUpdateError = nil
+        model.returnToReview()
+        model.perform()
+        await settle(model)
+        XCTAssertEqual(vault.createCallCount, 2)
+        XCTAssertEqual(vault.populatedItems.first { $0.id == first.id }?.itemMetadata.relatedIDs, [second.id])
+    }
+
+    func testFileTimeoutResumesSavedBodyWithoutSecondCreate() async throws {
+        try await interruptedFile(edit: false, error: URLError(.timedOut))
+    }
+
+    func testRolledBackUploadResumesWithoutSecondCreate() async throws {
+        try await interruptedFile(edit: false, error: AttachmentTransferError.uploadFailedRolledBack)
+    }
+
+    func testResumeRefusesRemoteBodyChange() async throws {
+        try await interruptedFile(edit: true, error: URLError(.timedOut))
+    }
+
+    private func interruptedFile(edit: Bool, error: Error) async throws {
+        @MainActor final class Upload: UploadAttachmentUseCase {
+            var attempts = 0
+            var failure: Error = URLError(.timedOut)
+            func execute(cipherId: String, fileName: String, data: Data) async throws -> Attachment {
+                attempts += 1
+                if attempts == 1 { throw failure }
+                return Attachment(id: "blob", fileName: fileName, encryptedKey: "", size: 65,
+                                  sizeName: "", url: nil, isUploadIncomplete: false)
+            }
+        }
+        let vault = MockVaultRepository(), upload = Upload()
+        upload.failure = error
+        vault.storesCreations = true
+        var entry = CredentialImportEntry(draft: draft("Files"), isDuplicate: false)
+        entry.origin.attachments = [.init(id: "blob", fileName: "a.txt", size: 1) { Data([8]) }]
+        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: [entry]),
+            exporter: ExportFailureFixture(), create: CreateVaultItemUseCaseImpl(repository: vault), uploader: upload)
+        model.receive(token: UUID())
+        await settle(model)
+        model.perform()
+        await settle(model)
+        XCTAssertEqual(vault.createCallCount, 1)
+        XCTAssertEqual(model.selection, [entry.id])
+        XCTAssertEqual(model.preview?.entries.first?.continuation?.itemID, entry.id)
+        if edit {
+            var changed = entry.draft
+            changed.name = "Changed on another device"
+            vault.populate(items: [VaultItem(changed)], folders: [], organizations: [], collections: [], syncedAt: Date())
+        }
+        model.returnToReview()
+        model.perform()
+        await settle(model)
+        XCTAssertEqual(vault.createCallCount, 1)
+        if edit {
+            XCTAssertEqual(upload.attempts, 1)
+            XCTAssertTrue(model.selection.isEmpty)
+            XCTAssertNil(model.preview?.entries.first?.continuation)
+            XCTAssertEqual(vault.populatedItems.first?.name, "Changed on another device")
+            return
+        }
+        XCTAssertEqual(upload.attempts, 2)
+        XCTAssertFalse(model.isPresented)
+    }
+
+    func testMissingExportFileRetainsOriginal() async {
+        let (model, vault, _) = await replaceReview { $0.origin.missingAttachments = 1 }
+        model.resolveDuplicates(.replace)
+        model.perform()
+        model.confirmOverwrite()
+        await settle(model)
+        XCTAssertEqual(vault.createCallCount, 1)
+        XCTAssertEqual(vault.permanentDeleteCallCount, 0)
+        XCTAssertTrue(vault.populatedItems.contains { $0.id == "mine" && !$0.isDeleted })
+    }
+
+    func testDeleteRefusalRestoresIncomingReferences() async {
+        let linked = VaultItem(id: "linked", name: "Linked", isFavorite: false, isDeleted: false, creationDate: .distantPast,
+            revisionDate: .distantPast, content: .secureNote(SecureNoteContent(notes: nil, customFields: [
+                CustomField(name: FieldIntegrations.current.related.fieldName, value: "mine", type: .text, linkedId: nil)])))
+        let (model, vault, _) = await replaceReview([linked])
+        vault.stubbedDeleteError = VaultError.itemNotFound("mine")
+        model.resolveDuplicates(.replace)
+        model.perform()
+        model.confirmOverwrite()
+        await settle(model)
+        XCTAssertEqual(vault.deleteCallCount, 1)
+        XCTAssertEqual(vault.updateCallCount, 2)
+        XCTAssertEqual(vault.populatedItems.first { $0.id == "linked" }?.itemMetadata.relatedIDs, ["mine"])
+    }
+
+    func testAuditMissingSignIn() async throws {
+        let (model, vault, _) = await replaceReview { $0.origin.signInSourceID = "absent" }
+        model.resolveDuplicates(.replace)
+        model.perform()
+        XCTAssertTrue(model.confirmingOverwrite)
+        model.confirmOverwrite()
+        await settle(model)
+        XCTAssertEqual(vault.createCallCount, 1)
+        XCTAssertEqual(vault.permanentDeleteCallCount, 0)
+    }
+
+    func testAuditBatch() async throws {
+        let vault = MockVaultRepository()
+        vault.storesCreations = true
+        vault.storesUpdates = true
+        let original = login("mine", password: "old")
+        func row(_ id: String, _ body: String) -> VaultItem {
+            var content = ItemContent.secureNote(SecureNoteContent(notes: body, customFields: []))
+            content.updateContext = original.content.updateContext
+            return VaultItem(id: id, name: "Work", isFavorite: false, isDeleted: false, creationDate: .distantPast, revisionDate: .distantPast, content: content)
+        }
+        vault.populate(items: [row("A", "mine")], folders: [], organizations: [], collections: [], syncedAt: Date())
+        let batch = CredentialImportBatch(drafts: [DraftVaultItem(row("B", "other")), DraftVaultItem(row("C", "other"))], pending: [])
+        let p = try await CredentialImportReview.preview(batch, vault: vault, generation: vault.sessionGeneration)
+        XCTAssertEqual(p.entries.map(\.isInBatchDuplicate), [false, true])
+        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: p.entries),
+            exporter: ExportFailureFixture(), create: CreateVaultItemUseCaseImpl(repository: vault))
+        model.receive(token: UUID())
+        await settle(model)
+        model.resolveDuplicates(.replace)
+        model.perform()
+        if model.confirmingOverwrite {
+            model.confirmOverwrite()
+        }
+        await settle(model)
+        XCTAssertTrue(vault.populatedItems.contains { $0.id == "A" })
+        XCTAssertEqual(vault.permanentDeleteCallCount, 0)
+    }
+
+    func testAuditResumeLink() async throws { try await auditLink(interrupt: true) }
+    func testAuditControl() async throws { try await auditLink(interrupt: false) }
+    private func auditLink(interrupt: Bool) async throws {
+        @MainActor final class Writer: CreateVaultItemUseCase {
+            let vault = MockVaultRepository()
+            var stop: () -> Void = {}
+            func execute(draft: DraftVaultItem) async throws -> VaultItem {
+                let item = try await vault.create(draft)
+                if vault.createCallCount == 1 { stop() }
+                return item
+            }
+        }
+        let writer = Writer()
+        let vault = writer.vault
+        vault.storesUpdates = true
+        vault.storesCreations = true
+        var a = CredentialImportEntry(draft: draft("A"), isDuplicate: false)
+        var b = CredentialImportEntry(draft: draft("B"), isDuplicate: false)
+        a.origin.sourceItemID = "a"
+        a.origin.relatedSourceIDs = ["b"]
+        b.origin.sourceItemID = "b"
+        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: [a, b]),
+            exporter: ExportFailureFixture(), create: writer)
+        if interrupt { writer.stop = { [weak model] in model?.stopImport() } }
+        model.receive(token: UUID())
+        await settle(model)
+        model.perform()
+        await settle(model)
+        if interrupt {
+            XCTAssertEqual(vault.createCallCount, 1)
+            model.returnToReview()
+            model.perform()
+            await settle(model)
+        }
+        XCTAssertEqual(vault.createCallCount, 2)
+        let target = try XCTUnwrap(vault.populatedItems.first { $0.name == "B" })
+        XCTAssertEqual(vault.populatedItems.first { $0.name == "A" }?.itemMetadata.relatedIDs, [target.id])
+    }
+
+    func testAuditURLLess() async throws {
+        func item(_ id: String, _ password: String) -> VaultItem {
+            let content = ItemContent.login(LoginContent(username: "user", password: password, uris: [], totp: nil, notes: nil, customFields: []))
+            return VaultItem(id: id, name: "Site", isFavorite: false, isDeleted: false, creationDate: .distantPast, revisionDate: .distantPast, content: content)
+        }
+        let vault = MockVaultRepository()
+        let batch = CredentialImportBatch(drafts: [DraftVaultItem(item("a", "first"))], pending: [])
+        let p = try await CredentialImportReview.preview(batch, vault: vault, generation: vault.sessionGeneration)
+        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: p.entries),
+            exporter: ExportFailureFixture(), create: CreateVaultItemUseCaseImpl(repository: vault))
+        model.receive(token: UUID())
+        await settle(model)
+        vault.populate(items: [item("b", "second")], folders: [], organizations: [], collections: [], syncedAt: Date())
+        let revised = try await CredentialImportReview.preview(batch, vault: vault, generation: vault.sessionGeneration)
+        XCTAssertEqual(revised.entries.first?.isDuplicate, true)
+        model.perform()
+        await settle(model)
+        XCTAssertEqual(vault.createCallCount, 0)
+    }
     func testEmptyExportReviewNamesEverySkippedKind() {
         XCTAssertEqual(CredentialExchangeViewModel.exportSummary(items: []),
             "Exports: 0 logins, 0 cards, 0 secure notes, 0 identities, 0 SSH keys and 0 passkeys. Skips: 0 attachments. Anything that cannot be converted is listed after the export.")
@@ -68,6 +298,118 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         model.sheetClosed()
         XCTAssertNil(model.preview)
         XCTAssertEqual(model.completion?.summary, "Imported 1 new.")
+    }
+
+    func testPeerClaimDuringRefreshStopsBeforeWritingAndReleasesClaim() async {
+        let peer = ImportPeerFixture()
+        let create = NetworkCreateFixture([])
+        let received = draft("First")
+        let model = CredentialExchangeViewModel(vault: MockVaultRepository(),
+            importer: PreviewFixture(entries: [.init(draft: received, isDuplicate: false)]),
+            exporter: ExportFailureFixture(), create: create)
+        model.importCoordination = peer
+        model.refreshForImport = { peer.peerImporting = true }
+        model.receive(token: UUID())
+        await settle(model)
+        model.perform()
+        await settle(model)
+        XCTAssertNil(peer.token)
+        XCTAssertTrue(create.attempts.isEmpty)
+        XCTAssertEqual(model.selection, [received.id])
+        XCTAssertEqual(model.errorMessage, CredentialExchangeError.peerImport.localizedDescription)
+        peer.peerImporting = false
+        model.refreshForImport = nil
+        model.perform()
+        await settle(model)
+        XCTAssertEqual(create.attempts, [received.id])
+        XCTAssertNil(peer.token)
+    }
+
+    func testPeerArrivingMidRunLeavesUnstartedItemsSelected() async {
+        let peer = ImportPeerFixture()
+        let create = NetworkCreateFixture([])
+        create.didSave = { peer.peerImporting = true }
+        let received = [draft("First"), draft("Second")]
+        let model = CredentialExchangeViewModel(vault: MockVaultRepository(),
+            importer: PreviewFixture(entries: received.map { .init(draft: $0, isDuplicate: false) }),
+            exporter: ExportFailureFixture(), create: create)
+        model.importCoordination = peer
+        model.receive(token: UUID())
+        await settle(model)
+        model.perform()
+        await settle(model)
+        XCTAssertEqual(create.attempts, [received[0].id])
+        XCTAssertEqual(model.selection, [received[1].id])
+        XCTAssertTrue(model.message?.contains("another device") == true || model.message?.contains("Another device") == true)
+        XCTAssertNil(peer.token)
+    }
+
+    func testAnotherDeviceCreatedTheItemAfterReview() async {
+        let vault = MockVaultRepository()
+        let received = draft("Shared")
+        let model = CredentialExchangeViewModel(vault: vault,
+            importer: PreviewFixture(entries: [.init(draft: received, isDuplicate: false)]),
+            exporter: ExportFailureFixture(), create: CreateVaultItemUseCaseImpl(repository: vault))
+        model.receive(token: UUID())
+        await settle(model)
+        vault.populate(items: [VaultItem(draft("Shared"))], folders: [], organizations: [], collections: [], syncedAt: Date())
+        model.perform()
+        await settle(model)
+        XCTAssertEqual(vault.createCallCount, 0)
+        XCTAssertTrue(model.selection.isEmpty)
+        XCTAssertNotNil(model.errorMessage)
+    }
+
+    func testRetryOnlyWhenConnectionWasNeverEstablished() async {
+        let received = draft("First")
+        let create = NetworkCreateFixture([.cannotConnectToHost, .notConnectedToInternet])
+        let model = CredentialExchangeViewModel(vault: MockVaultRepository(),
+            importer: PreviewFixture(entries: [.init(draft: received, isDuplicate: false)]),
+            exporter: ExportFailureFixture(), create: create)
+        model.receive(token: UUID())
+        await settle(model)
+        model.perform()
+        await settle(model, timeout: 6)
+        XCTAssertEqual(create.attempts, [received.id, received.id, received.id])
+        XCTAssertFalse(model.isPresented)
+    }
+
+    func testOfflineRetryExhaustionLeavesRemainingItemsForResume() async {
+        let received = [draft("First"), draft("Second")]
+        let create = NetworkCreateFixture(Array(repeating: .notConnectedToInternet, count: 3))
+        let model = CredentialExchangeViewModel(vault: MockVaultRepository(),
+            importer: PreviewFixture(entries: received.map { .init(draft: $0, isDuplicate: false) }),
+            exporter: ExportFailureFixture(), create: create)
+        model.receive(token: UUID())
+        await settle(model)
+        model.perform()
+        await settle(model, timeout: 6)
+        XCTAssertEqual(create.attempts, Array(repeating: received[0].id, count: 3))
+        XCTAssertEqual(model.selection, Set(received.map(\.id)))
+        model.returnToReview()
+        model.perform()
+        await settle(model)
+        XCTAssertEqual(Array(create.attempts.suffix(2)), received.map(\.id))
+    }
+
+    func testLostResponsePausesAndResumesOnlyUntouchedItems() async {
+        let received = [draft("Maybe saved"), draft("Next")]
+        let create = NetworkCreateFixture([.networkConnectionLost])
+        let model = CredentialExchangeViewModel(vault: MockVaultRepository(),
+            importer: PreviewFixture(entries: received.map { .init(draft: $0, isDuplicate: false) }),
+            exporter: ExportFailureFixture(), create: create)
+        model.receive(token: UUID())
+        await settle(model)
+        model.perform()
+        await settle(model)
+        XCTAssertEqual(create.attempts, [received[0].id])
+        XCTAssertEqual(model.selection, [received[1].id])
+        model.returnToReview()
+        model.perform()
+        await settle(model)
+        XCTAssertEqual(create.attempts, received.map(\.id))
+        XCTAssertTrue(model.isPresented, "The uncertain write still needs review")
+        XCTAssertEqual(model.preview?.entries.map(\.id), [received[0].id])
     }
 
     func testPartialFailureRetainsOnlyUncreatedItemsForRetry() async {
@@ -461,6 +803,30 @@ final class CredentialExchangeViewModelTests: XCTestCase {
         XCTAssertEqual(vault.permanentDeleteCallCount, 1)
         XCTAssertEqual(vault.populatedItems.first { $0.id == "a" }?.itemMetadata.relatedIDs, ["b"])
         XCTAssertFalse(model.isPresented, "Nothing is left to look at")
+    }
+
+    func testIncompleteSharedReplacementNeverDeletesOriginalOnResume() async throws {
+        let vault = MockVaultRepository()
+        vault.storesCreations = true
+        vault.populate(items: [login("mine", password: "old")], folders: [], organizations: [], collections: [], syncedAt: Date())
+        var entries = ["a", "b"].map { id in
+            var entry = CredentialImportEntry(draft: DraftVaultItem(login(id, password: id)), isDuplicate: true)
+            entry.overwriteTargets = [.init(itemID: "mine", name: "Site")]
+            return entry
+        }
+        entries[0].origin.attachments = [.init(id: "f", fileName: "file", size: 1) { Data([1]) }]
+        let model = CredentialExchangeViewModel(vault: vault, importer: PreviewFixture(entries: entries),
+            exporter: ExportFailureFixture(), create: PartialCreateFixture())
+        model.receive(token: UUID())
+        await settle(model)
+        model.resolveDuplicates(.replace)
+        model.perform()
+        model.confirmOverwrite()
+        await settle(model)
+        let remaining = try XCTUnwrap(model.preview?.entries.first)
+        XCTAssertEqual(remaining.id, "b")
+        XCTAssertFalse(model.options(for: remaining).contains(.replace(itemID: "mine")))
+        XCTAssertEqual(vault.deleteCallCount, 0)
     }
 
     func testSharedItemsAreNeverOfferedForReplacement() async throws {
@@ -986,7 +1352,12 @@ private actor HistoryFixture: CredentialTransferHistoryStore {
     var stored: [CredentialTransferRecord]
     var lastScope: String?
     init(_ stored: [CredentialTransferRecord] = []) { self.stored = stored }
-    func records(scope: String) async throws -> [CredentialTransferRecord] { stored }
+    private var duringRead: (@MainActor @Sendable () -> Void)?
+    func onRead(_ block: @escaping @MainActor @Sendable () -> Void) { duringRead = block }
+    func records(scope: String) async throws -> [CredentialTransferRecord] {
+        await duringRead?()
+        return stored
+    }
     func append(_ record: CredentialTransferRecord, scope: String) async throws { stored.append(record); lastScope = scope }
     func clear(scope: String) async throws { stored = [] }
 }
@@ -1054,6 +1425,28 @@ private struct PreviewFixture: ImportCredentialsUseCase {
 private struct ExportFailureFixture: ExportCredentialsUseCase {
     func execute(itemIDs: Set<String>, repromptVerified: Bool) async throws -> CredentialExportSummary {
         throw CredentialExchangeError.unavailable
+    }
+}
+
+@MainActor
+private final class ImportPeerFixture: ImportCoordination {
+    var token: UUID?
+    var peerImporting = false
+    func beginImport(_ token: UUID) async throws { self.token = token }
+    func endImport(_ token: UUID) { if self.token == token { self.token = nil } }
+}
+
+@MainActor
+private final class NetworkCreateFixture: CreateVaultItemUseCase {
+    var attempts: [String] = []
+    var didSave: (() -> Void)?
+    var errors: [URLError.Code]
+    init(_ errors: [URLError.Code]) { self.errors = errors }
+    func execute(draft: DraftVaultItem) async throws -> VaultItem {
+        attempts.append(draft.id)
+        if !errors.isEmpty { throw URLError(errors.removeFirst()) }
+        didSave?()
+        return VaultItem(draft)
     }
 }
 

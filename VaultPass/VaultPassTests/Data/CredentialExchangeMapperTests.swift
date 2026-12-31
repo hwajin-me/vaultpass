@@ -267,6 +267,107 @@ final class CredentialExchangeMapperTests: XCTestCase {
         XCTAssertNotEqual(CredentialImportIdentity.keys(urls: ["example.com"], username: "Alice"), CredentialImportIdentity.keys(urls: ["example.com"], username: "alice"))
         XCTAssertTrue(CredentialImportIdentity.keys(urls: [], username: "alice").isEmpty)
     }
+    func testStationNameAloneDoesNotInventSSID() throws {
+        let source = item([.wifi(.init(ssid: nil, networkSecurityType: field("WPA2"), passphrase: field("pw"), hidden: nil)),
+                           .customFields(.init(id: nil, label: "Router", fields: [
+                            field("Lab", "base station name"), field("", "server / IP address"), field("abc", "AirPort ID")
+                           ]))])
+        let draft = try XCTUnwrap(CredentialExchangeMapper.importAccount(account([source])).drafts.first)
+        let fields = VaultItem(draft).metadataFields
+        XCTAssertNil(WiFiNetwork(template: .router, fields: fields))
+        XCTAssertNil(ItemTemplate.router.value("ssid", in: fields))
+        XCTAssertEqual(ItemTemplate.router.value("baseStation", in: fields), "Lab")
+        XCTAssertFalse(fields.contains { $0.name == "server / IP address" })
+        let index = try XCTUnwrap(CustomFieldSections.storageIndex(in: fields))
+        let layout = try CustomFieldSections.decode(try XCTUnwrap(fields[index].value))
+        XCTAssertEqual(layout.sections.first?.name, "Router")
+        XCTAssertTrue(layout.sections.first?.fields.contains { $0.name == "AirPort ID" } == true)
+    }
+
+    func testNamedGroupSurvivesWhenLabelMatchesField() throws {
+        let source = item([.customFields(.init(id: nil, label: "API", fields: [field("value", "API")]))])
+        let draft = try XCTUnwrap(CredentialExchangeMapper.importAccount(account([source])).drafts.first)
+        let fields = VaultItem(draft).metadataFields
+        XCTAssertNotNil(CustomFieldSections.storageIndex(in: fields))
+    }
+
+    func testLicenseWithFlattenedLabelsKeepsSectionExtrasAndType() throws {
+        let source = item([.customFields(.init(id: nil, label: nil, fields: [
+            field("key", "Software License · license key"),
+            field("Alice", "Software License · registered name"),
+            field("abc", "Support · Agent")
+        ]))])
+        let batch = try CredentialExchangeMapper.importAccount(account([source]))
+        let saved = VaultItem(try XCTUnwrap(batch.drafts.first))
+        XCTAssertEqual(saved.template, .softwareLicense)
+        XCTAssertEqual(ItemTemplate.softwareLicense.value("licensedTo", in: saved.metadataFields), "Alice")
+        XCTAssertTrue(saved.metadataFields.contains { $0.type == .hidden && $0.value == "key" })
+        let layout = CustomFieldSections.layout(saved.metadataFields, displayFallback: false)
+        let index = try XCTUnwrap(saved.metadataFields.firstIndex { $0.value == "abc" })
+        let section = try XCTUnwrap(layout.member[index])
+        XCTAssertEqual(layout.names[section], "Support")
+    }
+
+    func testMixedKoreanLicenseAndLoginKeepDistinctFields() throws {
+        let source = item([.basicAuthentication(.init(userName: field("alice"), password: field(" "))),
+                           .customFields(.init(id: nil, label: "소프트웨어 라이선스", fields: [
+                              field(" ab ", "라이선스 키"), field("1", "버전")]))])
+        let drafts = try CredentialExchangeMapper.importAccount(account([source])).drafts
+        XCTAssertEqual(drafts.count, 2)
+        guard case .login(let login) = drafts.first?.content else { return XCTFail() }
+        XCTAssertNil(login.password)
+        XCTAssertFalse(login.customFields.contains { $0.value == " ab " })
+        let license = VaultItem(try XCTUnwrap(drafts.last))
+        XCTAssertEqual(license.template, .softwareLicense)
+        XCTAssertEqual(ItemTemplate.softwareLicense.value("key", in: license.metadataFields), " ab ")
+    }
+
+    func testLicenseAndFederatedLoginMapping() throws {
+        var provider = item([.basicAuthentication(.init(userName: field("alice"), password: field("pw")))],
+                            urls: [URL(string: "https://accounts.google.com")!])
+        provider.id = Data([9])
+        let source = item([.customFields(.init(id: nil, label: nil, fields: [field("google", "sign in with"), field("  ", "empty")]))])
+        let batch = try CredentialExchangeMapper.importAccount(account([source, provider]))
+        let draft = try XCTUnwrap(batch.drafts.first)
+        guard case .login(let login) = draft.content else { return XCTFail("Expected federated login") }
+        XCTAssertFalse(login.customFields.contains { $0.name == "empty" })
+        let target = try XCTUnwrap(batch.origins[draft.id]?.signInSourceID)
+        XCTAssertEqual(target, batch.origins[batch.drafts[1].id]?.sourceItemID)
+        let license = item([.customFields(.init(id: nil, label: nil, fields: [field(" abc ", "license key"), field("1", "version")]))])
+        let mapped = VaultItem(try XCTUnwrap(CredentialExchangeMapper.importAccount(account([license])).drafts.first))
+        XCTAssertEqual(mapped.template, .softwareLicense)
+        XCTAssertEqual(ItemTemplate.softwareLicense.value("key", in: mapped.metadataFields), " abc ")
+    }
+
+    func testFlattenedSectionPathsAndAmbiguousSignIn() throws {
+        let site = item([.customFields(.init(id: nil, label: nil, fields: [
+            field("google", "sign in with · Sign-in provider"), field(" abc ", "API · Token"),
+            field("  ", "API · Empty")
+        ]))])
+        func google(_ id: UInt8) -> ASImportableItem {
+            var login = item([.basicAuthentication(.init(userName: field("user\(id)"), password: field("pw")))],
+                             urls: [URL(string: "https://accounts.google.com")!])
+            login.id = Data([id])
+            return login
+        }
+        let batch = try CredentialExchangeMapper.importAccount(account([site, google(3), google(4)]))
+        let draft = try XCTUnwrap(batch.drafts.first)
+        guard case .login = draft.content else { return XCTFail("Expected login") }
+        XCTAssertNil(batch.origins[draft.id]?.signInSourceID)
+        let fields = VaultItem(draft).metadataFields
+        let layout = CustomFieldSections.layout(fields, displayFallback: false)
+        let index = try XCTUnwrap(fields.firstIndex { $0.value == " abc " })
+        XCTAssertEqual(layout.names[try XCTUnwrap(layout.member[index])], "API")
+        XCTAssertFalse(fields.contains { $0.name.contains("Empty") })
+    }
+
+    func testExplicitNetworkNameWinsOverStationAndBlankValues() throws {
+        let fields = [CustomField(name: "SSID", value: " ", type: .text, linkedId: nil),
+                      CustomField(name: "Network Name", value: "Guest", type: .text, linkedId: nil)]
+        let router = ItemTemplate.router.serialize(["baseStation": "Gateway", "wifiPassword": "pw"], preserving: fields)
+        XCTAssertEqual(WiFiNetwork(template: .router, fields: router)?.ssid, "Guest")
+    }
+
     func testWiFiImportsAsEditableTemplateAndExportsNatively() throws {
         let credential: ASImportableCredential = .wifi(.init(ssid: field("Guest"), networkSecurityType: field("WPA2"), passphrase: field("secret"), hidden: field("true")))
         let batch = try CredentialExchangeMapper.importAccount(account([item([credential])]))

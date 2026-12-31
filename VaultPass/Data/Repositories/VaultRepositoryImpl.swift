@@ -641,7 +641,7 @@ import Network
 
 /// Only authenticated snapshots can mark items busy. No peer can issue a mutation.
 @MainActor
-final class ItemWorkRelay {
+final class ItemWorkRelay: ImportCoordination {
     nonisolated struct Snapshot: Codable {
         let source: UUID
         let time: Date
@@ -649,6 +649,32 @@ final class ItemWorkRelay {
         let completed: Int
         let total: Int
         let paused: Bool
+        var importing: Bool? = nil
+    }
+
+    // A short-lived advisory claim inside the existing encrypted, account-scoped
+    // relay. No transfer IDs, filenames, credentials or extra cloud keys.
+    private var importToken: UUID?
+    var peerImporting: Bool {
+        enabled && seen.values.contains { $0.importing == true && abs($0.time.timeIntervalSinceNow) <= 60 }
+    }
+
+    func beginImport(_ token: UUID) async throws {
+        guard importToken == nil, !peerImporting else { throw CredentialExchangeError.peerImport }
+        importToken = token
+        guard enabled, key != nil else { return }
+        publish()
+        // Allow one discovery interval. Simultaneous claims both yield instead
+        // of letting the slower device delete or overwrite the faster one's data.
+        try await Task.sleep(for: .milliseconds(2200))
+        guard importToken == token else { throw CancellationError() }
+        guard !peerImporting else { throw CredentialExchangeError.peerImport }
+    }
+
+    func endImport(_ token: UUID) {
+        guard importToken == token else { return }
+        importToken = nil
+        publish()
     }
 
     private static let service = "_vp-work._tcp"
@@ -716,6 +742,7 @@ final class ItemWorkRelay {
     }
 
     func close() {
+        importToken = nil
         removeCloud()
         loop?.cancel()
         browser?.cancel()
@@ -732,11 +759,12 @@ final class ItemWorkRelay {
 
     func publish() {
         guard enabled, let key else { return }
-        let (ids, completed, total, paused) = current()
+        let (ids, completed, queued, paused) = current()
+        let total = importToken == nil ? queued : max(1, queued)
         if total == 0 && latest == nil { return }
         let now = Date()
         if total > 0 && now.timeIntervalSince(lastPublished) < 1 { pending = true; return }
-        let state = Snapshot(source: source, time: now, ids: ids, completed: completed, total: total, paused: paused)
+        let state = Snapshot(source: source, time: now, ids: ids, completed: completed, total: total, paused: paused, importing: importToken != nil)
         guard let data = try? JSONEncoder().encode(state), data.count < 800_000,
               let packet = try? AES.GCM.seal(data, using: key).combined else { return }
         pending = false
@@ -746,7 +774,7 @@ final class ItemWorkRelay {
             // Leave room for settings and history in the shared KVS quota.
             var cloudPacket = packet
             if packet.count > 48_000 {
-                let counts = Snapshot(source: source, time: now, ids: [], completed: completed, total: total, paused: paused)
+                let counts = Snapshot(source: source, time: now, ids: [], completed: completed, total: total, paused: paused, importing: importToken != nil)
                 guard let small = try? JSONEncoder().encode(counts),
                       let sealed = try? AES.GCM.seal(small, using: key).combined else { return }
                 cloudPacket = sealed
@@ -789,7 +817,7 @@ final class ItemWorkRelay {
         }
         if browser == nil { browse(); publish() }
         if !cloudEnabled() { removeCloud() }
-        if pending || (latest != nil && Date().timeIntervalSince(lastPublished) > 15 && current().2 > 0) { publish() }
+        if pending || (latest != nil && Date().timeIntervalSince(lastPublished) > 15 && (importToken != nil || current().2 > 0)) { publish() }
         if cloudEnabled() {
             for (id, value) in NSUbiquitousKeyValueStore.default.dictionaryRepresentation where id.hasPrefix("queue.") && id != cloudKey {
                 if let data = value as? Data { accept(data) }
@@ -837,7 +865,7 @@ final class ItemWorkRelay {
     private func render(sync: Bool) {
         let active = seen.values.filter { $0.total > 0 }
         let ids = active.reduce(into: Set<String>()) { $0.formUnion($1.ids) }
-        let message = active.first.map { "\($0.paused ? "Paused" : "Updating") on another device · \($0.completed) / \($0.total)" }
+        let message = peerImporting ? "Importing on another device" : active.first.map { "\($0.paused ? "Paused" : "Updating") on another device · \($0.completed) / \($0.total)" }
         changed?(ids, message, sync)
     }
 }

@@ -154,44 +154,32 @@ struct ImportCredentialsUseCaseImpl: ImportCredentialsUseCase {
 /// Review step shared by every import route: duplicates, repeated passkeys and merge targets.
 /// Lives in Data because received passkeys are opaque `ImportedPasskeys` handles.
 nonisolated enum CredentialImportReview {
-    /// Marks duplicates against the vault (trash included) and within the batch, drops passkeys
+    /// Marks duplicates against the vault (excluding trash) and within the batch, drops passkeys
     /// whose credential ID the vault already holds (a second copy of one credential confuses
     /// every authenticator), and finds an existing login each passkey-bearing item could join.
-    @MainActor
+    @concurrent
     static func preview(_ batch: CredentialImportBatch, vault: any VaultRepository,
                         generation: UInt64) async throws -> CredentialImportPreview {
-        // Trash and Archive count too: re-importing something just deleted or archived is still a duplicate.
-        let existing = try await vault.itemsIncludingArchived() + vault.items(for: .trash)
+        // Archived items still belong to the vault. Exclude trash from every matching index.
+        let existing = try await vault.itemsIncludingArchived().filter { !$0.isDeleted }
         let collections = try await vault.collections()
         guard generation == (await vault.sessionGeneration) else { throw VaultError.vaultLocked }
+        var existingAccounts = Set<CredentialImportIdentity.Key>()
         var existingIdentities = Set<CredentialImportIdentity.Key>()
         var existingSignatures = Set<CredentialImportIdentity.Signature>()
-        // Two documents can differ only in their files, so those are compared by name too.
-        func files(_ name: String, _ files: [String]) -> [String] { [name] + files.sorted() }
-        func urlLessKey(_ item: VaultItem) -> CredentialImportIdentity.Key? {
-            guard case .login(let login) = item.content, login.uris.isEmpty else { return nil }
-            let trimmed = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard !trimmed.isEmpty else { return nil }
-            return .init(host: "urlless:" + trimmed, username: login.username ?? "")
-        }
-        func identityKeys(_ item: VaultItem) -> Set<CredentialImportIdentity.Key> {
-            var keys = CredentialImportIdentity.keys(item.content)
-            if let fallback = urlLessKey(item) { keys.insert(fallback) }
-            return keys
-        }
-        let existingDocuments = Set(existing.filter { !$0.attachments.isEmpty }.map { files($0.name, $0.attachments.map(\.fileName)) })
+        // Unverified file contents must not suppress an import by filename.
         var activeStoredPasskeys = Set<CredentialImportIdentity.Key>()
         var passkeyHolders: [CredentialImportIdentity.Key: Set<String>] = [:]
         var logins: [CredentialImportIdentity.Key: [VaultItem]] = [:]
         var targets = OverwriteTargets()
         for item in existing {
-            let keys = identityKeys(item)
+            try Task.checkCancellation()
+            let keys = CredentialImportIdentity.duplicateKeys(item)
             existingIdentities.formUnion(keys)
-            if !item.isDeleted {
-                for key in keys where key.host.hasPrefix("passkey:") {
-                    activeStoredPasskeys.insert(key)
-                    passkeyHolders[key, default: []].insert(item.id)
-                }
+            existingAccounts.formUnion(CredentialImportIdentity.comparisonKeys(item.content))
+            for key in keys where key.host.hasPrefix("passkey:") {
+                activeStoredPasskeys.insert(key)
+                passkeyHolders[key, default: []].insert(item.id)
             }
             existingSignatures.insert(CredentialImportIdentity.signature(name: item.name, content: item.content))
             targets.add(item, collections: collections)
@@ -201,19 +189,20 @@ nonisolated enum CredentialImportReview {
                 logins[key, default: []].append(item)
             }
         }
+        var accounts = existingAccounts
         var identities = existingIdentities
         var signatures = existingSignatures
-        var documents = existingDocuments
         var pending = batch.pending
         var origins = batch.origins
         var entries: [CredentialImportEntry] = []
         entries.reserveCapacity(batch.drafts.count)
         for original in batch.drafts {
+            try Task.checkCancellation()
             var draft = original
             var origin = origins[draft.id] ?? CredentialImportOrigin()
             var replacements: [String: DraftVaultItem] = [:]
             let originalItem = VaultItem(original)
-            let originalKeys = identityKeys(originalItem)
+            let originalKeys = CredentialImportIdentity.duplicateKeys(originalItem)
             let originalSignature = CredentialImportIdentity.signature(name: originalItem.name, content: originalItem.content)
             // Only active vault passkeys are stripped: a trashed item's passkey must not block re-import.
             let removed = stripPasskeys(&draft) { activeStoredPasskeys.contains(passkeyKey($0)) }
@@ -230,17 +219,25 @@ nonisolated enum CredentialImportReview {
             }
             origins[draft.id] = origin
             let item = VaultItem(draft)
-            let document = files(originalItem.name, origin.attachments.map(\.fileName))
-            let sameExistingContent = existingSignatures.contains(originalSignature) && (origin.attachments.isEmpty || existingDocuments.contains(document))
-            let matchesExisting = !originalKeys.isDisjoint(with: existingIdentities) || sameExistingContent
-            let sameContent = signatures.contains(originalSignature) && (origin.attachments.isEmpty || documents.contains(document))
-            let duplicate = !originalKeys.isDisjoint(with: identities) || sameContent
-            if !origin.attachments.isEmpty { documents.insert(document) }
+            let comparable = origin.attachments.isEmpty && origin.missingAttachments == 0 && origin.icon == nil
+            let account = CredentialImportIdentity.comparisonKeys(originalItem.content)
+            let similar = !account.isDisjoint(with: accounts) && originalKeys.isDisjoint(with: identities)
+            accounts.formUnion(account)
+            let matchesExisting = !account.isDisjoint(with: existingAccounts) || !originalKeys.isDisjoint(with: existingIdentities) || (comparable && existingSignatures.contains(originalSignature))
+            let duplicate = similar || !originalKeys.isDisjoint(with: identities) || (comparable && signatures.contains(originalSignature))
             signatures.insert(originalSignature)
             identities.formUnion(originalKeys)
             var entry = CredentialImportEntry(draft: draft, isDuplicate: duplicate,
                                               isInBatchDuplicate: duplicate && !matchesExisting, origin: origin)
+            entry.similarAccount = similar
             entry.overwriteTargets = targets.matching(originalItem)
+            if duplicate {
+                let candidate = entry.overwriteTargets.first.flatMap { targets.byID[$0.itemID] }
+                entry.requiresExplicitTarget = similar || entry.overwriteTargets.count != 1 || candidate.map {
+                    !matchesExisting || (originalKeys.isDisjoint(with: CredentialImportIdentity.duplicateKeys($0))
+                        && !(comparable && originalSignature == CredentialImportIdentity.signature(name: $0.name, content: $0.content)))
+                } ?? true
+            }
             entry.replacementDrafts = replacements
             if origin.passkeyCount > 0, case .login(let login) = item.content {
                 let normalizedName = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -274,9 +271,11 @@ nonisolated enum CredentialImportReview {
         /// Left out: items the user may not edit, items whose secrets a collection hides (the user
         /// could not see what they replace), items in the Trash, and partly unreadable ones, whose
         /// unreadable values an update could lose.
+        var byID: [String: VaultItem] = [:]
         mutating func add(_ item: VaultItem, collections: [OrgCollection]) {
             guard !item.isDeleted, item.canEdit(in: collections), item.canViewPassword(in: collections),
                   item.content.updateContext != nil, !item.hasUnreadableFields else { return }
+            byID[item.id] = item
             switch item.content {
             case .login(let login):
                 for key in CredentialImportIdentity.keys(item.content) { logins[key, default: []].append(item) }
@@ -463,5 +462,15 @@ nonisolated enum CredentialExchangeAvailability {
         // iOS has no SecCode API; without the capability the system refuses the request itself.
         return true
         #endif
+    }
+}
+
+extension APIError: ImportTransportFailure {
+    var importFailure: ImportConnection? {
+        switch self {
+        case .decodingFailed, .responseTooLarge, .httpError(500...599, _), .httpError(408, _): .unknown
+        case .httpError(429, _): .refused
+        default: nil
+        }
     }
 }

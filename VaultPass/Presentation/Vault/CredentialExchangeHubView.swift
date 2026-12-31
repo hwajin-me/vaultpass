@@ -101,7 +101,7 @@ struct OnePasswordImportGuideView: View {
             }
             if viewModel.canReadOnePasswordFiles {
                 Section {
-                    Text("In 1Password for Mac, choose File › Export, pick the account and the 1PUX format. Logins, cards, notes, identities, documents, sections and custom fields, verification codes, several website addresses, tags, favourites, archived items and previous passwords are read. Attached files and passkeys are listed but not imported.")
+                    Text("In 1Password for Mac, choose File › Export, pick the account and the 1PUX format. Logins, cards, notes, identities, documents, sections and custom fields, verification codes, several website addresses, tags, favourites, archived items and previous passwords are read. Attached files and custom icons included in the archive are uploaded with the items. Transfer passkeys directly from 1Password on iPhone or iPad.")
                     InlineNotice(message: "The export file is not encrypted. VaultPass reads it in memory and never copies it, but anyone with the file can read every password. Delete it after the import; VaultPass offers to move it to the Trash.", isError: true)
                     Button("Choose .1pux File…") { choosingFile = true }
                         .modifier(FloatingActionStyle(prominent: true))

@@ -143,7 +143,7 @@ final class MobileLifetime: ObservableObject {
             Task { await container.authRepository.refreshAutoFillGrant(expires: nil) }
         case .background:
             beginBackgroundTask()
-            if backgroundTask == .invalid && !root.vaultBrowserVM.isSyncing { timer?.invalidate() }
+            if backgroundTask == .invalid && !root.vaultBrowserVM.isSyncing && !importing { timer?.invalidate() }
             scheduleRefresh()
             if backgroundTask != .invalid { syncIfDue() }
             // Suspended, the app cannot lock on time; AutoFill without verification ends when
@@ -168,6 +168,8 @@ final class MobileLifetime: ObservableObject {
         startTimer()
     }
 
+    private var importing: Bool { container.credentialExchange.progress?.isRunning == true }
+
     private func startTimer() {
         timer?.invalidate()
         let interval = VaultSyncPeriod.mobile(container.settingsSyncViewModel.settings.syncInterval)
@@ -179,7 +181,7 @@ final class MobileLifetime: ObservableObject {
                 // Continued processing can outlive the short auto-lock grant.
                 // Keep enforcing lock deadlines without starting another request.
                 if UIApplication.shared.applicationState == .background && self.backgroundTask == .invalid {
-                    if self.root.vaultBrowserVM.isSyncing { self.startTimer() }
+                    if self.root.vaultBrowserVM.isSyncing || self.importing { self.startTimer() }
                     return
                 }
                 self.syncIfDue()
@@ -210,7 +212,7 @@ final class MobileLifetime: ObservableObject {
     // MARK: - Sync
 
     private func syncIfDue() {
-        guard root.isVaultUnlocked, !lockForDeviceIfNeeded(), !lockIfDue(),
+        guard root.isVaultUnlocked, !lockForDeviceIfNeeded(), !lockIfDue(), !importing,
               UIApplication.shared.isProtectedDataAvailable else { return }
         let interval = VaultSyncPeriod.mobile(container.settingsSyncViewModel.settings.syncInterval)
         guard interval > 0 else { return }
@@ -222,7 +224,7 @@ final class MobileLifetime: ObservableObject {
     }
 
     private func sync() {
-        guard online, syncTask == nil, root.vaultBrowserVM.canSync,
+        guard !importing, online, syncTask == nil, root.vaultBrowserVM.canSync,
               root.isVaultUnlocked, !lockForDeviceIfNeeded(), !lockIfDue(),
               UIApplication.shared.isProtectedDataAvailable else { return }
         lastSyncAttempt = Date()
@@ -276,7 +278,7 @@ final class MobileLifetime: ObservableObject {
 
     // Suspension alone says nothing about whether the user locked the device.
     private func backgroundTimeEnded() {
-        if !root.vaultBrowserVM.isSyncing { timer?.invalidate() }
+        if !root.vaultBrowserVM.isSyncing && !importing { timer?.invalidate() }
         defer { endBackgroundTask() }
         guard root.isVaultUnlocked, !lockForDeviceIfNeeded() else { return }
         _ = lockIfDue()

@@ -2,6 +2,52 @@ import XCTest
 @testable import VaultPass
 
 final class ImportedDetailTests: XCTestCase {
+    func testNetworkSectionBoundariesAndOpenNetworks() throws {
+        func field(_ name: String, _ value: String, _ type: CustomFieldType = .text) -> CustomField {
+            CustomField(name: name, value: value, type: type, linkedId: nil)
+        }
+        var fields = [field("Office · Wi-Fi Password", "wrong", .hidden),
+                      field("Guest · BSSID", "00:00:00:00:00:00"), field("Guest · Hidden SSID", " YES "),
+                      field("Guest · SSID", " 카페; "), field("Guest · Security Question", "pet?")]
+        XCTAssertNil(WiFiNetwork(customFields: fields))
+        fields.append(field("Guest · Wi‑Fi Password", " p; ", .hidden))
+        XCTAssertEqual(WiFiNetwork(customFields: fields)?.payload, #"WIFI:T:WPA;S: 카페\; ;P: p\; ;H:true;;"#)
+        XCTAssertEqual(WiFiNetwork.fieldIndices(in: fields), [3, 5])
+        XCTAssertTrue(DetailLayout.parts(for: .login).contains(.wifi))
+        let split = [field("WiFi Password", "wrong", .hidden), field("SSID", "Guest"), field("WiFi Password", "right", .hidden)]
+        let metadata = CustomFieldSections.references(names: ["A", "B"], member: [0,1,1], fields: split, storage: nil)
+        let stored = split + [field(CustomFieldSections.fieldName, metadata.encoded())]
+        XCTAssertEqual(WiFiNetwork(customFields: stored, itemName: "Note", isSecureNote: true)?.password, "right")
+        let open = [field("SSID", "Guest"), field("security", "Open")]
+        XCTAssertEqual(WiFiNetwork(customFields: open)?.payload, "WIFI:T:nopass;S:Guest;P:;;")
+        let router = ItemTemplate.router.serialize(["ssid": "Home"], preserving: [])
+        XCTAssertNil(WiFiNetwork(template: .router, fields: router))
+        XCTAssertEqual(WiFiNetwork(template: .router, fields: router + [field("WiFi Password", " key ", .hidden)])?.password, " key ")
+    }
+
+    func testImportedContactActions() {
+        XCTAssertEqual(CustomFieldKind.phone.actionURL("tel:+82 (0)10-1234-5678;ext=12")?.absoluteString, "tel:+821012345678")
+        XCTAssertEqual(CustomFieldKind.phone.canonical("tel:+82 (0)10-1234-5678;ext=12"), "+821012345678 ext 12")
+        XCTAssertNil(CustomFieldKind.phone.actionURL("abc"))
+        let email = CustomFieldKind.email.actionURL(" mailto:a%2Btag@example.com ")
+        XCTAssertEqual(email?.absoluteString, "mailto:a+tag@example.com")
+        XCTAssertEqual(email.map(FieldLinkKind.init), .email)
+        for bad in ["a@b?subject=test", "a..b@example.org", "a@@b.com", "a@b,c@example.org", "mailto:a%0Ab@example.org"] {
+            XCTAssertNil(CustomFieldKind.email.actionURL(bad))
+        }
+        XCTAssertNil(LoginLink.webURL("tel:1234"))
+        XCTAssertEqual(CustomFieldKind.url.actionURL("tel:1234")?.absoluteString, "tel:1234")
+        XCTAssertEqual(CustomFieldKind.url.actionURL("mailto:me@example.org")?.scheme, "mailto")
+        for bad in ["http:9090", "example.org:99999", "https://example.org:99999", "file:///tmp/file", "myapp://login", "a@example.org", "http://", "https://user@example.org"] {
+            XCTAssertNil(CustomFieldKind.url.actionURL(bad))
+        }
+        XCTAssertEqual(CredentialImportIdentity.keys(urls: ["example.org/?next=https://example.net"], username: "user"),
+                       CredentialImportIdentity.keys(urls: ["https://example.org"], username: "user"))
+        for address in ["example.org:8443/path", "example.org/a:b", "example.org/?next=https://example.net/a%20b"] {
+            XCTAssertEqual(CustomFieldKind.url.actionURL(address)?.absoluteString, "https://" + address)
+        }
+    }
+
     func testImportedIconNames() {
         for name in ["vaultpass-icon.png", "prizm-icon.png"] {
             XCTAssertTrue(attachment(name).isItemIcon, name)

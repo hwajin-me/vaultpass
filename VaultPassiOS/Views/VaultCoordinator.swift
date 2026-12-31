@@ -225,8 +225,7 @@ final class VaultCoordinator {
         }
         switch action {
         case .openWebsite:
-            if case .login(let login) = item.content, let uri = login.uris.first?.uri, let url = URL(string: uri),
-               ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+            if case .login(let login) = item.content, let uri = login.uris.first?.uri, let url = LoginLink.webURL(uri) {
                 UIApplication.shared.open(url)
                 vault.recordUse(item.id)
             }

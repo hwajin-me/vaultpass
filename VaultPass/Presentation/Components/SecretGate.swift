@@ -47,10 +47,11 @@ extension EnvironmentValues {
 
 /// What a field's link opens, for its symbol, title and VoiceOver hint.
 nonisolated enum FieldLinkKind: Equatable {
-    case phone, maps, web
+    case phone, email, maps, web
 
     init(_ url: URL) {
         if url.scheme?.lowercased() == "tel" { self = .phone }
+        else if url.scheme?.lowercased() == "mailto" { self = .email }
         else if url.host?.lowercased() == "maps.apple.com" || url.scheme?.lowercased() == "maps" { self = .maps }
         else { self = .web }
     }
@@ -58,6 +59,7 @@ nonisolated enum FieldLinkKind: Equatable {
     var symbol: String {
         switch self {
         case .phone: "phone"
+        case .email: "envelope"
         case .maps: "map"
         case .web: "safari"
         }
@@ -66,6 +68,7 @@ nonisolated enum FieldLinkKind: Equatable {
     var menuTitle: String {
         switch self {
         case .phone: "Call"
+        case .email: "Send Email"
         case .maps: "Open in Maps"
         case .web: "Open in Browser"
         }
@@ -74,6 +77,7 @@ nonisolated enum FieldLinkKind: Equatable {
     var hint: String {
         switch self {
         case .phone: "Opens your phone app"
+        case .email: "Opens your email app"
         case .maps: "Opens the address in Maps"
         case .web: "Opens in browser"
         }

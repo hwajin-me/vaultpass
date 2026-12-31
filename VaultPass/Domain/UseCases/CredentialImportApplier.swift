@@ -44,6 +44,8 @@ nonisolated struct CredentialImportOptions: Equatable, Sendable {
     /// Names of the fields that hold links between items (Settings › Custom Fields).
     var fieldConfiguration = FieldIntegrationSettings()
     /// VaultPass IDs of source items imported before this run, by source item ID.
+    var pendingRevisions: [String: Date] = [:]
+    var pendingLinks: [String: CredentialImportOrigin] = [:]
     var knownItems: [String: String] = [:]
     /// Fields to write per entry ID, for `update` and `overwrite`. An entry without a choice gets
     /// `CredentialImportMerge.defaults`.
@@ -65,6 +67,10 @@ nonisolated struct CredentialImportResult: Equatable, Sendable {
     var replacedInTrash: [String] = []
     /// The user stopped the run; entries not reached stay in the review.
     var wasStopped = false
+    var networkPaused = false
+    var unfinished: [String: CredentialImportEntry.Continuation] = [:]
+    var resumed: [String] = []
+    var uncertain = Set<String>()
     var passkeysAdded: [String] = []
     var failed: [String] = []
     /// Updates not made because the VaultPass item changed after the review; they need a new look.
@@ -84,6 +90,7 @@ nonisolated struct CredentialImportResult: Equatable, Sendable {
     /// Archived source items left unarchived, because the server has no Archive or refused.
     var notArchived = 0
     /// VaultPass IDs by source item ID, for links made by a later run of the same import.
+    var pendingLinks: [String: CredentialImportOrigin] = [:]
     var itemIDs: [String: String] = [:]
     var marks: [CredentialTransferRecord.Mark] = []
 
@@ -92,17 +99,18 @@ nonisolated struct CredentialImportResult: Equatable, Sendable {
         let fileName: String
         let reason: String
     }
-    var appliedEntryIDs: Set<String> { Set(created + updated + overwritten + replaced + passkeysAdded) }
-    var appliedCount: Int { created.count + updated.count + overwritten.count + replaced.count + passkeysAdded.count }
+    var appliedEntryIDs: Set<String> { Set(created + updated + overwritten + replaced + passkeysAdded + resumed) }
+    var appliedCount: Int { created.count + updated.count + overwritten.count + replaced.count + passkeysAdded.count + resumed.count }
 
     /// Something the user should see before the import closes by itself.
     var needsAttention: Bool {
-        wasStopped || !failed.isEmpty || !changedDuringReview.isEmpty || !attachmentFailures.isEmpty
-            || passkeysNotAdded > 0 || linksFailed > 0 || !replacedKept.isEmpty || !replacedInTrash.isEmpty
+        wasStopped || networkPaused || !failed.isEmpty || !changedDuringReview.isEmpty || !attachmentFailures.isEmpty
+            || passkeysNotAdded > 0 || linksFailed > 0 || linksNotMade > 0 || notArchived > 0 || !replacedKept.isEmpty || !replacedInTrash.isEmpty
     }
 
     var summary: String {
         var parts = ["Imported \(created.count) new"]
+        if !resumed.isEmpty { parts.append("resumed \(resumed.count) saved items") }
         if !updated.isEmpty { parts.append("updated \(updated.count) received before") }
         if !overwritten.isEmpty { parts.append("overwrote \(overwritten.count) existing") }
         if !replaced.isEmpty { parts.append("replaced \(replaced.count) existing") }
@@ -126,7 +134,10 @@ nonisolated struct CredentialImportResult: Equatable, Sendable {
         if !changedDuringReview.isEmpty {
             text += " \(changedDuringReview.count) items changed in VaultPass after the review and were not overwritten; review them again."
         }
-        if !failed.isEmpty { text += " \(failed.count) failed; failed items remain selected for retry." }
+        if networkPaused {
+            text += " Connection interrupted. Return to review to resume the remaining items."
+            if !uncertain.isEmpty { text += " A save could not be confirmed. Check the vault before importing it again." }
+        } else if !failed.isEmpty { text += " \(failed.count) failed; failed items remain selected for retry." }
         return text
     }
 
@@ -150,6 +161,7 @@ final class CredentialImportApplier {
     private let merger: (any CredentialImportPasskeyMerging)?
     private let uploader: (any UploadAttachmentUseCase)?
     /// Checks a received picture and turns it into VaultPass's icon format.
+    private let downloader: (any DownloadAttachmentUseCase)?
     private let processIcon: (@Sendable (Data) async throws -> Data)?
     /// Deletes an uploaded picture (item ID, attachment ID) that no icon field came to name.
     private let discardIcon: ((String, String) async throws -> Void)?
@@ -171,6 +183,7 @@ final class CredentialImportApplier {
 
     init(vault: any VaultRepository, create: any CreateVaultItemUseCase,
          merger: (any CredentialImportPasskeyMerging)?, uploader: (any UploadAttachmentUseCase)? = nil,
+         downloader: (any DownloadAttachmentUseCase)? = nil,
          processIcon: (@Sendable (Data) async throws -> Data)? = nil,
          discardIcon: ((String, String) async throws -> Void)? = nil,
          folders: [Folder]) {
@@ -178,6 +191,7 @@ final class CredentialImportApplier {
         self.create = create
         self.merger = merger
         self.uploader = uploader
+        self.downloader = downloader
         self.processIcon = processIcon
         self.discardIcon = discardIcon
         for folder in folders where folderIDs[folder.name.lowercased()] == nil {
@@ -196,13 +210,15 @@ final class CredentialImportApplier {
         if replaces, let refusal = PolicyEvaluator.creationRefusal(organizationId: nil, policies: try await vault.effectivePolicies()) {
             throw VaultError.policyForbids(refusal)
         }
-        if work.contains(where: { $0.action == .create }),
+        if work.contains(where: { $0.action == .create && $0.entry.continuation == nil }),
            let refusal = PolicyEvaluator.creationRefusal(organizationId: options.organizationID,
                                                          policies: try await vault.effectivePolicies()) {
             throw VaultError.policyForbids(refusal)
         }
         result.itemIDs = options.knownItems
-        var pendingLinks: [(itemID: String, origin: CredentialImportOrigin)] = []
+        result.pendingLinks = options.pendingLinks
+        var linkEntries: [String: (id: String, task: CredentialImportEntry.Continuation)] = [:]
+        var pendingLinks = options.pendingLinks.sorted { $0.key < $1.key }.map { (itemID: $0.key, origin: $0.value) }
         // Defer removing each replaced item until every entry targeting it has finished cleanly.
         struct PendingRemoval {
             let old: VaultItem
@@ -211,6 +227,8 @@ final class CredentialImportApplier {
             var entryIDs: [String]
             var waitingForLinks: Set<String> = []
         }
+        // Count only successful creates as completed. A failed first sibling has
+        // no PendingRemoval yet and must still block deletion by later siblings.
         var remainingReplacements: [String: Int] = [:]
         for (_, action) in work {
             if case .replace(let itemID) = action { remainingReplacements[itemID, default: 0] += 1 }
@@ -220,12 +238,36 @@ final class CredentialImportApplier {
         var entryRemovalTarget: [String: String] = [:]
         for (entry, action) in work {
             try await checkSession(generation)
+            if result.networkPaused { break }
             if shouldStop() { result.wasStopped = true; break }
             progress(.started(entryID: entry.id))
             let problems = problemCount
             var activeReplaceTarget: String?
             if case .replace(let targetID) = action { activeReplaceTarget = targetID }
             do {
+                if let task = entry.continuation {
+                    let stored: VaultItem
+                    do { stored = try await vault.itemDetail(id: task.itemID) }
+                    catch VaultError.itemNotFound { throw VaultError.revisionConflict }
+                    let collections = try await vault.collections()
+                    try await checkSession(generation)
+                    guard !stored.isDeleted, !stored.hasUnreadableFields, stored.canEdit(in: collections),
+                          stored.canViewPassword(in: collections), task.reprompt == stored.reprompt,
+                          stored.organizationId == task.organizationID, Set(stored.collectionIds) == task.collections,
+                          task.existingFiles.isSubset(of: Set(stored.attachments.map(\.id))),
+                          task.body == CredentialImportIdentity.signature(name: stored.name, content: stored.content)
+                    else { throw VaultError.revisionConflict }
+                    // A later server revision can be the lost upload response. Compare files,
+                    // but never adopt that revision as a known copy of the source.
+                    let source = stored.revisionDate == task.revision ? task.sourceKey : nil
+                    result.marks.append(.init(itemID: stored.id, revision: stored.revisionDate, sourceKey: source))
+                    if result.pendingLinks[stored.id] != nil { linkEntries[stored.id] = (entry.id, task) }
+                    result.resumed.append(entry.id)
+                    try await finishSaved(entry, item: stored, task: task, options: options, generation: generation)
+                    progress(.finished(entryID: entry.id, problemCount == problems ? .done : .doneWithProblems))
+                    if result.networkPaused { break }
+                    continue
+                }
                 var item: VaultItem
                 var replaced: VaultItem?
                 var replacementDraftUsed: DraftVaultItem?
@@ -234,7 +276,8 @@ final class CredentialImportApplier {
                 var isRecorded = false
                 switch action {
                 case .create:
-                    item = try await create.execute(draft: try await prepared(entry, options: options))
+                    let draft = try await prepared(entry, options: options)
+                    item = try await createWithRetry(draft, generation: generation, shouldStop: shouldStop)
                     result.created.append(entry.id)
                 case .update(let itemID), .overwrite(let itemID):
                     let existing = try await vault.itemDetail(id: itemID)
@@ -303,17 +346,23 @@ final class CredentialImportApplier {
                         if !alreadyPreserved.isEmpty {
                             if let merger {
                                 received = merger.draft(received, excludingPasskeys: alreadyPreserved)
-                            } else if case .login(let login) = received.content, !login.passkeys.isEmpty,
-                                      login.passkeys.compactMap({ pk in
-                                          pk.credentialId.map { PasskeyIdentity(rpId: pk.rpId ?? "", credentialId: $0) }
-                                      }).allSatisfy(alreadyPreserved.contains) {
-                                received = entry.draft
+                            } else if case .login(let login) = received.content {
+                                let ids = Set(login.passkeys.compactMap(PasskeyIdentity.init))
+                                if !ids.isDisjoint(with: alreadyPreserved) {
+                                    guard ids.isSubset(of: alreadyPreserved), ids.count == login.passkeys.count else {
+                                        throw CredentialExchangeError.unavailable
+                                    }
+                                    received = entry.draft
+                                }
+                            }
+                            if case .login(let login) = received.content,
+                               !alreadyPreserved.isDisjoint(with: login.passkeys.compactMap(PasskeyIdentity.init)) {
+                                throw CredentialExchangeError.unavailable
                             }
                         }
                     } else {
                         let existing = try await vault.itemDetail(id: itemID)
                         guard isAsReviewed(existing, entry: entry, action: action), existing.canBeReplacedByImport else {
-                            remainingReplacements[itemID, default: 1] -= 1
                             pendingRemovals[itemID]?.isWhole = false
                             result.changedDuringReview.append(entry.id)
                             progress(.finished(entryID: entry.id, .needsReview))
@@ -323,8 +372,8 @@ final class CredentialImportApplier {
                         replaced = existing
                     }
                     replacementDraftUsed = received
-                    item = try await create.execute(draft: Self.arranged(entry, draft: received, options: options, replacing: place,
-                                                                         folderID: place.folderId))
+                    let draft = Self.arranged(entry, draft: received, options: options, replacing: place, folderID: place.folderId)
+                    item = try await createWithRetry(draft, generation: generation, shouldStop: shouldStop)
                     result.replaced.append(entry.id)
                     remainingReplacements[itemID, default: 1] -= 1
                     if case .login(let savedLogin) = item.content {
@@ -359,21 +408,35 @@ final class CredentialImportApplier {
                     }
                 } else {
                     if links, entry.origin.signInSourceID != nil || !entry.origin.relatedSourceIDs.isEmpty {
-                        pendingLinks.append((item.id, entry.origin))
+                        // Retain only IDs, never attachment loaders or the decrypted archive.
+                        let request = CredentialImportOrigin(signInSourceID: entry.origin.signInSourceID,
+                                                             relatedSourceIDs: entry.origin.relatedSourceIDs)
+                        result.pendingLinks[item.id] = request
+                        pendingLinks.append((item.id, request))
                     }
-                    if files { try await upload(entry.origin.attachments, to: item, generation: generation) }
-                    if icon, let picture = entry.origin.icon {
-                        try await setIcon(picture, on: item, configuration: options.fieldConfiguration, generation: generation)
+                    if entry.origin.missingAttachments > 0 {
+                        result.attachmentFailures.append(.init(itemName: item.name, fileName: "Source export",
+                            reason: "\(entry.origin.missingAttachments) file(s) unavailable in the export."))
                     }
                     let archives = switch action {
                     case .create: entry.origin.isArchived
                     case .replace(let id): entry.origin.isArchived || (replaced ?? replacedItems[id])?.isArchived == true
                     case .update, .overwrite, .addPasskeys: false
                     }
-                    if archives { try await archive(item.id, generation: generation) }
+                    if result.pendingLinks[item.id] != nil || (files && !entry.origin.attachments.isEmpty)
+                        || (icon && entry.origin.icon != nil) || archives {
+                        let task = CredentialImportEntry.Continuation(itemID: item.id,
+                            revision: item.revisionDate, existingFiles: Set(item.attachments.map(\.id)),
+                            body: CredentialImportIdentity.signature(name: item.name, content: item.content),
+                            organizationID: item.organizationId, collections: Set(item.collectionIds), reprompt: item.reprompt,
+                            files: files && !entry.origin.attachments.isEmpty,
+                            icon: icon && entry.origin.icon != nil, archive: archives, sourceKey: isCopy ? entry.origin.sourceKey : nil)
+                        if result.pendingLinks[item.id] != nil { linkEntries[item.id] = (entry.id, task) }
+                        try await finishSaved(entry, item: item, task: task, options: options, generation: generation)
+                    }
                 }
                 if let targetID = activeReplaceTarget {
-                    let isWhole = result.attachmentFailures.count == problems.files
+                    let isWhole = result.unfinished[entry.id] == nil && result.attachmentFailures.count == problems.files && result.notArchived == problems.archive
                         && Self.holdsPasskeys(item, of: replacementDraftUsed ?? entry.draft)
                     if let replaced {
                         result.replacedKept.append(replaced.name)
@@ -413,24 +476,52 @@ final class CredentialImportApplier {
                         progress(.finished(entryID: entry.id, .doneWithProblems))
                     }
                 } else {
-                    if let targetID = activeReplaceTarget { remainingReplacements[targetID, default: 1] -= 1 }
+                    if case VaultError.revisionConflict = error {
+                        if let task = entry.continuation {
+                            result.pendingLinks[task.itemID] = nil
+                            pendingLinks.removeAll { $0.itemID == task.itemID }
+                        }
+                        result.changedDuringReview.append(entry.id)
+                        progress(.finished(entryID: entry.id, .needsReview))
+                        continue
+                    }
                     result.failed.append(entry.id)
-                    progress(.finished(entryID: entry.id, .failed))
+                    let connection = ImportConnection.failure(error)
+                    if connection == .unknown { result.uncertain.insert(entry.id) }
+                    progress(.finished(entryID: entry.id, connection == .unknown ? .needsReview : .failed))
+                    if connection != nil {
+                        result.networkPaused = true
+                        break
+                    }
                 }
             }
+        }
+        if result.networkPaused {
+            // Keep links queued rather than writing against a partially refreshed vault.
+            pendingLinks.removeAll()
         }
         if !pendingLinks.isEmpty { progress(.linking) }
         do {
             for (itemID, origin) in pendingLinks {
+                if result.networkPaused { break }
                 try await checkSession(generation)
-                let isLinked = try await link(itemID, origin: origin, configuration: options.fieldConfiguration, generation: generation)
+                let isLinked = try await link(itemID, origin: origin, configuration: options.fieldConfiguration,
+                                              generation: generation, expectedRevision: options.pendingRevisions[itemID])
+                if isLinked { result.pendingLinks[itemID] = nil }
                 guard let oldID = entryRemovalTarget[itemID], pendingRemovals[oldID] != nil else { continue }
                 pendingRemovals[oldID]?.waitingForLinks.remove(itemID)
                 if !isLinked { pendingRemovals[oldID]?.isWhole = false }
             }
+            if result.networkPaused {
+                for (itemID, saved) in linkEntries where result.pendingLinks[itemID] != nil {
+                    if result.unfinished[saved.id] == nil {
+                        result.unfinished[saved.id] = saved.task
+                    }
+                }
+            }
             for (oldID, removal) in pendingRemovals.sorted(by: { $0.key < $1.key }) {
                 try await checkSession(generation)
-                let canRemove = removal.isWhole && remainingReplacements[oldID, default: 0] == 0 && removal.waitingForLinks.isEmpty
+                let canRemove = !result.networkPaused && !result.wasStopped && removal.isWhole && remainingReplacements[oldID, default: 0] == 0 && removal.waitingForLinks.isEmpty
                 let kept = problemCount.kept
                 try await remove(removal.old, successorID: removal.primarySuccessorID, isWhole: canRemove,
                                  configuration: options.fieldConfiguration, generation: generation)
@@ -450,9 +541,9 @@ final class CredentialImportApplier {
 
     // MARK: - Replacing
 
-    private struct Problems: Equatable { var files = 0, passkeys = 0, kept = 0 }
+    private struct Problems: Equatable { var files = 0, passkeys = 0, archive = 0, kept = 0 }
     private var problemCount: Problems {
-        .init(files: result.attachmentFailures.count, passkeys: result.passkeysNotAdded,
+        .init(files: result.attachmentFailures.count, passkeys: result.passkeysNotAdded, archive: result.notArchived,
               kept: result.replacedKept.count + result.replacedInTrash.count)
     }
 
@@ -494,12 +585,15 @@ final class CredentialImportApplier {
                         generation: UInt64) async throws {
         guard isWhole else { return }
         var isInTrash = false
+        var moved: [(original: VaultItem, revision: Date)] = []
         do {
-            try await moveLinks(from: old.id, to: successorID, configuration: configuration, generation: generation)
             let latest = try await vault.itemDetail(id: old.id)
             let own = relinked[old.id]
-            guard latest.revisionDate == old.revisionDate || own.map({ $0.before == old.revisionDate && $0.after == latest.revisionDate }) == true
+            guard !latest.isDeleted, latest.canBeReplacedByImport,
+                  latest.revisionDate == old.revisionDate || own.map({ $0.before == old.revisionDate && $0.after == latest.revisionDate }) == true
             else { return }
+            try await moveLinks(from: old.id, to: successorID, configuration: configuration,
+                                generation: generation, moved: &moved)
             try await checkSession(generation)
             // The repository deletes for good only from the Trash.
             try await vault.deleteItem(id: old.id, expectedRevision: latest.revisionDate)
@@ -514,17 +608,47 @@ final class CredentialImportApplier {
             guard Self.hasSameValues(trashed, latest) else { return }
             try await vault.permanentDeleteItem(id: old.id, expectedRevision: trashed.revisionDate)
             result.replacedInTrash.removeLast()
-        } catch is CancellationError {
-            throw CancellationError()
         } catch {
+            // A failed delete may still have reached the server. Revert confirmed
+            // writes only while their original target exists and nobody edited them.
+            if !isInTrash, !moved.isEmpty {
+                await restoreLinks(moved, target: old.id, generation: generation)
+            }
+            if error is CancellationError { throw CancellationError() }
             // Reported by name; the imported item stands either way.
             if !isInTrash { try await checkSession(generation) }
             else if await vault.sessionGeneration != generation { throw VaultError.vaultLocked }
         }
     }
 
+    private func restoreLinks(_ moved: [(original: VaultItem, revision: Date)], target: String,
+                              generation: UInt64) async {
+        referrers = nil
+        guard await vault.sessionGeneration == generation,
+              let original = try? await vault.itemDetail(id: target), !original.isDeleted else {
+            result.linksFailed += moved.count
+            return
+        }
+        for (before, revision) in moved.reversed() {
+            do {
+                try await checkSession(generation)
+                let current = try await vault.itemDetail(id: before.id)
+                guard !current.isDeleted, current.revisionDate == revision else {
+                    result.linksFailed += 1
+                    continue
+                }
+                var draft = DraftVaultItem(current)
+                draft.metadataFields = DraftVaultItem(before).metadataFields
+                let restored = try await vault.update(draft)
+                relinked[before.id] = (relinked[before.id]?.before ?? before.revisionDate, restored.revisionDate)
+                setMark(before.id, revision: restored.revisionDate)
+            } catch { result.linksFailed += 1 }
+        }
+    }
+
     /// Points "Sign in with" and related-item links at the successor.
-    private func moveLinks(from old: String, to new: String, configuration: FieldIntegrationSettings, generation: UInt64) async throws {
+    private func moveLinks(from old: String, to new: String, configuration: FieldIntegrationSettings, generation: UInt64,
+                           moved: inout [(original: VaultItem, revision: Date)]) async throws {
         if referrers == nil {
             var found: [String: Set<String>] = [:]
             for item in try await vault.itemsIncludingArchived() where !item.isDeleted {
@@ -554,6 +678,7 @@ final class CredentialImportApplier {
             guard fields != draft.metadataFields else { continue }
             draft.metadataFields = fields
             let updated = try await vault.update(draft)
+            moved.append((item, updated.revisionDate))
             referrers?[new, default: []].insert(id)
             let before = relinked[id].flatMap { $0.after == item.revisionDate ? $0.before : nil } ?? item.revisionDate
             relinked[id] = (before, updated.revisionDate)
@@ -563,12 +688,36 @@ final class CredentialImportApplier {
 
     // MARK: - After the item
 
+    /// Stage the retry before suspending. A later run reads the server copy and
+    /// verifies the bytes, icon and archive state before repeating any work.
+    private func finishSaved(_ entry: CredentialImportEntry, item: VaultItem, task: CredentialImportEntry.Continuation,
+                             options: CredentialImportOptions, generation: UInt64) async throws {
+        guard task.files || task.icon || task.archive else { return }
+        result.unfinished[entry.id] = task
+        if task.files { try await upload(entry.origin.attachments, to: item, generation: generation) }
+        if result.networkPaused { return }
+        if task.icon, let picture = entry.origin.icon {
+            try await setIcon(picture, on: item, configuration: options.fieldConfiguration, generation: generation)
+        }
+        if result.networkPaused { return }
+        if task.archive && !item.isArchived { try await archive(item.id, generation: generation) }
+        if !result.networkPaused { result.unfinished[entry.id] = nil }
+    }
+
+    private func shouldResumeTransfer(_ error: Error) -> Bool {
+        if let transfer = error as? AttachmentTransferError {
+            return transfer == .uploadFailedRolledBack || transfer == .uploadFailedNeedsCleanup
+        }
+        return ImportConnection.failure(error) != nil
+    }
+
     /// Uploads the files the item does not have yet (an update may repeat an earlier import).
     /// A failed upload is reported and never undoes the item. The history mark is renewed after
     /// every attempt, not at the end: a lock between two files must not leave an old revision,
     /// and a failed upload changes the revision too (it is registered, then removed).
     private func upload(_ files: [CredentialImportAttachment], to item: VaultItem, generation: UInt64) async throws {
-        for file in CredentialImportAttachment.missing(files, from: item.attachments) {
+        var candidates = item.attachments.filter { !$0.isUploadIncomplete }
+        for file in files {
             func failed(_ reason: String) {
                 result.attachmentFailures.append(.init(itemName: item.name, fileName: file.fileName, reason: reason))
             }
@@ -579,6 +728,22 @@ final class CredentialImportApplier {
                 // Off the main actor: inflating a large file takes a moment.
                 var data = try await Task.detached(priority: .userInitiated) { try file.load() }.value
                 defer { data.wipe() }
+                try await checkSession(generation)
+                if downloader == nil, candidates.contains(where: file.isCandidate) {
+                    failed("A matching file could not be verified. Review it before uploading again.")
+                    continue
+                }
+                if let downloader {
+                    var matched: Int?
+                    for (index, candidate) in candidates.enumerated()
+                        where file.isCandidate(candidate) {
+                        var stored = try await downloader.execute(cipherId: item.id, attachment: candidate)
+                        defer { stored.wipe() }
+                        try await checkSession(generation)
+                        if stored == data { matched = index; break }
+                    }
+                    if let matched { candidates.remove(at: matched); continue }
+                }
                 _ = try await uploader.execute(cipherId: item.id, fileName: file.fileName, data: data)
                 result.attachmentsAdded += 1
                 try await refreshMark(item.id, generation: generation)
@@ -589,6 +754,7 @@ final class CredentialImportApplier {
                 let reason = (error as? LocalizedError)?.errorDescription ?? "The file could not be read or uploaded."
                 if case AttachmentError.premiumRequired = error { attachmentRefusal = reason }
                 failed(reason)
+                if shouldResumeTransfer(error) { result.networkPaused = true; return }
                 try await refreshMark(item.id, generation: generation)
             }
         }
@@ -634,6 +800,7 @@ final class CredentialImportApplier {
             let reason = (error as? LocalizedError)?.errorDescription ?? "The picture could not be read or uploaded."
             if case AttachmentError.premiumRequired = error { attachmentRefusal = reason }
             failed(reason)
+            if shouldResumeTransfer(error) { result.networkPaused = true; return }
             try await refreshMark(item.id, generation: generation)
         }
     }
@@ -659,6 +826,7 @@ final class CredentialImportApplier {
             throw CancellationError()
         } catch {
             try await checkSession(generation)
+            if ImportConnection.failure(error) != nil { result.networkPaused = true }
             result.notArchived += 1
         }
     }
@@ -666,15 +834,20 @@ final class CredentialImportApplier {
     /// Writes the item's links with the VaultPass IDs of the items they point to.
     /// - Returns: false when a link between two items of the vault could not be saved.
     private func link(_ itemID: String, origin: CredentialImportOrigin, configuration: FieldIntegrationSettings,
-                      generation: UInt64) async throws -> Bool {
+                      generation: UInt64, expectedRevision: Date?) async throws -> Bool {
         let signIn = origin.signInSourceID.flatMap { result.itemIDs[$0] }.map(current).flatMap { $0 == itemID ? nil : $0 }
         let related = origin.relatedSourceIDs.compactMap { result.itemIDs[$0] }.map(current).filter { $0 != itemID }
         let wanted = (origin.signInSourceID == nil ? 0 : 1) + origin.relatedSourceIDs.count
         let found = (signIn == nil ? 0 : 1) + related.count
         result.linksNotMade += wanted - found
-        guard found > 0 else { return true }
+        guard found > 0 else { return wanted == 0 }
         do {
-            var draft = DraftVaultItem(try await vault.itemDetail(id: itemID))
+            let stored = try await vault.itemDetail(id: itemID)
+            guard !stored.isDeleted, expectedRevision == nil || stored.revisionDate == expectedRevision else {
+                result.linksFailed += found
+                return false
+            }
+            var draft = DraftVaultItem(stored)
             var fields = draft.metadataFields
             if let signIn {
                 ItemMetadata.set(configuration.signIn.fieldName, value: "item:" + signIn, in: &fields, configuration: configuration)
@@ -695,11 +868,12 @@ final class CredentialImportApplier {
                 }
             }
             result.linked += 1
-            return true
+            return found == wanted
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             try await checkSession(generation)
+            if ImportConnection.failure(error) != nil { result.networkPaused = true }
             result.linksFailed += found
             return false
         }
@@ -716,12 +890,29 @@ final class CredentialImportApplier {
 
     /// Only the last entry of each list can be the one being worked on.
     private func isWritten(_ entryID: String) -> Bool {
-        [result.created, result.updated, result.overwritten, result.replaced, result.passkeysAdded].contains { $0.last == entryID }
+        [result.created, result.updated, result.overwritten, result.replaced, result.passkeysAdded, result.resumed].contains { $0.last == entryID }
     }
 
     private func setMark(_ itemID: String, revision: Date) {
         guard let index = result.marks.lastIndex(where: { $0.itemID == itemID }) else { return }
         result.marks[index] = .init(itemID: itemID, revision: revision, sourceKey: result.marks[index].sourceKey)
+    }
+
+    // Only retry a create when transport failed before a connection existed.
+    // A timeout or a lost reply may follow a committed POST.
+    private func createWithRetry(_ draft: DraftVaultItem, generation: UInt64,
+                                 shouldStop: () -> Bool) async throws -> VaultItem {
+        for delay in [250, 750] {
+            try await checkSession(generation)
+            do { return try await create.execute(draft: draft) }
+            catch {
+                guard ImportConnection.failure(error) == .notSent, !shouldStop() else { throw error }
+                try await Task.sleep(for: .milliseconds(delay))
+                guard !shouldStop() else { throw error }
+            }
+        }
+        try await checkSession(generation)
+        return try await create.execute(draft: draft)
     }
 
     private func checkSession(_ generation: UInt64) async throws {

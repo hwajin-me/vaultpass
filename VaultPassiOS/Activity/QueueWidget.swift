@@ -37,12 +37,13 @@ private struct QueuePanel: View {
         let attributes = context.attributes
         HStack {
             VStack(alignment: .leading) {
-                Label(context.isStale ? "Open VaultPass to check progress" : state.stopping ? "Stopping…" : state.paused ? "Paused" : "Updating vault", systemImage: "lock.shield")
+                let title = attributes.isImport == true ? "Importing items" : "Updating vault"
+                Label(context.isStale ? "Open VaultPass to check progress" : state.stopping ? "Stopping…" : state.paused ? "Paused" : title, systemImage: "lock.shield")
                     .font(.headline)
                 ProgressView(value: Double(state.count), total: Double(attributes.total))
                 Text("\(state.count) of \(attributes.total)").font(.caption).monospacedDigit()
             }
-            if !context.isStale && !state.stopping {
+            if attributes.isImport != true && !context.isStale && !state.stopping {
                 Button(intent: QueueCommand(attributes.token, state.paused ? "resume" : "pause")) {
                     Image(systemName: state.paused ? "play.fill" : "pause.fill")
                 }.accessibilityLabel(state.paused ? "Resume" : "Pause")
@@ -86,17 +87,19 @@ private struct ManualSyncWidget: Widget {
 }
 
 private struct SyncMark: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let context: ActivityViewContext<ManualSyncAttributes>
     var body: some View {
         Image(systemName: context.isStale ? "clock.fill" : context.state.symbol)
             .fontWeight(.semibold)
             .foregroundStyle(context.isStale ? Color.orange : .cyan)
-            .contentTransition(.symbolEffect(.replace))
+            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
             .accessibilityLabel(context.isStale ? context.state.staleLabel : "VaultPass · \(context.state.label)")
     }
 }
 
 private struct SyncStep: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let context: ActivityViewContext<ManualSyncAttributes>
     var body: some View {
         if context.isStale {
@@ -104,13 +107,14 @@ private struct SyncStep: View {
         } else {
             Text("\(context.state.rawValue)/3")
                 .font(.caption.weight(.semibold)).monospacedDigit()
-                .contentTransition(.numericText())
+                .contentTransition(reduceMotion ? .identity : .numericText())
                 .accessibilityLabel(context.state.stepLabel)
         }
     }
 }
 
 private struct SyncPanel: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let context: ActivityViewContext<ManualSyncAttributes>
     var island = false
     @Environment(\.activityFamily) private var family
@@ -125,7 +129,7 @@ private struct SyncPanel: View {
                     Circle().fill(accent.opacity(0.13))
                     Image(systemName: context.isStale ? "clock.fill" : context.state.symbol)
                         .font(.title2).foregroundStyle(accent.gradient)
-                        .contentTransition(.symbolEffect(.replace))
+                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 }
                 .frame(width: 46, height: 46)
                 .accessibilityHidden(true)

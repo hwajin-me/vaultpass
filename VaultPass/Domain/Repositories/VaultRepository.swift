@@ -31,6 +31,7 @@ protocol VaultRepository: AnyObject, Sendable {
 
     /// Vault items neither in Trash nor archived, sorted by name (case-insensitive).
     func allItems() async throws -> [VaultItem]
+    func itemsIncludingArchived() async throws -> [VaultItem]
 
     /// Changes with every change to the items `allItems()` returns (sync, save, delete,
     /// restore, populate, lock). Equal revisions mean equal items within one process.

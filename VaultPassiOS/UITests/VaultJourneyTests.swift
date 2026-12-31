@@ -624,6 +624,7 @@ final class VaultJourneyTests: XCTestCase {
         entry.tap()
         expect(app.navigationBars["Import"], "Import sheet")
         expect(app.staticTexts["Choose what to export, then choose VaultPass."], "1Password steps")
+        expect(app.buttons["import.1pux"], "Import file with attachments")
         shoot("import")
         app.buttons["Close"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Import"].waitForNonExistence(timeout: 5))

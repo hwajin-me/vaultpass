@@ -42,7 +42,7 @@ struct TemplateDetailSection: View {
                                      url: PhoneDisplay.telURL(value), onCopy: { _ in onCopy(value) })
                     } else {
                         FieldRowView(label: label, value: display(value, field: field), itemId: itemID,
-                                     url: field.url ? safeURL(value) : nil, onCopy: { _ in onCopy(value) })
+                                     url: field.url ? LoginLink.webURL(value.trimmingCharacters(in: .whitespacesAndNewlines)) : (field.key == "email" ? CustomFieldKind.email.actionURL(value) : nil), onCopy: { _ in onCopy(value) })
                     }
                     if field.key == "branchAddress" {
                         let branch = PostalAddress(lines: [value], country: template.value("branchCountry", in: fields))
@@ -78,10 +78,7 @@ struct TemplateDetailSection: View {
         if template == .bankAccount && field.key == "iban" { return ItemTemplate.formattedIBAN(value) }
         return field.date ? ItemTemplate.formattedDate(value) : value
     }
-    private func safeURL(_ value: String) -> URL? {
-        guard let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
-        return url
-    }
+
 }
 
 #if DEBUG

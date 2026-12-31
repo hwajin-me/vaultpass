@@ -57,10 +57,18 @@ nonisolated enum OnePasswordExportMapper {
         var firstDraft: [String: String] = [:]
         // By document ID: scanning every file for every attachment is slow on a large export.
         var filesByID: [String: ArchiveFile] = [:]
+        var ambiguous = Set<String>()
         for file in files {
-            guard let separator = file.name.range(of: "__") else { continue }
-            filesByID[String(file.name[..<separator.lowerBound])] = file
+            var keys = [file.name]
+            if let separator = file.name.range(of: "__") {
+                keys.append(String(file.name[..<separator.lowerBound]))
+            }
+            for key in keys where !key.isEmpty {
+                if filesByID.updateValue(file, forKey: key) != nil { ambiguous.insert(key) }
+            }
         }
+        // A bare ID must never pick an arbitrary file when two names share it.
+        for key in ambiguous { filesByID.removeValue(forKey: key) }
         for (accountIndex, account) in accounts.enumerated() {
             // Names a "sign in with" item that is not imported (its ID would say nothing).
             var titles: [String: String] = [:]
@@ -123,7 +131,7 @@ nonisolated enum OnePasswordExportMapper {
                         sourceItemID: !uuid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && occurrences[uuid] == 1 ? linkID(account: linkScope, item: uuid) : nil,
                         signInSourceID: item.signInItem.map { linkID(account: linkScope, item: $0) },
                         relatedSourceIDs: item.relatedItems.map { linkID(account: linkScope, item: $0) },
-                        attachments: item.attachments, icon: item.icon)
+                        missingAttachments: item.missingAttachments, attachments: item.attachments, icon: item.icon)
                     batch.drafts.append(draft)
                 }
             }
@@ -147,6 +155,7 @@ nonisolated enum OnePasswordExportMapper {
         var value: String
         var type: CustomFieldType
         var kind: Kind
+        var designated = false
         var section: Int? = nil
         /// How VaultPass shows and edits it (1Password's field type), when the value fits.
         var fieldKind: CustomFieldKind? = nil
@@ -238,7 +247,13 @@ nonisolated enum OnePasswordExportMapper {
             let overview = raw["overview"] as? [String: Any] ?? [:]
             let name = string(overview["title"])?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             title = name.isEmpty ? "Untitled" : name
-            category = string(raw["categoryUuid"]).flatMap(Category.init(rawValue:))
+            let code = string(raw["categoryUuid"])?.trimmingCharacters(in: .whitespacesAndNewlines)
+            category = code.flatMap { value in
+                if let number = Int(value), (0...999).contains(number) {
+                    return Category(rawValue: String(format: "%03d", number))
+                }
+                return Category(rawValue: value)
+            }
             tags = (overview["tags"] as? [Any] ?? []).compactMap(string).filter { !$0.isEmpty }
         }
 
@@ -327,7 +342,7 @@ nonisolated enum OnePasswordExportMapper {
 
         private mutating func readFields() {
             for login in details["loginFields"] as? [[String: Any]] ?? [] {
-                guard let value = string(login["value"]), !value.isEmpty else { continue }
+                guard let value = string(login["value"]), !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
                 let designation = string(login["designation"]) ?? ""
                 // The documentation says `type`, its example `fieldType`.
                 let fieldType = string(login["fieldType"]) ?? string(login["type"]) ?? "T"
@@ -338,6 +353,7 @@ nonisolated enum OnePasswordExportMapper {
                 let type: CustomFieldType = fieldType == "P" ? .hidden : fieldType == "C" ? .boolean : .text
                 fields.append(Field(id: id.lowercased(), title: label, value: type == .boolean ? (["false", "0", "off"].contains(value.lowercased()) ? "false" : "true") : value,
                                     type: type, kind: .text))
+                fields[fields.count - 1].designated = !designation.isEmpty
                 let loginKind: CustomFieldKind? = switch fieldType { case "E": .email; case "U": .url; case "N": .number; case "TEL": .phone; default: nil }
                 if let loginKind, loginKind.validationMessage(value) == nil { fields[fields.count - 1].fieldKind = loginKind }
             }
@@ -360,6 +376,7 @@ nonisolated enum OnePasswordExportMapper {
                     guard let value = field["value"] as? [String: Any],
                           let entry = value.first(where: { !($0.value is NSNull) }) else { continue }
                     let kind = entry.key, payload = entry.value
+                    if let text = payload as? String, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
                     if let flag = payload as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() {
                         add(id, label, flag.boolValue ? "true" : "false", .boolean, fieldKind: .toggle)
                         continue
@@ -387,7 +404,7 @@ nonisolated enum OnePasswordExportMapper {
                         if let text = string(payload), !text.isEmpty { add(id, label, text, .text, kind: .url, fieldKind: .url) }
                     case "email":
                         let text = (payload as? [String: Any]).flatMap { string($0["email_address"]) } ?? string(payload)
-                        if let text, !text.isEmpty { add(id, label, text, .text, fieldKind: .email) }
+                        if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { add(id, label, text, .text, fieldKind: .email) }
                     case "totp":
                         if let text = string(payload), !text.isEmpty { add(id, label, text, .hidden, kind: .totp, fieldKind: .oneTimePassword) }
                     case "date":
@@ -434,7 +451,8 @@ nonisolated enum OnePasswordExportMapper {
         private func readIcon(_ value: Any?) -> CredentialImportAttachment? {
             switch value {
             case let id as String:
-                guard let file = files[id], !file.isTooLarge else { return nil }
+                let key = id.hasPrefix("files/") ? String(id.dropFirst(6)) : id
+                guard !key.isEmpty, let file = files[key], !file.isTooLarge else { return nil }
                 return CredentialImportAttachment(id: file.name, fileName: file.name, size: file.size, load: file.load)
             case let record as [String: Any]:
                 return record.sorted { $0.key < $1.key }.lazy.compactMap { readIcon($0.value) }.first
@@ -444,11 +462,15 @@ nonisolated enum OnePasswordExportMapper {
         }
 
         private mutating func readAttachment(_ record: [String: Any]?) {
-            guard let record, let id = string(record["documentId"]) ?? string(record["documentID"]), !id.isEmpty,
-                  let file = files[id], !file.isTooLarge else { missingAttachments += 1; return }
+            let attributes = record?["documentAttributes"] as? [String: Any] ?? record
+            guard let attributes, let id = string(attributes["documentId"]) ?? string(attributes["documentID"])
+                    ?? string(attributes["fileId"]), !id.isEmpty else { missingAttachments += 1; return }
+            let supplied = (string(attributes["fileName"]) ?? string(record?["fileName"])).flatMap { $0.isEmpty ? nil : $0 }
+            let exact = supplied.flatMap { files[id + "__" + $0] ?? files[id + "___" + $0] }
+            guard let file = exact ?? files[id], !file.isTooLarge else { missingAttachments += 1; return }
             guard !attachments.contains(where: { $0.id == file.name }) else { return }
             let stored = file.name.dropFirst(id.count).drop { $0 == "_" }
-            let name = string(record["fileName"]).flatMap { $0.isEmpty ? nil : $0 } ?? (stored.isEmpty ? "Attachment" : String(stored))
+            let name = supplied ?? (stored.isEmpty ? file.name : String(stored))
             attachments.append(CredentialImportAttachment(id: file.name, fileName: name, size: file.size, load: file.load))
         }
 
@@ -513,10 +535,14 @@ nonisolated enum OnePasswordExportMapper {
         /// Takes the first unconsumed field whose ID is one of `ids`.
         private mutating func take(_ ids: String...) -> Field? {
             for id in ids {
-                if let index = fields.indices.first(where: { !consumed.contains($0) && fields[$0].id == id }) {
-                    consumed.insert(index)
-                    return fields[index]
-                }
+                let matches = fields.indices.filter { !consumed.contains($0) && fields[$0].id == id }
+                let designated = matches.filter { fields[$0].designated }
+                let ungrouped = matches.filter { fields[$0].section == nil }
+                let preferred = !designated.isEmpty ? designated : (!ungrouped.isEmpty ? ungrouped : matches)
+                // Preserve ambiguous fields in their source sections. URLs are multi-valued.
+                guard (preferred.count == 1 || id == "url"), let index = preferred.first else { continue }
+                consumed.insert(index)
+                return fields[index]
             }
             return nil
         }
@@ -541,7 +567,7 @@ nonisolated enum OnePasswordExportMapper {
                 switch field.kind {
                 case .totp:
                     result.append(CustomField(name: field.title, value: field.value, type: .hidden, linkedId: nil))
-                    notConverted["verification codes on items that are not logins", default: 0] += 1
+                    if !isLogin { notConverted["verification codes on items that are not logins", default: 0] += 1 }
                 case .ssh(let key):
                     let text = OnePasswordExportMapper.sshText(key)
                     result.append(CustomField(name: field.title, value: text.privateKey, type: .hidden, linkedId: nil))
@@ -614,7 +640,7 @@ nonisolated enum OnePasswordExportMapper {
             // A Server item keeps its address in a "url" field.
             while let field = take("url") { result.append(field.value) }
             return result.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+                .filter { !$0.isEmpty && seen.insert($0).inserted }
                 .map { LoginURI(uri: $0, matchType: nil) }
         }
 
@@ -661,6 +687,16 @@ nonisolated enum OnePasswordExportMapper {
             case .apiCredential?: return template(.apiCredential, [
                     "username": "username", "credential": "key", "type": "type", "filename": "filename",
                     "validfrom": "validFrom", "expires": "expiry", "hostname": "hostname"])
+            case .document?, .rewardProgram?, .medicalRecord?, .cryptoWallet?:
+                let template: ItemTemplate = switch category {
+                case .rewardProgram?: .rewardProgram
+                case .medicalRecord?: .medicalRecord
+                case .cryptoWallet?: .cryptoWallet
+                default: .document
+                }
+                let rest = remaining()
+                guard !rest.isEmpty || notes != nil || !attachments.isEmpty else { return nil }
+                return .secureNote(SecureNoteContent(notes: notes, customFields: template.serialize([:], preserving: rest)))
             case .sshKey?: return ssh()
             default:
                 if category == nil { notConverted["1Password items of an unknown category", default: 0] += 1 }
@@ -675,14 +711,25 @@ nonisolated enum OnePasswordExportMapper {
         private mutating func login() -> ItemContent {
             let username = take("username", "pop_username", "smtp_username")?.value
             let password = take("password", "pop_password", "smtp_password")?.value
-                ?? string(details["password"]).flatMap { $0.isEmpty ? nil : $0 }
+                ?? string(details["password"]).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
             let uris = urls()
-            let codes = takeKind { if case .totp = $0 { return true }; return false }
-            var extra = remaining()
-            for code in codes.dropFirst() {
-                extra.append(CustomField(name: "Additional TOTP", value: code.value, type: .hidden, linkedId: nil))
+            let first = fields.indices.first { index in
+                guard !consumed.contains(index), case .totp = fields[index].kind else { return false }
+                return true
             }
-            return .login(LoginContent(username: username, password: password, uris: uris, totp: codes.first?.value,
+            if let first { consumed.insert(first) }
+            var extra = remaining()
+            let categoryLabel: String? = switch category {
+            case .database?: "Database"
+            case .server?: "Server"
+            case .emailAccount?: "Email Account"
+            case .password?: "Password"
+            default: nil
+            }
+            if let categoryLabel, username != nil || password != nil || first != nil || !extra.isEmpty || !uris.isEmpty || notes != nil {
+                extra.append(CustomField(name: "1Password Category", value: categoryLabel, type: .text, linkedId: nil))
+            }
+            return .login(LoginContent(username: username, password: password, uris: uris, totp: first.map { fields[$0].value },
                                        notes: notes, customFields: extra))
         }
 
@@ -745,7 +792,11 @@ nonisolated enum OnePasswordExportMapper {
         private mutating func document(_ template: ItemTemplate, _ map: [String: String], numberIDs: [String],
                                        fixed: [String: String] = [:], nameIDs: [String] = ["fullname"]) -> ItemContent {
             var values = fixed
-            for (id, key) in map { if let field = take(id) { values[key] = OnePasswordExportMapper.templateValue(key, field.value, of: template) } }
+            for (id, key) in map {
+                guard let slot = template.fields.first(where: { $0.key == key }) else { continue }
+                if !slot.hidden && fields.contains(where: { $0.id == id && $0.type == .hidden }) { continue }
+                if let field = take(id) { values[key] = OnePasswordExportMapper.templateValue(key, field.value, of: template) }
+            }
             var name: (String?, String?, String?) = (nil, nil, nil)
             for id in nameIDs where name.0 == nil { name = OnePasswordExportMapper.splitName(take(id)?.value) }
             var number: String?
@@ -765,7 +816,11 @@ nonisolated enum OnePasswordExportMapper {
 
         private mutating func template(_ template: ItemTemplate, _ map: [String: String]) -> ItemContent {
             var values: [String: String] = [:]
-            for (id, key) in map { if let field = take(id) { values[key] = OnePasswordExportMapper.templateValue(key, field.value, of: template) } }
+            for (id, key) in map {
+                guard let slot = template.fields.first(where: { $0.key == key }) else { continue }
+                if !slot.hidden && fields.contains(where: { $0.id == id && $0.type == .hidden }) { continue }
+                if let field = take(id) { values[key] = OnePasswordExportMapper.templateValue(key, field.value, of: template) }
+            }
             let fields = template.serialize(values, preserving: remaining())
             return .secureNote(SecureNoteContent(notes: notes, customFields: fields))
         }

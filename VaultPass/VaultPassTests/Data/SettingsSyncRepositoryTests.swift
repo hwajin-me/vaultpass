@@ -149,6 +149,23 @@ final class SettingsSyncRepositoryTests: XCTestCase {
         }
     }
 
+    func testLocalEditAdvancesPastNewestPerKeyClock() throws {
+        let store = Store()
+        let repository = SettingsSyncRepositoryImpl(store: store, defaults: InMemoryDefaults())
+        repository.setEnabled(true)
+        let stamp = Date().addingTimeInterval(3600)
+        let remote = SettingsSyncEnvelope(settings: NonSecretSettings(serverURL: "https://remote.example"),
+            modifiedAt: Date(), writer: "remote", keyDates: ["serverURL": stamp])
+        let key = SettingsSyncRepositoryImpl.cloudKey
+        store.values[key] = try JSONEncoder().encode(remote)
+        store.onExternalChange?()
+        try repository.update(NonSecretSettings(serverURL: "https://local.example"))
+        repository.publish()
+        let saved = try JSONDecoder().decode(SettingsSyncEnvelope.self, from: XCTUnwrap(store.values[key]))
+        XCTAssertEqual(saved.settings.serverURL, "https://local.example")
+        XCTAssertGreaterThan(try XCTUnwrap(saved.keyDates?["serverURL"]), stamp)
+    }
+
     func testExternalChangesUseLastWriterWinsAndDisabledIgnoresChanges() throws {
         let store = Store()
         let repository = SettingsSyncRepositoryImpl(store: store, defaults: InMemoryDefaults())

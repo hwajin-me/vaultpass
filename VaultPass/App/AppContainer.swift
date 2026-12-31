@@ -380,6 +380,7 @@ final class AppContainer: ObservableObject {
             availability: exchangeAvailability,
             merger: vault,
             uploader: uploadAttachmentUseCase,
+            syncBarrier: sync,
             verifyPassword: { try await verifyMaster.execute($0) },
             appleSync: appleSync,
             vaultFiles: VaultFileImportUseCaseImpl(vault: vault, crypto: crypto),
@@ -583,6 +584,11 @@ final class AppContainer: ObservableObject {
         }
         if !Self.isRunningTests && !FixtureIsolation.isActive {
             let relay = ItemWorkRelay()
+            credentialExchange.importCoordination = relay
+            credentialExchange.refreshForImport = { [syncUseCase] in
+                let result = try await syncUseCase.execute(progress: { _ in })
+                guard result.accessMode == .online else { throw SyncError.networkUnavailable }
+            }
             model.openRelay = { [weak model, crypto, vaultStore, settingsSyncViewModel] account in
                 guard let model else { return }
                 let generation = model.lockGeneration

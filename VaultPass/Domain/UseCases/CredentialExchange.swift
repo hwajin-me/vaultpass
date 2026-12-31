@@ -43,6 +43,7 @@ nonisolated struct CredentialImportOrigin: Equatable, Sendable {
     /// Source items this one refers to; they become Related Items.
     var relatedSourceIDs: [String] = []
     /// Attached files, uploaded after the item itself was created.
+    var missingAttachments = 0
     var attachments: [CredentialImportAttachment] = []
     /// The picture the user gave the item in the source app.
     var icon: CredentialImportAttachment?
@@ -64,19 +65,19 @@ nonisolated struct CredentialImportAttachment: Equatable, Sendable {
         lhs.id == rhs.id && lhs.fileName == rhs.fileName && lhs.size == rhs.size
     }
 
-    /// The files an item does not have yet, by name and size. Each stored file stands for one
-    /// received file, so two different files of one name are both needed. A file edited in the
-    /// source without changing its size is not noticed: comparing contents would mean
-    /// downloading every attachment.
-    static func missing(_ files: [Self], from stored: [Attachment]) -> [Self] {
-        var stored = stored
+    /// Metadata is not proof of equality. The upload step verifies candidate bytes.
+    static func missing(_ files: [Self], from stored: [Attachment], verified: [String: String] = [:]) -> [Self] {
+        let available = Dictionary(stored.filter { !$0.isUploadIncomplete }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var used = Set<String>()
         return files.filter { file in
-            guard let index = stored.firstIndex(where: {
-                $0.fileName == file.fileName && $0.size == encryptedSize(file.size)
-            }) else { return true }
-            stored.remove(at: index)
+            guard let id = verified[file.id], let candidate = available[id],
+                  file.isCandidate(candidate), used.insert(id).inserted else { return true }
             return false
         }
+    }
+
+    func isCandidate(_ stored: Attachment) -> Bool {
+        !stored.isUploadIncomplete && stored.fileName == fileName && stored.size == Self.encryptedSize(size)
     }
 
     /// `Attachment.size` is the encrypted size: type byte, 16-byte IV, 32-byte MAC and AES-CBC blocks
@@ -113,6 +114,34 @@ nonisolated struct CredentialImportEntry: Identifiable {
     var draft: DraftVaultItem
     let isDuplicate: Bool
     var isInBatchDuplicate = false
+    /// Preview candidates may match only by label. Never bulk-edit those.
+    var requiresExplicitTarget = false
+    var similarAccount = false
+    // A completed body is never submitted again, even after a partial replacement.
+    struct Continuation: Equatable, Sendable {
+        let itemID: String
+        let revision: Date
+        let existingFiles: Set<String>
+        let body: CredentialImportIdentity.Signature
+        let organizationID: String?
+        let collections: Set<String>
+        let reprompt: Int
+        let files: Bool
+        let icon: Bool
+        let archive: Bool
+        let sourceKey: String?
+    }
+    var continuation: Continuation?
+    struct VerifiedFiles {
+        let revision: Date
+        let matches: [String: String]
+    }
+    var verifiedFiles: [String: VerifiedFiles] = [:]
+
+    func verifiedMatches(for item: VaultItem) -> [String: String] {
+        guard let record = verifiedFiles[item.id], record.revision == item.revisionDate else { return [:] }
+        return record.matches
+    }
     var origin = CredentialImportOrigin()
     /// Received passkeys may be added to this login instead of creating a new item.
     var mergeTarget: CredentialImportTarget?
@@ -265,13 +294,43 @@ nonisolated enum CredentialImportIdentity {
         Set(urls.compactMap { raw in
             let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !value.isEmpty,
-                  let host = URLComponents(string: value.contains("://") ? value : "https://" + value)?.host,
+                  let host = URLComponents(string: LoginLink.webAddress(value))?.host,
                   !host.isEmpty else { return nil }
             var normalized = host.lowercased()
             if normalized.hasSuffix(".") { normalized.removeLast() }
             if normalized.hasPrefix("www.") { normalized.removeFirst(4) }
             return Key(host: normalized, username: username ?? "")
         })
+    }
+
+    /// Shared by review and the final check after a sync. Host-only matches remain
+    /// available for manual comparison, not automatic account identification.
+    static func duplicateKeys(_ item: VaultItem) -> Set<Key> {
+        guard case .login(let login) = item.content else { return keys(item.content) }
+        var result = Set(keys(item.content).filter { $0.host.hasPrefix("passkey:") })
+        guard let user = login.username, !user.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return result }
+        if login.uris.isEmpty {
+            let title = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !title.isEmpty { result.insert(Key(host: "urlless:" + title, username: user)) }
+        }
+        for uri in login.uris {
+            let raw = uri.uri.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let parts = URLComponents(string: LoginLink.webAddress(raw)),
+                  let host = keys(urls: [raw], username: user).first?.host else { continue }
+            let path = parts.percentEncodedPath == "/" ? "" : parts.percentEncodedPath
+            let standard = (parts.scheme?.lowercased() == "https" && parts.port == 443)
+                || (parts.scheme?.lowercased() == "http" && parts.port == 80)
+            let port = standard ? "" : parts.port.map { ":" + String($0) } ?? ""
+            let query = parts.percentEncodedQuery.map { "?" + $0 } ?? ""
+            result.insert(Key(host: "site:" + host + port + path + query, username: user))
+        }
+        return result
+    }
+
+    static func comparisonKeys(_ content: ItemContent) -> Set<Key> {
+        guard case .login(let login) = content, let user = login.username,
+              !user.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        return keys(urls: login.uris.map(\.uri), username: user)
     }
 
     /// The digits of a card number, nil when there are too few to identify a card.
@@ -295,7 +354,7 @@ nonisolated enum CredentialImportIdentity {
 
     /// Plaintext signature for items that have no website identity (notes, cards, identities,
     /// SSH keys): the same title and the same values. Positions and opaque state are ignored.
-    struct Signature: Hashable {
+    struct Signature: Hashable, Sendable {
         let name: String
         let content: ItemContent
     }
@@ -341,6 +400,42 @@ nonisolated enum CredentialImportIdentity {
     }
 }
 
+nonisolated enum ImportConnection: Equatable {
+    case notSent, unknown, refused
+
+    static func failure(_ error: Error) -> Self? {
+        if let transport = error as? any ImportTransportFailure { return transport.importFailure }
+        if let sync = error as? SyncError {
+            switch sync {
+            case .networkUnavailable, .serverUnreachable: return .notSent
+            default: return nil
+            }
+        }
+        guard let url = error as? URLError else { return nil }
+        switch url.code {
+        case .notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed: return .notSent
+        case .networkConnectionLost, .timedOut, .badServerResponse, .cannotParseResponse: return .unknown
+        default: return nil
+        }
+    }
+}
+
+nonisolated protocol ImportSyncBarrier: Sendable {
+    func beginImportWrites(_ token: UUID, generation: UInt64) async throws
+    func endImportWrites(_ token: UUID) async
+}
+
+nonisolated protocol ImportTransportFailure: Error {
+    var importFailure: ImportConnection? { get }
+}
+
+@MainActor
+protocol ImportCoordination: AnyObject {
+    func beginImport(_ token: UUID) async throws
+    func endImport(_ token: UUID)
+    var peerImporting: Bool { get }
+}
+
 nonisolated enum CredentialExchangeError: Error, LocalizedError {
     case unavailable
     case cancelled
@@ -351,6 +446,10 @@ nonisolated enum CredentialExchangeError: Error, LocalizedError {
     case limitExceeded(Int)
     /// The signed-in server or account is not the one the user confirmed in the review.
     case destinationChanged
+    case peerImport
+    case unconfirmedSave
+    case changedSincePreview
+    case refreshFailed
     /// Selected items ask for the master password before their secrets leave VaultPass.
     case reauthenticationRequired
 
@@ -365,6 +464,10 @@ nonisolated enum CredentialExchangeError: Error, LocalizedError {
             "macOS did not confirm the transfer. The items may already be in the receiving app: check there before sending them again."
         case .reauthenticationRequired:
             "Some selected items ask for your master password. Enter it to send them, or deselect them."
+        case .unconfirmedSave: "An earlier save may have succeeded. Check the vault and start a fresh import to compare that item."
+        case .peerImport: "Another device is importing. Wait for it to finish, then review the remaining items."
+        case .changedSincePreview: "Matching items appeared in the vault after this review. They were deselected. Start a fresh import to compare them."
+        case .refreshFailed: "Could not refresh the vault before importing. Check the connection and try again. The review is still available."
         case .destinationChanged:
             "The signed-in account changed after the review. Nothing more was imported; start the transfer again."
         case .limitExceeded(let limit):

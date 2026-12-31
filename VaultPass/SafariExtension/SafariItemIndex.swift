@@ -138,7 +138,7 @@ nonisolated struct SafariItemIndex: Sendable {
         guard uri.matchType != .never, uri.matchType != .regularExpression else { return nil }
         if let host = plainHost(uri.uri) { return host }
         guard LoginLink.classify(uri.uri) == .web,
-              let parts = URLComponents(string: uri.uri.contains("://") ? uri.uri : "https://" + uri.uri),
+              let parts = URLComponents(string: LoginLink.webAddress(uri.uri)),
               let raw = parts.host?.lowercased() else { return nil }
         return PublicSuffixList.canonicalHost(raw)
     }

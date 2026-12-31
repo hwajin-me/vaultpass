@@ -96,7 +96,74 @@ nonisolated enum CredentialExchangeMapper {
                 batch.pending.append(.init(title: item.title, reason: "This item could not be converted"))
             }
         }
+        connectSignIns(&batch)
         return batch
+    }
+
+    // CXF has no native SSO relation. Resolve only a unique, credential-bearing
+    // account in this transfer. Keep the provider text when resolution is ambiguous.
+    private static func connectSignIns(_ batch: inout CredentialImportBatch) {
+        let providerKey = FieldIntegrationSettings.Feature.signIn.defaultName
+        let accountLabels: Set<String> = ["sign in account", "sign in username", "sign in email", "sign in with account",
+                                          "sign in with sign in account", "sign in with username", "sign in with email"]
+        var requests: [(id: String, domain: String, account: String?)] = []
+        for draft in batch.drafts {
+            guard case .login(let login) = draft.content,
+                  let provider = login.customFields.first(where: { $0.name == providerKey && $0.type == .text })?.value,
+                  let domain = SignInWithFields.providerDomain(provider) else { continue }
+            let account = login.customFields.first { accountLabels.contains(labelKey($0.name)) }?.value
+            requests.append((draft.id, domain, account))
+        }
+        guard !requests.isEmpty else { return }
+        let domains = Set(requests.map(\.domain))
+        var targets: [String: [String: String]] = [:]
+        var seen = Set<String>()
+        var repeated = Set<String>()
+        for draft in batch.drafts {
+            guard let key = batch.origins[draft.id]?.sourceKey else { continue }
+            if !seen.insert(key).inserted { repeated.insert(key) }
+            guard case .login(let login) = draft.content, login.password?.isEmpty == false || !login.passkeys.isEmpty else { continue }
+            for uri in login.uris {
+                guard let host = URLComponents(string: uri.uri)?.host?.lowercased() else { continue }
+                for domain in domains where host == domain || host.hasSuffix("." + domain) {
+                    targets[domain, default: [:]][draft.id] = login.username ?? ""
+                }
+            }
+        }
+        for request in requests {
+            guard let candidates = targets[request.domain] else { continue }
+            let matches = candidates.lazy.filter { id, user in
+                id != request.id && (request.account == nil || request.account == user)
+            }.prefix(2)
+            guard matches.count == 1, let id = matches.first?.key, let key = batch.origins[id]?.sourceKey,
+                  !repeated.contains(key) else { continue }
+            batch.origins[id]?.sourceItemID = key
+            batch.origins[request.id]?.signInSourceID = key
+        }
+    }
+
+    private static func labelKey(_ label: String) -> String {
+        label.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    }
+
+    // Promote only the first matching value. A duplicate, a hidden value for a
+    // visible slot, or a user-defined field with no native equivalent stays intact.
+    private static func mappedFields(_ fields: [CustomField], template: ItemTemplate,
+                                     aliases: [String: String], values: [String: String] = [:]) -> [CustomField] {
+        var mapped = values.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        var rest: [CustomField] = []
+        let slots = Dictionary(uniqueKeysWithValues: template.fields.map { (labelKey($0.label), $0) })
+        for field in fields {
+            let label = labelKey(CustomFieldSections.displayLabel(field.name))
+            guard let key = aliases[label] ?? slots[label]?.key, mapped[key] == nil,
+                  let slot = template.fields.first(where: { $0.key == key }),
+                  field.type == .text || (field.type == .hidden && slot.hidden), let value = field.value else {
+                rest.append(field)
+                continue
+            }
+            mapped[key] = value
+        }
+        return template.serialize(mapped, preserving: rest)
     }
 
     /// Stable per-draft identity inside a multi-draft CXF item so reordering or deleting
@@ -178,6 +245,16 @@ nonisolated enum CredentialExchangeMapper {
         var pending: [PendingCredentialImport] = []
         var notConverted: [String: Int] = [:]
 
+        func nonblank(_ value: String?) -> String? {
+            value.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        }
+        let licenseKeys = ["license key", "licence key", "software license key", "registration code", "license code",
+                           "라이선스 키", "라이센스 키", "제품 키", "등록 코드", "소프트웨어 라이선스 키", "소프트웨어 라이센스 키"]
+        var licenseAliases = Dictionary(uniqueKeysWithValues: licenseKeys.map { ($0, "key") })
+        for key in ["registered to", "registered name", "등록자", "등록 이름"] { licenseAliases[key] = "licensedTo" }
+        for key in ["registered email", "등록 이메일"] { licenseAliases[key] = "email" }
+        licenseAliases["버전"] = "version"
+        licenseAliases["회사"] = "company"
         var layout = ReceivedLayout()
         for credential in item.credentials {
             // Fields kept from other credentials have no section or type of their own.
@@ -185,7 +262,7 @@ nonisolated enum CredentialExchangeMapper {
             switch credential {
             case .basicAuthentication(let value): logins.append(value)
             case .creditCard(let value): cards.append(value)
-            case .note(let value): notes.append(value.content.value)
+            case .note(let value): if let text = nonblank(value.content.value) { notes.append(text) }
             case .totp(let value): totps.append(value)
             case .customFields(let value): fields += layout.add(value)
             case .wifi(let value): networks.append(value)
@@ -248,6 +325,24 @@ nonisolated enum CredentialExchangeMapper {
         var uris = item.scope?.urls.map { LoginURI(uri: $0.absoluteString, matchType: nil) } ?? []
         uris += item.scope?.androidApps.map { LoginURI(uri: "androidapp://" + $0.bundleID, matchType: nil) } ?? []
         let totp = validTOTPs.first?.uri
+        let providerKeys = ["sign in with", "sign in with sign in provider", "sign in with provider"]
+        let providers = fields.indices.filter { fields[$0].type == .text && providerKeys.contains(labelKey(fields[$0].name)) }
+        let federated = providers.count == 1 && cards.isEmpty && identity.isEmpty && networks.isEmpty && sshKeys.isEmpty && apiKeys.isEmpty
+        if federated, let index = providers.first, let provider = fields[index].value,
+           !provider.hasPrefix("item:") {
+            fields[index] = CustomField(name: FieldIntegrationSettings.Feature.signIn.defaultName,
+                                        value: OnePasswordExportMapper.providerName(provider), type: .text, linkedId: nil)
+        }
+        // In a mixed export split only an explicitly labelled software group.
+        // A generic "registration code" alongside a login may be its recovery code.
+        var software: [CustomField] = []
+        if !logins.isEmpty, ItemTemplate.parse(fields) == nil {
+            let indices = layout.softwareFields(in: fields)
+            if indices.contains(where: { licenseKeys.contains(labelKey(CustomFieldSections.displayLabel(fields[$0].name))) }) {
+                software = indices.map { fields[$0] }
+                for index in indices.reversed() { fields.remove(at: index) }
+            }
+        }
         var loginFields = fields
         for extra in validTOTPs.dropFirst() {
             let extraField = CustomField(name: "Additional TOTP", value: extra.uri, type: .hidden, linkedId: nil)
@@ -263,17 +358,17 @@ nonisolated enum CredentialExchangeMapper {
             return LoginURI(uri: "https://" + passkey.rpId, matchType: nil)
         } : uris
         var contents: [ItemContent] = logins.enumerated().map { index, login in
-            let rawUser = login.userName?.value
+            let rawUser = nonblank(login.userName?.value)
             let username = (rawUser?.isEmpty == false ? rawUser : nil)
                 ?? (index == 0 ? fallbackUsername : nil)
             return .login(LoginContent(username: username,
-                                       password: login.password?.value,
+                                       password: nonblank(login.password?.value),
                                        uris: passkeyURIs,
                                        totp: index == 0 ? totp : nil,
                                        notes: note,
                                        customFields: index == 0 ? loginFields : []))
         }
-        if logins.isEmpty, totp != nil || !passkeys.isEmpty {
+        if logins.isEmpty, totp != nil || !passkeys.isEmpty || federated {
             contents.append(.login(LoginContent(username: fallbackUsername,
                 password: nil, uris: passkeyURIs, totp: totp, notes: note, customFields: loginFields)))
         }
@@ -305,9 +400,19 @@ nonisolated enum CredentialExchangeMapper {
             let values = ["ssid": network.ssid?.value, "wifiPassword": network.passphrase?.value,
                           "security": network.networkSecurityType.map { OnePasswordExportMapper.templateValue("security", $0.value) }, "hidden": network.hidden?.value]
             contents.append(.secureNote(SecureNoteContent(notes: note,
-                customFields: ItemTemplate.router.serialize(values.compactMapValues { $0 }, preserving: fields))))
+                customFields: mappedFields(fields, template: .router, aliases: [
+                    "ssid": "ssid", "network name": "ssid", "base station name": "baseStation",
+                    "server ip address": "ipAddress", "wireless password": "wifiPassword"
+                ], values: values.compactMapValues { $0 }))))
+        }
+        if !software.isEmpty {
+            contents.append(.secureNote(SecureNoteContent(notes: nil, customFields:
+                mappedFields(software, template: .softwareLicense, aliases: licenseAliases))))
         }
         if contents.isEmpty, note != nil || !fields.isEmpty {
+            if ItemTemplate.parse(fields) == nil, fields.contains(where: { licenseKeys.contains(labelKey(CustomFieldSections.displayLabel($0.name))) }) {
+                fields = mappedFields(fields, template: .softwareLicense, aliases: licenseAliases)
+            }
             contents.append(.secureNote(SecureNoteContent(notes: note, customFields: fields)))
         }
 
@@ -593,14 +698,7 @@ nonisolated enum CredentialExchangeMapper {
                     androidApps.append(.init(bundleID: String(raw.dropFirst("androidapp://".count)), certificate: nil, name: nil))
                     continue
                 }
-                if !raw.contains("://"), let colon = raw.firstIndex(of: ":"),
-                   !raw[raw.index(after: colon)...].prefix(while: { $0 != "/" }).allSatisfy(\.isNumber) {
-                    skippedURLs += 1
-                    continue
-                }
-                let value = raw.contains("://") ? raw : "https://" + raw
-                guard let url = URL(string: value), ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
-                      let host = url.host, !host.isEmpty else { skippedURLs += 1; continue }
+                guard let url = LoginLink.webURL(raw) else { skippedURLs += 1; continue }
                 urls.append(url)
             }
             if let seed = login.totp, !seed.isEmpty {
@@ -885,22 +983,49 @@ nonisolated enum CredentialExchangeMapper {
         private struct Entry { let field: CustomField; var section: Int?; var kind: CustomFieldKind? }
         private var names: [String] = []
         private var entries: [Entry] = []
+        private var paths: [String: Int] = [:]
 
         mutating func add(_ group: ASImportableCredential.CustomFields) -> [CustomField] {
             var section: Int?
             let label = group.label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            // A group of one unnamed field gives the field its name instead.
-            if !label.isEmpty, group.fields.contains(where: { $0.label != nil && $0.label != label }),
+            let populated = group.fields.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if !label.isEmpty, !populated.isEmpty,
                names.count < CustomFieldSections.maximumSections {
                 section = names.count
                 names.append(String(label.prefix(CustomFieldSections.maximumNameLength)))
             }
-            let added = group.fields.map { value in
-                Entry(field: customField(value, section: group.label), section: section,
+            let added = populated.map { value in
+                var field = customField(value, section: group.label)
+                var membership = section
+                if label.isEmpty, let separator = field.name.range(of: " · ", options: .backwards) {
+                    let path = String(field.name[..<separator.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !path.isEmpty, paths[path] == nil, names.count < CustomFieldSections.maximumSections {
+                        paths[path] = names.count
+                        names.append(String(path.prefix(CustomFieldSections.maximumNameLength)))
+                    }
+                    membership = paths[path]
+                }
+                if labelKey(label) == "sign in with", field.type == .text {
+                    let name: String
+                    switch labelKey(field.name) {
+                    case "provider", "sign in provider", "service": name = "sign in with"
+                    case "account", "username", "email", "sign in account": name = "Sign-in account"
+                    default: name = field.name
+                    }
+                    field = CustomField(name: name, value: field.value, type: field.type, linkedId: field.linkedId)
+                }
+                return Entry(field: field, section: membership,
                       kind: fieldKind(value.fieldType).flatMap { $0.validationMessage(value.value) == nil ? $0 : nil })
             }
             entries += added
             return added.map(\.field)
+        }
+
+        func softwareFields(in fields: [CustomField]) -> [Int] {
+            fields.indices.filter { index in
+                guard entries.indices.contains(index), let section = entries[index].section else { return false }
+                return ["software license", "software licence", "소프트웨어 라이선스", "소프트웨어 라이센스"].contains(labelKey(names[section]))
+            }
         }
 
         mutating func fill(with fields: [CustomField]) {
@@ -916,15 +1041,20 @@ nonisolated enum CredentialExchangeMapper {
             let stored = fields.map(\.customField)
             guard CustomFieldSections.storageIndex(in: stored) == nil else { return fields }
             var members: [Int?] = [], kinds: [CustomFieldKind?] = []
-            var rest = entries[...]
+            // Template promotion can move or consume original fields. Match by
+            // occurrence, retaining distinct memberships for identical values.
+            var positions: [CustomField: [Int]] = [:]
+            for index in entries.indices.reversed() { positions[entries[index].field, default: []].append(index) }
             for field in stored {
-                let index = rest.firstIndex { $0.field == field }
-                members.append(index.flatMap { rest[$0].section })
-                kinds.append(index.flatMap { rest[$0].kind })
-                if let index { rest = rest[(index + 1)...] }
+                let index = positions[field]?.popLast()
+                members.append(index.flatMap { entries[$0].section })
+                kinds.append(index.flatMap { entries[$0].kind })
             }
             guard members.contains(where: { $0 != nil }) || kinds.contains(where: { $0 != nil }) else { return fields }
-            let layout = CustomFieldSections.references(names: names, member: members, fields: stored, storage: nil, kinds: kinds).encoded()
+            var layout = CustomFieldSections.references(names: names, member: members, fields: stored, storage: nil, kinds: kinds).encoded()
+            if !CustomFieldSections.fits(layout) {
+                layout = CustomFieldSections.references(names: names, member: members, fields: stored, storage: nil).encoded()
+            }
             guard CustomFieldSections.fits(layout) else { return fields }
             return fields + [DraftCustomField(CustomField(name: CustomFieldSections.fieldName, value: layout, type: .text, linkedId: nil))]
         }

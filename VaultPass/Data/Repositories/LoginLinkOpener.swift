@@ -19,7 +19,7 @@ struct LoginLinkOpener: LoginLinkOpening {
         let kind = LoginLink.classify(value)
         guard kind != .rejected else { return "This link is not supported." }
         guard kind != .mobileApp else { return "This app identifier only matches a login to an app and cannot be opened." }
-        let address = kind == .web && !value.contains("://") ? "https://" + value : value
+        let address = kind == .web ? LoginLink.webAddress(value) : value
         guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
               !Self.refusedSchemes.contains(scheme) else { return "This link is not supported." }
         #if canImport(AppKit)

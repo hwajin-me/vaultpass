@@ -897,11 +897,8 @@ nonisolated enum SignInProviders {
     /// The first web address of a linked login, used when the item signs in with another item.
     static func website(of item: VaultItem) -> URL? {
         guard case .login(let login) = item.content else { return nil }
-        for uri in login.uris where LoginLink.classify(uri.uri) == .web {
-            let address = uri.uri.contains("://") ? uri.uri : "https://" + uri.uri
-            if let url = URL(string: address), url.scheme?.lowercased() == "https" || url.scheme?.lowercased() == "http" {
-                return url
-            }
+        for uri in login.uris {
+            if let url = LoginLink.webURL(uri.uri) { return url }
         }
         return nil
     }

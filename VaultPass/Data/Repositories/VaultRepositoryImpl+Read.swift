@@ -4,6 +4,11 @@ import os.log
 extension VaultRepositoryImpl {
     // MARK: - Read side
 
+    /// The live array includes writes made before a bulk index rebuild.
+    func itemsIncludingArchived() async throws -> [VaultItem] {
+        items.filter { !$0.isDeleted }
+    }
+
     func allItems() async throws -> [VaultItem] {
         _bySelection[.allItems] ?? []
     }

@@ -146,6 +146,9 @@ struct IdentityDetailView: View {
                 // Flag and localized name for a stored code; Copy copies the name.
                 let country = CountryRegion.display(raw)
                 FieldRowView(label: label, value: country.text, itemId: item.id, onCopy: { _ in onCopy(country.name) })
+            } else if label == "Email", let raw = value {
+                FieldRowView(label: label, value: raw, itemId: item.id,
+                             url: CustomFieldKind.email.actionURL(raw), onCopy: onCopy)
             } else if label == "Phone", let raw = value {
                 FieldRowView(label: label, value: PhoneDisplay.text(raw), itemId: item.id,
                              url: PhoneDisplay.telURL(raw), onCopy: { _ in onCopy(raw) })

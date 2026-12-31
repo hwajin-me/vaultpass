@@ -200,7 +200,7 @@ final class CredentialTransferHistoryTests: XCTestCase {
         XCTAssertFalse(created(.changedInVaultPass))
     }
 
-    func testMissingFilesAreFoundByNameSizeAndCount() {
+    func testMissingFilesRequireVerifiedContentAndOneMatchPerAttachment() {
         func stored(_ name: String, _ size: Int) -> Attachment {
             Attachment(id: UUID().uuidString, fileName: name, encryptedKey: "", size: size, sizeName: "", url: nil, isUploadIncomplete: false)
         }
@@ -209,9 +209,14 @@ final class CredentialTransferHistoryTests: XCTestCase {
         }
         let files = [received("1", "scan.pdf", 100), received("2", "scan.pdf", 200)]
         let encrypted = CredentialImportAttachment.encryptedSize(100)
-        XCTAssertEqual(CredentialImportAttachment.missing(files, from: [stored("scan.pdf", encrypted)]).map(\.id), ["2"])
-        XCTAssertEqual(CredentialImportAttachment.missing([files[0], files[0]], from: [stored("scan.pdf", encrypted)]).count, 1)
-        XCTAssertEqual(CredentialImportAttachment.missing([files[0]], from: [stored("scan.pdf", 100)]).count, 1, "A plain size is another file")
+        let match = stored("scan.pdf", encrypted)
+        let verified = ["1": match.id]
+        XCTAssertEqual(CredentialImportAttachment.missing(files, from: [match]).map(\.id), ["1", "2"])
+        XCTAssertEqual(CredentialImportAttachment.missing(files, from: [match], verified: verified).map(\.id), ["2"])
+        XCTAssertEqual(CredentialImportAttachment.missing([files[0], files[0]], from: [match], verified: verified).count, 1)
+        let different = stored("scan.pdf", 100)
+        XCTAssertEqual(CredentialImportAttachment.missing([files[0]], from: [different], verified: ["1": different.id]).count, 1)
+        XCTAssertEqual(CredentialImportAttachment.missing(files, from: [stored("scan.pdf", encrypted)], verified: verified).count, 2)
         XCTAssertEqual(CredentialImportAttachment.missing(files, from: []).count, 2)
     }
 

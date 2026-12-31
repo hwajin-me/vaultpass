@@ -10,6 +10,7 @@ nonisolated struct QueueAttributes: ActivityAttributes {
     }
     let token: String
     let total: Int
+    var isImport: Bool? = nil
 }
 
 struct QueueCommand: LiveActivityIntent {

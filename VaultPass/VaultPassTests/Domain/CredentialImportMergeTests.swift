@@ -58,11 +58,155 @@ final class CredentialImportMergeTests: XCTestCase {
         return applier.result
     }
 
+
+    func testImportTemplateMarkerUpdatesOrdinaryNote() throws {
+        func note(_ id: String, _ fields: [CustomField]) -> VaultItem {
+            VaultItem(id: id, name: "Tool", isFavorite: false, isDeleted: false, creationDate: t0, revisionDate: t0,
+                content: .secureNote(SecureNoteContent(notes: "Keep", customFields: fields)))
+        }
+        let old = note("mine", [])
+        let received = entry(note("other", ItemTemplate.softwareLicense.serialize([:], configuration: .init())))
+        let changes = differences(old, received)
+        let draft = try XCTUnwrap(CredentialImportMerge.applying(Set(changes.map(\.key)), of: changes,
+                                                                  from: received, to: old, configuration: .init()))
+        XCTAssertEqual(ItemTemplate.parse(draft.metadataFields.map(\.customField), configuration: .init()), .softwareLicense)
+    }
+
+    func testDuplicateKeysRespectAccountPathPortAndEmptyUser() {
+        let original = CredentialImportIdentity.duplicateKeys(login(uris: ["https://a.example:9000/Work"]))
+        XCTAssertFalse(original.isEmpty)
+        XCTAssertTrue(original.isDisjoint(with: CredentialImportIdentity.duplicateKeys(login(uris: ["https://a.example:9000/work"]))))
+        XCTAssertTrue(original.isDisjoint(with: CredentialImportIdentity.duplicateKeys(login(uris: ["https://a.example:9001/Work"]))))
+        XCTAssertTrue(CredentialImportIdentity.duplicateKeys(login(username: nil)).isEmpty)
+    }
+
+    func testDuplicateSectionNamesAndFieldKindsSurviveMerge() throws {
+        var layout = CustomFieldSectionDraft([])
+        for value in ["one", "two"] {
+            let index = layout.addSection(named: "Details")
+            var custom = DraftCustomField(field("Value", value))
+            custom.kind = .password
+            layout.appendField(custom, section: index)
+        }
+        let old = login()
+        let received = entry(login("other", fields: layout.fields().map(\.customField)))
+        let changes = differences(old, received)
+        let saved = try XCTUnwrap(CredentialImportMerge.applying(Set(changes.map(\.key)), of: changes,
+                                                                  from: received, to: old, configuration: .init()))
+        let result = CustomFieldSectionDraft(saved.metadataFields)
+        XCTAssertEqual(result.sections, ["Details", "Details"])
+        XCTAssertEqual(result.entries.compactMap(\.section), [0, 1])
+        XCTAssertTrue(differences(VaultItem(saved), received).isEmpty)
+    }
+
+    func testUnreadableMiddleLayoutPreservesPositions() throws {
+        let old = login(fields: [field("A", "1"), field(CustomFieldSections.fieldName, "{bad"), field("B", "2"), field("C", "3")])
+        let incoming = entry(login("next", fields: [field("A", "1"), field("B", "changed")]))
+        let changes = differences(old, incoming)
+        let draft = try XCTUnwrap(CredentialImportMerge.applying(Set(changes.map(\.key)), of: changes,
+                                                                  from: incoming, to: old, configuration: .init()))
+        XCTAssertEqual(draft.metadataFields.map(\.value), ["1", "{bad", "changed"])
+    }
+
+    func testFileVerificationRequiresDistinctCompleteBlobs() {
+        let file = CredentialImportAttachment(id: "a", fileName: "f", size: 16) { Data(count: 16) }
+        let copy = CredentialImportAttachment(id: "b", fileName: "f", size: 16) { Data(count: 16) }
+        let blob = Attachment(id: "x", fileName: "f", encryptedKey: "", size: 81, sizeName: "", url: nil, isUploadIncomplete: false)
+        XCTAssertTrue(CredentialImportAttachment.missing([file], from: [blob], verified: ["a": "x"]).isEmpty)
+        XCTAssertEqual(CredentialImportAttachment.missing([file, copy], from: [blob], verified: ["a": "x", "b": "x"]), [copy])
+    }
+
+    func testFailedFirstReplacementBlocksLaterSiblingDeletion() async throws {
+        @MainActor final class Writer: CreateVaultItemUseCase {
+            let store: MockVaultRepository
+            init(_ store: MockVaultRepository) { self.store = store }
+            func execute(draft: DraftVaultItem) async throws -> VaultItem {
+                if draft.id == "first" { throw CredentialExchangeError.unavailable }
+                return try await store.create(draft)
+            }
+        }
+        let store = vault([login()])
+        store.storesCreations = true
+        let applier = CredentialImportApplier(vault: store, create: Writer(store), merger: nil, folders: [])
+        let work = ["first", "second"].map { (entry: entry(login($0)), action: CredentialImportAction.replace(itemID: "mine")) }
+        try await applier.apply(work, options: .init(), generation: store.sessionGeneration) { _ in }
+        XCTAssertEqual(applier.result.failed, ["first"])
+        XCTAssertEqual(applier.result.replaced, ["second"])
+        XCTAssertEqual(store.deleteCallCount, 0)
+    }
+
+    func testAuditSection() throws {
+        func make(_ names: [String]) -> [CustomField] {
+            var layout = CustomFieldSectionDraft([])
+            for name in names {
+                let index = layout.addSection(named: name)
+                layout.appendField(DraftCustomField(field("PIN", name == "Work" ? "11" : "22")), section: index)
+            }
+            return layout.fields().map(\.customField)
+        }
+        let old = login(fields: make(["Work", "Home"]))
+        let src = entry(login("theirs", fields: make(["Home", "Work"])))
+        let changes = differences(old, src)
+        guard let out = CredentialImportMerge.applying(Set(changes.map(\.key)), of: changes, from: src, to: old, configuration: .init()) else { return }
+        let layout = CustomFieldSectionDraft(out.metadataFields)
+        let pairs = layout.entries.compactMap { e in e.section.map { layout.sections[$0] + "=" + (e.field.value ?? "") } }
+        XCTAssertEqual(pairs.sorted(), ["Home=22", "Work=11"])
+    }
+
+    func testAuditIncompleteBlob() {
+        let f = CredentialImportAttachment(id: "a", fileName: "report", size: 16, load: { Data(count: 16) })
+        let old = Attachment(id: "x", fileName: "report", encryptedKey: "", size: 81, sizeName: "", url: nil, isUploadIncomplete: true)
+        XCTAssertEqual(CredentialImportAttachment.missing([f], from: [old]).count, 1)
+    }
+
+    func testAuditPaddedSize() {
+        let f = CredentialImportAttachment(id: "a", fileName: "report", size: 31, load: { Data(count: 31) })
+        let old = Attachment(id: "x", fileName: "report", encryptedKey: "", size: CredentialImportAttachment.encryptedSize(16), sizeName: "", url: nil, isUploadIncomplete: false)
+        XCTAssertEqual(CredentialImportAttachment.missing([f], from: [old]).count, 1)
+    }
     func testContentsGiveEveryWebsiteAUniqueRowEvenForEquivalentURLs() {
         let incoming = entry(login(uris: ["https://a.example", "https://A.example:443/", "https://b.example"]))
         let rows = CredentialImportMerge.contents(of: incoming).filter { $0.label == "Website" }
         XCTAssertEqual(rows.count, 3)
         XCTAssertEqual(Set(rows.map(\.id)).count, rows.count)
+    }
+
+    func testFilesAndIconUploadBeforeResolvingForwardSignInLink() async throws {
+        let store = vault([]), uploader = IconUploader()
+        store.storesCreations = true
+        var site = entry(login("site"), target: nil)
+        site.origin.signInSourceID = "provider"
+        site.origin.attachments = ["a.ovpn", "b.ovpn"].map { name in
+            CredentialImportAttachment(id: name, fileName: name, size: 1) { Data([2]) }
+        }
+        site.origin.icon = CredentialImportAttachment(id: "i", fileName: "i.png", size: 1) { Data([1]) }
+        var account = entry(login("account", name: "Provider"), key: "provider", target: nil)
+        account.origin.sourceItemID = "provider"
+        let applier = CredentialImportApplier(vault: store, create: CreateVaultItemUseCaseImpl(repository: store),
+                                              merger: nil, uploader: uploader, processIcon: { $0 }, folders: [])
+        try await applier.apply([(site, .create), (account, .create)], options: .init(), generation: store.sessionGeneration) { _ in }
+        XCTAssertEqual(uploader.names, ["a.ovpn", "b.ovpn", "vaultpass-icon.png"])
+        let saved = try await store.itemDetail(id: site.id)
+        XCTAssertEqual(saved.itemMetadata(configuration: .init()).signInItemID, account.id)
+        XCTAssertTrue(saved.metadataFields.contains { $0.value == "attachment:stored" })
+    }
+
+    func testLockWhileInflatingAttachmentStopsUpload() async throws {
+        let store = vault([]), uploader = IconUploader()
+        store.storesCreations = true
+        var site = entry(login("site"), target: nil)
+        site.origin.attachments = [CredentialImportAttachment(id: "a", fileName: "a.txt", size: 1) {
+            // The attachment loader runs on a detached task. Finish the lock before returning bytes.
+            DispatchQueue.main.sync { store.clearSession() }
+            return Data([1])
+        }]
+        let applier = CredentialImportApplier(vault: store, create: CreateVaultItemUseCaseImpl(repository: store),
+                                              merger: nil, uploader: uploader, folders: [])
+        do {
+            try await applier.apply([(site, .create)], options: .init(), generation: store.sessionGeneration) { _ in }
+            XCTFail("Expected a lock")
+        } catch VaultError.vaultLocked {}
+        XCTAssertTrue(uploader.names.isEmpty)
     }
 
     func testReceivedIconIsSetOnceAndNeverReplacesOne() async throws {
@@ -413,6 +557,7 @@ final class CredentialImportMergeTests: XCTestCase {
         let trashPreview = try await CredentialImportReview.preview(CredentialImportBatch(drafts: [incomingDraft], pending: []),
                                                                     vault: trashStore, generation: trashStore.sessionGeneration)
         let trashEntry = try XCTUnwrap(trashPreview.entries.first)
+        XCTAssertFalse(trashEntry.isDuplicate)
         XCTAssertEqual(trashEntry.origin.passkeyCount, 0) // origin.passkeyCount starts 0 in raw batch; check draft directly
         guard case .login(let keptLogin) = trashEntry.draft.content else { return XCTFail("Expected login") }
         XCTAssertEqual(keptLogin.passkeys.map(\.credentialId), [credID])

@@ -18,7 +18,7 @@ nonisolated enum DetailLayout {
     /// The sections of a type in their standard order.
     static func parts(for type: ItemType) -> [DetailPart] {
         let own: [DetailPart] = switch type {
-        case .login: [.main, .passkeys, .codes, .websites, .notes, .custom]
+        case .login: [.main, .passkeys, .codes, .websites, .notes, .wifi, .custom]
         case .card, .sshKey: [.main, .notes, .custom]
         case .identity: [.template, .main, .identification, .contact, .address, .notes, .wifi, .custom]
         case .secureNote: [.template, .wifi, .notes, .custom]

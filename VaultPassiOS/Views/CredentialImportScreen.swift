@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Shows the import whenever a transfer arrives or the user opens it from Settings.
 struct CredentialImportPresentation: ViewModifier {
@@ -18,6 +19,7 @@ struct CredentialImportPresentation: ViewModifier {
 struct CredentialImportScreen: View {
     @ObservedObject var model: CredentialExchangeViewModel
     @Environment(\.dismiss) private var dismiss
+    @State private var choosingArchive = false
     @State private var previewed: CredentialImportEntry?
 
     var body: some View {
@@ -26,6 +28,13 @@ struct CredentialImportScreen: View {
                 if let progress = model.progress { running(progress) } else { form }
             }
             .navigationTitle("Import")
+            .fileImporter(isPresented: $choosingArchive,
+                          allowedContentTypes: [UTType(filenameExtension: "1pux", conformingTo: .zip) ?? .zip]) { result in
+                switch result {
+                case .success(let url): model.importOnePasswordFile(url)
+                case .failure: model.fileSelectionFailed()
+                }
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if let progress = model.progress {
@@ -105,6 +114,17 @@ struct CredentialImportScreen: View {
             step(3, "Choose what to export, then choose VaultPass.")
         } header: { Text("From 1Password") } footer: {
             Text("Passkeys are included. 1Password sends them only from iPhone and iPad, not from a Mac.")
+        }
+        if model.canReadOnePasswordFiles {
+            Section {
+                Button { choosingArchive = true } label: {
+                    Label("Choose .1pux File…", systemImage: "doc.zipper")
+                }
+                .accessibilityIdentifier("import.1pux")
+                .disabled(model.readOnly)
+            } header: { Text("1Password files and custom icons") } footer: {
+                Text("Choose a 1Password export to include attached files, custom icons and item links. Transfer passkeys directly from 1Password. The export is unencrypted. Delete it after import.")
+            }
         }
         Section {
             step(1, "Open Passwords.")
@@ -221,6 +241,9 @@ struct CredentialImportScreen: View {
                 VStack(alignment: .leading) {
                     Text(entry.draft.name).font(Typography.fieldValue)
                     Text(model.status(for: entry)).font(Typography.fieldLabel).foregroundStyle(.secondary)
+                    if entry.origin.icon != nil {
+                        Label("Custom icon", systemImage: "photo").font(.footnote)
+                    }
                 }
             }
             CredentialImportActionPicker(model: model, entry: entry, showSingleAction: false)

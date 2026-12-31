@@ -9,11 +9,15 @@ import Foundation
 final class MockVaultRepository: VaultRepository {
 
     private var generationStorage: UInt64 = 0
-    /// How often callers read the generation: lets a test wait until an operation has started.
-    private(set) var sessionGenerationReads = 0
+    /// Simulate locking between a session snapshot and its next validation.
+    var lockAfterNextSnapshot = false
     var sessionGeneration: UInt64 {
-        sessionGenerationReads += 1
-        return generationStorage
+        let snapshot = generationStorage
+        if lockAfterNextSnapshot {
+            lockAfterNextSnapshot = false
+            clearSession()
+        }
+        return snapshot
     }
     func populate(items: [VaultItem], folders: [Folder], organizations: [Organization],
                   collections: [OrgCollection], syncedAt: Date, expectedGeneration: UInt64) throws {
@@ -65,7 +69,9 @@ final class MockVaultRepository: VaultRepository {
         populatedCollections   = collections
     }
 
-    func clearVault() async {
+    func clearVault() async { clearSession() }
+
+    func clearSession() {
         generationStorage &+= 1
         populatedItems         = []
         populatedFolders       = []

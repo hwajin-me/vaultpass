@@ -9,6 +9,10 @@ import Foundation
 /// number) are never written to `ssn`: that field means a US Social Security number to every
 /// other Bitwarden client and to AutoFill.
 nonisolated enum ItemTemplate: String, CaseIterable {
+    case document
+    case rewardProgram = "reward-program"
+    case medicalRecord = "medical-record"
+    case cryptoWallet = "crypto-wallet"
     case certificate
     case person
     case bankAccount = "bank-account"
@@ -86,6 +90,10 @@ nonisolated enum ItemTemplate: String, CaseIterable {
         case .softwareLicense: "Software License"
         case .bankAccount: "Bank Account"
         case .router: "Router / Wi-Fi"
+        case .document: "Document"
+        case .rewardProgram: "Reward Program"
+        case .medicalRecord: "Medical Record"
+        case .cryptoWallet: "Crypto Wallet"
         case .certificate: "Certificate"
         case .apiCredential: "API Credential"
         case .idCard: "ID Card"
@@ -115,6 +123,10 @@ nonisolated enum ItemTemplate: String, CaseIterable {
         case .softwareLicense: "key"
         case .bankAccount: "building.columns"
         case .router: "wifi.router"
+        case .document: "doc"
+        case .rewardProgram: "gift"
+        case .medicalRecord: "cross.case"
+        case .cryptoWallet: "wallet.pass"
         case .certificate: "doc.badge.plus"
         case .apiCredential: "key.horizontal"
         case .idCard, .jpMyNumberCard, .jpResidenceCard, .krResidentRegistrationCard: "person.crop.rectangle"
@@ -214,6 +226,14 @@ nonisolated enum ItemTemplate: String, CaseIterable {
                     .init(key: "ssid", label: "Network Name (SSID)"), .init(key: "wifiPassword", label: "Wi-Fi Password", hidden: true),
                     .init(key: "security", label: "Security", options: ["WPA3", "WPA2", "WPA", "WEP", "None"]),
                     .init(key: "hidden", label: "Hidden Network", toggle: true), .init(key: "storagePassword", label: "Attached Storage Password", hidden: true)]
+        case .document:
+            return [.init(key: "reference", label: "Reference")]
+        case .rewardProgram:
+            return [.init(key: "program", label: "Program"), .init(key: "member", label: "Member ID", hidden: true)]
+        case .medicalRecord:
+            return [.init(key: "provider", label: "Provider"), .init(key: "record", label: "Record Number", hidden: true)]
+        case .cryptoWallet:
+            return [.init(key: "network", label: "Network"), .init(key: "address", label: "Public Address")]
         case .certificate:
             return [.init(key: "file", label: "File"), .init(key: "format", label: "Format"),
                     .init(key: "subject", label: "Subject"), .init(key: "serial", label: "Serial Number"),

@@ -33,7 +33,7 @@ final class CredentialExchangeViewModel: ObservableObject {
     @Published private(set) var preview: CredentialImportPreview? {
         didSet {
             updateReviewRows()
-            duplicates = (preview?.entries ?? []).filter { $0.isDuplicate && $0.prior == nil }
+            duplicates = (preview?.entries ?? []).filter { $0.continuation == nil && $0.isDuplicate && $0.prior == nil }
             canOverwriteDuplicates = duplicates.contains { duplicateOverwrite($0) != nil }
             canReplaceDuplicates = duplicates.contains { duplicateReplacement($0) != nil }
         }
@@ -156,12 +156,25 @@ final class CredentialExchangeViewModel: ObservableObject {
     private let merger: (any CredentialImportPasskeyMerging)?
     private let uploader: (any UploadAttachmentUseCase)?
     /// VaultPass IDs of the items imported from the open review, by source item ID.
+    private var pendingRevisions: [String: Date] = [:]
+    private var pendingLinks: [String: CredentialImportOrigin] = [:]
     private var importedItemIDs: [String: String] = [:]
     private let verifyPassword: (@MainActor (Data) async throws -> Void)?
     private let vaultFiles: (any ImportVaultFileUseCase)?
     private let vaultExport: (any ExportVaultFileUseCase)?
-    private var operation: Task<Void, Never>?
+    private var operation: Task<Void, Never>? {
+        willSet { operation?.cancel() }
+    }
+    private var completionTask: Task<Void, Never>?
+    private var reviewEpoch: UInt64 = 0
+    private var historyEpoch: UInt64 = 0
     var onImportCompleted: (() -> Void)?
+    var importCoordination: (any ImportCoordination)?
+    private let syncBarrier: (any ImportSyncBarrier)?
+    var refreshForImport: (@MainActor () async throws -> Void)?
+    private var retainedOriginals = Set<String>()
+    private var unconfirmedWrites = Set<String>()
+    private var reviewRevision: UInt64?
     /// The guided two-way sync; nil where it is not offered.
     let appleSync: AppleSyncViewModel?
 
@@ -173,6 +186,7 @@ final class CredentialExchangeViewModel: ObservableObject {
          availability: @escaping @MainActor () -> String? = { nil },
          merger: (any CredentialImportPasskeyMerging)? = nil,
          uploader: (any UploadAttachmentUseCase)? = nil,
+         syncBarrier: (any ImportSyncBarrier)? = nil,
          verifyPassword: (@MainActor (Data) async throws -> Void)? = nil,
          appleSync: AppleSyncViewModel? = nil,
          vaultFiles: (any ImportVaultFileUseCase)? = nil,
@@ -192,6 +206,7 @@ final class CredentialExchangeViewModel: ObservableObject {
         self.merger = merger ?? (vault as? any CredentialImportPasskeyMerging)
         self.verifyPassword = verifyPassword
         self.uploader = uploader
+        self.syncBarrier = syncBarrier
     }
 
     var canReadOnePasswordFiles: Bool { onePassword != nil }
@@ -212,7 +227,9 @@ final class CredentialExchangeViewModel: ObservableObject {
         case .importing:
             // The destination is only for new items; an overwritten one stays where it is.
             let hasDestination = organizationID == nil || !collectionIDs.isEmpty
-                || !selection.contains { (actions[$0] ?? .create) == .create }
+                || preview?.entries.contains(where: {
+                    selection.contains($0.id) && $0.continuation == nil && action(for: $0) == .create
+                }) != true
             return preview != nil && hasDestination
                 && (destination == nil || destinationConfirmed)
         case .hub, .onePassword, .history, .appleSync, .vaultFile, .vaultExport:
@@ -303,6 +320,7 @@ final class CredentialExchangeViewModel: ObservableObject {
     /// The actions an entry offers: always a new item; an update when the same source item was
     /// received before into an item of the same kind; adding passkeys to a matching login.
     func options(for entry: CredentialImportEntry) -> [CredentialImportAction] {
+        if entry.continuation != nil { return [.create] }
         var result: [CredentialImportAction] = [.create]
         // Reading the kind must not materialize a VaultItem (including all fields and URIs)
         // once per candidate, particularly for large groups of similarly named duplicates.
@@ -322,7 +340,7 @@ final class CredentialExchangeViewModel: ObservableObject {
             result.append(.overwrite(itemID: target.itemID))
         }
         for itemID in ([entry.prior].compactMap { $0?.state == .missing ? nil : $0?.itemID } + entry.overwriteTargets.map(\.itemID)).uniqued()
-        where existingItems[itemID].map({ $0.canBeReplacedByImport && CredentialImportApplier.kind($0.content) == kind }) == true {
+        where !retainedOriginals.contains(itemID) && existingItems[itemID].map({ $0.canBeReplacedByImport && CredentialImportApplier.kind($0.content) == kind }) == true {
             result.append(.replace(itemID: itemID))
         }
         if canAddPasskeysToExisting, entry.origin.passkeyCount > 0, let target = entry.mergeTarget {
@@ -333,7 +351,7 @@ final class CredentialExchangeViewModel: ObservableObject {
 
     func title(for action: CredentialImportAction, in entry: CredentialImportEntry) -> String {
         switch action {
-        case .create: "Add as new item"
+        case .create: entry.continuation == nil ? "Add as new item" : "Resume saved item"
         case .update: "Update the item received before"
         case .overwrite(let id):
             "Overwrite “\(Self.targetTitle(id, in: entry))”"
@@ -358,6 +376,8 @@ final class CredentialExchangeViewModel: ObservableObject {
     }
 
     func status(for entry: CredentialImportEntry) -> String {
+        if entry.continuation != nil { return "Saved. Resume remaining files, picture or archive." }
+        if unconfirmedWrites.contains(entry.id) { return "Save unconfirmed. Check the vault before importing again." }
         if let prior = entry.prior {
             switch prior.state {
             case .unchanged where isUnchangedRepeat(entry): return "Unchanged since last transfer"
@@ -368,8 +388,8 @@ final class CredentialExchangeViewModel: ObservableObject {
         }
         var parts: [String] = []
         if entry.isDuplicate {
-            let inBatchOnly = entry.isInBatchDuplicate && entry.overwriteTargets.isEmpty && entry.mergeTarget == nil
-            parts.append(inBatchOnly ? "Duplicate in this import" : "Duplicate")
+            let inBatchOnly = entry.isInBatchDuplicate
+            parts.append(entry.similarAccount ? "Similar account, different URL. Review before importing." : (inBatchOnly ? "Duplicate in this import" : "Duplicate"))
             switch action(for: entry) {
             case .overwrite(let id):
                 if let found = differences(entry, with: id) {
@@ -388,6 +408,8 @@ final class CredentialExchangeViewModel: ObservableObject {
         if entry.origin.isArchived { parts.append("Archived in source") }
         if entry.origin.passkeyCount > 0 { parts.append(entry.mergeTarget == nil ? "Has passkey" : "Passkey for an existing login") }
         if !entry.origin.attachments.isEmpty { parts.append("Has attached files") }
+        if entry.origin.missingAttachments > 0 { parts.append("Files missing from export") }
+        if entry.requiresExplicitTarget && !entry.overwriteTargets.isEmpty { parts.append("Choose a target manually") }
         return parts.isEmpty ? "New" : parts.joined(separator: " · ")
     }
 
@@ -426,7 +448,7 @@ final class CredentialExchangeViewModel: ObservableObject {
             if let prior = entry.prior, offered.contains(.update(itemID: prior.itemID)) {
                 chosen[entry.id] = .update(itemID: prior.itemID)
                 if prior.state == .unchanged, !isUnchangedRepeat(entry) { selected.insert(entry.id) }
-            } else if entry.isDuplicate, let target = entry.mergeTarget, offered.contains(.addPasskeys(itemID: target.itemID)) {
+            } else if entry.isDuplicate, !entry.similarAccount, let target = entry.mergeTarget, offered.contains(.addPasskeys(itemID: target.itemID)) {
                 // The login is there already, its passkey is not (the preview drops those the vault
                 // has): left out as a plain duplicate, the passkey would be lost unnoticed. Adding
                 // it asks for confirmation before anything is written.
@@ -442,7 +464,7 @@ final class CredentialExchangeViewModel: ObservableObject {
     }
 
     private func duplicateOverwrite(_ entry: CredentialImportEntry, offered: [CredentialImportAction]? = nil) -> CredentialImportAction? {
-        guard entry.isDuplicate else { return nil }
+        guard entry.isDuplicate, !entry.isInBatchDuplicate, !entry.requiresExplicitTarget, entry.overwriteTargets.count == 1 else { return nil }
         return (offered ?? options(for: entry)).first { if case .overwrite = $0 { true } else { false } }
     }
 
@@ -457,7 +479,9 @@ final class CredentialExchangeViewModel: ObservableObject {
 
     /// Best match first, as offered.
     private func duplicateReplacement(_ entry: CredentialImportEntry) -> CredentialImportAction? {
-        options(for: entry).first { if case .replace = $0 { true } else { false } }
+        guard !entry.isInBatchDuplicate, !entry.requiresExplicitTarget, entry.overwriteTargets.count == 1 else { return nil }
+        let options = options(for: entry).filter { if case .replace = $0 { true } else { false } }
+        return options.count == 1 ? options.first : nil
     }
 
     /// Kept with `duplicates`, for the same reason.
@@ -508,6 +532,7 @@ final class CredentialExchangeViewModel: ObservableObject {
 
     /// The existing item the entry's action changes or deletes.
     func existingItem(for entry: CredentialImportEntry) -> VaultItem? {
+        if let task = entry.continuation { return existingItems[task.itemID] }
         let action = action(for: entry)
         if case .replace(let id) = action { return existingItems[id] }
         return Self.target(action).flatMap { existingItems[$0] }
@@ -609,13 +634,8 @@ final class CredentialExchangeViewModel: ObservableObject {
             let ids = Set(received.compactMap(PasskeyIdentity.init))
             passkeys = old.passkeys.filter { PasskeyIdentity($0).map(ids.contains) != true }.count
         }
-        // Each received file stands for one stored file of that name and size.
-        var received = entry.origin.attachments
-        let files = existing.attachments.filter { file in
-            guard let index = received.firstIndex(where: { CredentialImportAttachment.missing([$0], from: [file]).isEmpty }) else { return true }
-            received.remove(at: index)
-            return false
-        }.count
+        // Until verified byte-for-byte, every original file is at risk.
+        let files = existing.attachments.count - Set(entry.verifiedMatches(for: existing).values).count
         return (passkeys, files)
     }
 
@@ -682,6 +702,13 @@ final class CredentialExchangeViewModel: ObservableObject {
         let options = importOptions()
         switch action(for: entry) {
         case .create:
+            if let task = entry.continuation {
+                guard let stored = existingItems[task.itemID] else { return nil }
+                return .init(draft: DraftVaultItem(stored), base: stored,
+                             files: task.files ? entry.origin.attachments : [], links: links,
+                             isArchived: stored.isArchived || task.archive, isConcealed: concealedItemIDs.contains(stored.id),
+                             configuration: configuration)
+            }
             let folder = CredentialImportApplier.sourceFolder(entry, options: options)
             // A folder the import makes has no ID yet.
             let known = folder.flatMap { name in folders.first { $0.name.lowercased() == name.lowercased() } }
@@ -705,7 +732,8 @@ final class CredentialExchangeViewModel: ObservableObject {
                 ItemMetadata.set(configuration.signIn.fieldName, value: "", in: &draft.metadataFields, configuration: configuration)
             }
             return .init(draft: draft, base: existing,
-                         files: keys.contains(.attachments) ? CredentialImportAttachment.missing(entry.origin.attachments, from: existing.attachments) : [],
+                         files: keys.contains(.attachments) ? CredentialImportAttachment.missing(entry.origin.attachments,
+                            from: existing.attachments, verified: entry.verifiedMatches(for: existing)) : [],
                          passkeysFrom: keys.contains(.passkeys) ? entry.draft : nil,
                          links: keys.contains(.links) ? links : .init(), isConcealed: concealedItemIDs.contains(id), configuration: configuration)
         case .addPasskeys(let id):
@@ -732,7 +760,10 @@ final class CredentialExchangeViewModel: ObservableObject {
     // MARK: - Navigation
 
     func refreshAccess() async {
-        readOnly = await vault.isReadOnly()
+        let epoch = reviewEpoch
+        let result = await vault.isReadOnly()
+        guard !Task.isCancelled, epoch == reviewEpoch else { return }
+        readOnly = result
         // The repository reports only "read-only"; with no stored account the cause is signing in.
         accessBlock = readOnly ? (currentDestination() == nil ? .noAccount : .offline) : nil
     }
@@ -749,9 +780,11 @@ final class CredentialExchangeViewModel: ObservableObject {
                     await refreshAccess()
                 case .appleSync:
                     await refreshAccess()
+                    try Task.checkCancellation()
                     await appleSync?.refresh(onlyIfUsed: false)
                 case .history:
                     await refreshAccess()
+                    try Task.checkCancellation()
                     await loadHistory()
                 case .importing:
                     try await requireAccess()
@@ -948,6 +981,7 @@ final class CredentialExchangeViewModel: ObservableObject {
             defer { if !Task.isCancelled { busy = false } }
             do {
                 try await trashImportedFile(file)
+                try Task.checkCancellation()
                 fileTrashed = true
                 importedFile = nil
             } catch { show(error) }
@@ -974,11 +1008,14 @@ final class CredentialExchangeViewModel: ObservableObject {
                 organizations = loadedOrganizations
                 // Items can only be added to collections the user may edit.
                 collections = loadedCollections.filter { !$0.readOnly }
+                let initialRevision = await vault.itemsRevision
                 var received = try await load()
                 try Task.checkCancellation()
+                reviewRevision = initialRevision
                 importedFile = file
                 try await loadTargets(&received)
                 await linkPriorTransfers(&received)
+                try await verifyFiles(&received)
                 try Task.checkCancellation()
                 applyDefaults(received)
                 // A 1Password vault becomes a folder unless the user chooses otherwise, so the
@@ -1082,6 +1119,7 @@ final class CredentialExchangeViewModel: ObservableObject {
 
     private func performExport() async throws {
         let selected = selection
+        let transferScope = currentDestination()?.scope
         let revisions = Dictionary(exportItems.map { ($0.id, $0.revisionDate) }, uniquingKeysWith: { first, _ in first })
         do {
             let verified = repromptVerified
@@ -1089,14 +1127,15 @@ final class CredentialExchangeViewModel: ObservableObject {
             repromptVerified = false
             let result = try await exporter.execute(itemIDs: selected, repromptVerified: verified)
             try Task.checkCancellation()
-            await record(.sent, outcome: .handedOff, counterpart: "the app chosen in macOS",
+            await record(.sent, outcome: .handedOff, counterpart: "the app chosen in macOS", scope: transferScope,
                          marks: Self.marks(result.exportedItemIDs, revisions: revisions))
+            try Task.checkCancellation()
             message = "Handed \(result.exportedItems) items to macOS. " + result.lossDescription
             exportItems = []
             selection = []
         } catch CredentialExchangeError.resultUnknown {
             // Never resend automatically: the history marks these as possibly sent.
-            await record(.sent, outcome: .resultUnknown, counterpart: "the app chosen in macOS",
+            await record(.sent, outcome: .resultUnknown, counterpart: "the app chosen in macOS", scope: transferScope,
                          marks: Self.marks(selected, revisions: revisions))
             throw CredentialExchangeError.resultUnknown
         }
@@ -1113,11 +1152,87 @@ final class CredentialExchangeViewModel: ObservableObject {
             fieldConfiguration: FieldIntegrations.current, knownItems: known, fields: choices)
     }
 
+    /// A revision can change while the user is reviewing, or while a second
+    /// device is saving. Never silently turn a new match into an overwrite.
+    private func checkNewMatches(_ preview: CredentialImportPreview) async throws {
+        let revision = await vault.itemsRevision
+        guard revision != reviewRevision || refreshForImport != nil else { return }
+        let candidates = preview.entries.filter {
+            selection.contains($0.id) && $0.continuation == nil && action(for: $0) == .create && !$0.isDuplicate
+        }
+        guard !candidates.isEmpty else { return }
+        let current = try await vault.itemsIncludingArchived()
+        try Task.checkCancellation()
+        let conflicts = try await Self.conflictingEntries(current: current, candidates: candidates)
+        try Task.checkCancellation()
+        if !conflicts.isEmpty {
+            selection.subtract(conflicts)
+            throw CredentialExchangeError.changedSincePreview
+        }
+    }
+
+    @concurrent private static func conflictingEntries(current: [VaultItem], candidates: [CredentialImportEntry]) async throws -> [String] {
+        var keys = Set<CredentialImportIdentity.Key>()
+        var signatures = Set<CredentialImportIdentity.Signature>()
+        for item in current where !item.isDeleted {
+            try Task.checkCancellation()
+            keys.formUnion(CredentialImportIdentity.duplicateKeys(item))
+            keys.formUnion(CredentialImportIdentity.comparisonKeys(item.content))
+            signatures.insert(CredentialImportIdentity.signature(name: item.name, content: item.content))
+        }
+        return try candidates.compactMap { entry -> String? in
+            try Task.checkCancellation()
+            let item = VaultItem(entry.draft)
+            let signature = CredentialImportIdentity.signature(name: item.name, content: item.content)
+            let same = entry.origin.attachments.isEmpty && entry.origin.missingAttachments == 0
+                && entry.origin.icon == nil && signatures.contains(signature)
+            let conflict = same || !keys.isDisjoint(with: CredentialImportIdentity.duplicateKeys(item))
+                || !keys.isDisjoint(with: CredentialImportIdentity.comparisonKeys(item.content))
+            return conflict ? entry.id : nil
+        }
+    }
+
     private func performImport() async throws {
         guard let preview else { return }
         if let destination, currentDestination()?.scope != destination.scope {
             throw CredentialExchangeError.destinationChanged
         }
+        let generation = await vault.sessionGeneration
+        let coordination = importCoordination
+        let token = UUID()
+        defer { coordination?.endImport(token) }
+        try await coordination?.beginImport(token)
+        if let refreshForImport {
+            do { try await refreshForImport() }
+            catch is CancellationError { throw CancellationError() }
+            catch { throw CredentialExchangeError.refreshFailed }
+        }
+        try Task.checkCancellation()
+        guard generation == (await vault.sessionGeneration) else { throw VaultError.vaultLocked }
+        guard destination?.scope == currentDestination()?.scope else { throw CredentialExchangeError.destinationChanged }
+        guard coordination?.peerImporting != true else { throw CredentialExchangeError.peerImport }
+        let uncertain = selection.intersection(unconfirmedWrites)
+        if !uncertain.isEmpty {
+            selection.subtract(uncertain)
+            throw CredentialExchangeError.unconfirmedSave
+        }
+        try await syncBarrier?.beginImportWrites(token, generation: generation)
+        do {
+            try await applyReviewedImport(preview, generation: generation, coordination: coordination)
+        } catch {
+            await syncBarrier?.endImportWrites(token)
+            throw error
+        }
+        await syncBarrier?.endImportWrites(token)
+    }
+
+    private func applyReviewedImport(_ preview: CredentialImportPreview, generation: UInt64,
+                                     coordination: (any ImportCoordination)?) async throws {
+        try await checkNewMatches(preview)
+        let currentFolders = try await vault.folders()
+        try Task.checkCancellation()
+        guard generation == (await vault.sessionGeneration) else { throw VaultError.vaultLocked }
+        folders = currentFolders
         let work = preview.entries.filter { selection.contains($0.id) }
             .map { (entry: $0, action: action(for: $0)) }
         let choices = work.reduce(into: [String: CredentialImportFieldChoice]()) { choices, item in
@@ -1125,6 +1240,7 @@ final class CredentialExchangeViewModel: ObservableObject {
             let keys = chosenFields(for: item.entry)
             choices[item.entry.id] = .init(keys: keys, isComplete: found.allSatisfy { keys.contains($0.key) })
         }
+        let transferScope = destination?.scope
         let start = completed
         total = start + work.count
         stopRequested = false
@@ -1132,6 +1248,11 @@ final class CredentialExchangeViewModel: ObservableObject {
         self.progress = progress
         defer { progress.finish() }
         #if os(iOS)
+        // Keep the display awake only while applying the reviewed changes. Vault lock
+        // and task expiration still cancel the operation independently.
+        let previousIdleSetting = UIApplication.shared.isIdleTimerDisabled
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer { UIApplication.shared.isIdleTimerDisabled = previousIdleSetting }
         let activity = ImportActivity()
         activity.start(progress) { [weak self, weak progress] in
             guard let self, let progress, self.progress === progress else { return }
@@ -1140,19 +1261,21 @@ final class CredentialExchangeViewModel: ObservableObject {
         var succeeded = false
         defer { activity.finish(succeeded && !Task.isCancelled) }
         #endif
-        let generation = await vault.sessionGeneration
         let applier = CredentialImportApplier(vault: vault, create: create, merger: merger, uploader: uploader,
+                                              downloader: AttachmentIconService.shared.download,
                                               processIcon: { try await AttachmentIconService.processOffMain($0) },
                                               discardIcon: { try await AttachmentIconService.shared.delete?.execute(cipherId: $0, attachmentId: $1) },
                                               folders: folders)
         // Links may point to items of this file that were imported before, now or on another day.
         let known = importedItemIDs.merging(Self.linkTargets(preview.entries)) { imported, _ in imported }
-        let options = importOptions(known: known, choices: choices)
+        var options = importOptions(known: known, choices: choices)
+        options.pendingLinks = pendingLinks
+        options.pendingRevisions = pendingRevisions
         // One list rebuild for the whole import, however it ends.
         await vault.beginBulkChanges()
         var failure: Error?
         do {
-            try await applier.apply(work, options: options, generation: generation, shouldStop: { stopRequested }) { event in
+            try await applier.apply(work, options: options, generation: generation, shouldStop: { Task.isCancelled || stopRequested || coordination?.peerImporting == true }) { event in
                 progress.handle(event)
                 #if os(iOS)
                 activity.update(progress)
@@ -1166,26 +1289,38 @@ final class CredentialExchangeViewModel: ObservableObject {
         await vault.endBulkChanges()
         let result = applier.result
         #if os(iOS)
-        succeeded = failure == nil && !result.wasStopped && result.failed.isEmpty && result.attachmentFailures.isEmpty
+        succeeded = failure == nil && !result.needsAttention
         #endif
-        completed = start + result.appliedCount
-        passkeyMergeConfirmed = false
-        pendingOverwrite = nil
-        confirmedOverwrite = .init()
-        protectedItemsVerified = false
         let applied = result.appliedEntryIDs
         if !result.marks.isEmpty {
-            await record(.received, outcome: failure == nil && result.failed.isEmpty ? .completed : .partial,
-                         counterpart: preview.source.displayName, marks: result.marks, failed: result.failed.count)
+            await record(.received, outcome: failure == nil && !result.needsAttention ? .completed : .partial,
+                         counterpart: preview.source.displayName, scope: transferScope, marks: result.marks, failed: result.failed.count)
         }
         // `clear()` (lock, closing the sheet) dropped the review meanwhile: putting it back would
         // keep decrypted items and the unencrypted export in memory of a locked app.
         guard !Task.isCancelled else { throw failure ?? CancellationError() }
+        completed = start + result.appliedCount - result.unfinished.count
+        passkeyMergeConfirmed = false
+        pendingOverwrite = nil
+        confirmedOverwrite = .init()
+        protectedItemsVerified = false
+        unconfirmedWrites.formUnion(result.uncertain)
+        selection.subtract(result.uncertain)
+        // Do not let a later run delete an original retained to protect a
+        // partially written sibling that is no longer in the remaining list.
+        for pair in work where applied.contains(pair.entry.id) {
+            if case .replace(let id) = pair.action { retainedOriginals.insert(id) }
+        }
         importedItemIDs = result.itemIDs
+        pendingLinks = result.pendingLinks
+        pendingRevisions = pendingRevisions.filter { pendingLinks[$0.key] != nil }
+        for mark in result.marks where pendingLinks[mark.itemID] != nil {
+            pendingRevisions[mark.itemID] = mark.revision
+        }
         progress.problems = result.attachmentFailures.map {
             PendingCredentialImport(title: $0.itemName, reason: "Attached file \"\($0.fileName)\" was not added. \($0.reason)")
         }
-        if failure == nil, !result.needsAttention {
+        if failure == nil, !result.needsAttention, unconfirmedWrites.isEmpty {
             // Closing now: the rest of the review needs no second look at the vault.
             onImportCompleted?()
             finishImport(summary: result.summary)
@@ -1194,9 +1329,37 @@ final class CredentialExchangeViewModel: ObservableObject {
         if !applied.isEmpty || !result.changedDuringReview.isEmpty {
             // One preview update however the run ended (large imports re-render once).
             var remaining = preview
-            remaining.entries.removeAll { applied.contains($0.id) }
+            remaining.entries.removeAll { applied.contains($0.id) && result.unfinished[$0.id] == nil }
+            let changed = Set(result.changedDuringReview)
+            for index in remaining.entries.indices {
+                let id = remaining.entries[index].id
+                if changed.contains(id), let task = remaining.entries[index].continuation {
+                    // A later explicit Add as New must not hit the old draft-ID cache.
+                    let old = remaining.entries[index].draft
+                    let fresh = DraftVaultItem(id: UUID().uuidString, folderId: old.folderId, name: old.name,
+                        isFavorite: old.isFavorite, isDeleted: false, creationDate: old.creationDate,
+                        revisionDate: old.revisionDate, content: old.content, reprompt: old.reprompt,
+                        organizationId: old.organizationId, collectionIds: old.collectionIds, updateContext: old.updateContext)
+                    remaining.entries[index].draft = fresh
+                    remaining.entries[index].continuation = nil
+                    remaining.entries[index].isInBatchDuplicate = false
+                    remaining.entries[index].verifiedFiles = [:]
+                    remaining.entries[index].replacementDrafts = [:]
+                    remaining.entries[index].prior = nil
+                    remaining.entries[index].requiresExplicitTarget = true
+                    remaining.entries[index].overwriteTargets = []
+                    remaining.entries[index].mergeTarget = nil
+                    importedItemIDs = importedItemIDs.filter { $0.value != task.itemID }
+                    actions[id] = nil
+                    actions[fresh.id] = .create
+                }
+                guard let task = result.unfinished[id] else { continue }
+                remaining.entries[index].continuation = task
+                actions[id] = .create
+            }
             remaining.pending += progress.problems
             selection.subtract(applied)
+            selection.formUnion(result.unfinished.keys)
             if !result.changedDuringReview.isEmpty {
                 // Judged again below against their current state; they start unselected, and field
                 // choices made for the old values no longer hold.
@@ -1205,7 +1368,10 @@ final class CredentialExchangeViewModel: ObservableObject {
             }
             // Entries left in the review may point at items this run changed.
             let before = existingItems.mapValues(\.revisionDate)
-            do { try await loadTargets(&remaining) } catch {
+            do {
+                try await refreshBatchDuplicates(&remaining, generation: generation)
+                try await loadTargets(&remaining)
+            } catch {
                 // Nothing read before the run may be offered: it can be changed or gone.
                 existingItems = [:]
                 for index in remaining.entries.indices {
@@ -1222,6 +1388,7 @@ final class CredentialExchangeViewModel: ObservableObject {
             }
             guard !Task.isCancelled else { throw failure ?? CancellationError() }
             for entry in remaining.entries {
+                if entry.continuation != nil { continue }
                 let action = action(for: entry), id: String
                 switch action {
                 case .overwrite(let target), .replace(let target): id = target
@@ -1257,7 +1424,13 @@ final class CredentialExchangeViewModel: ObservableObject {
             if result.appliedCount > 0 { message = result.summary }
             throw failure
         }
-        message = result.summary
+        if result.wasStopped && !stopRequested {
+            message = CredentialExchangeError.peerImport.localizedDescription
+        } else if !unconfirmedWrites.isEmpty && !result.networkPaused {
+            message = result.summary + " " + CredentialExchangeError.unconfirmedSave.localizedDescription
+        } else {
+            message = result.summary
+        }
     }
 
     // MARK: - Progress and end
@@ -1301,11 +1474,15 @@ final class CredentialExchangeViewModel: ObservableObject {
     }
 
     func trashCompletedFile(_ file: CredentialImportCompletion.File) {
-        Task {
+        completionTask?.cancel()
+        completionTask = Task {
             do {
+                try Task.checkCancellation()
                 try await file.moveToTrash(file.url)
+                try Task.checkCancellation()
                 completion = .init(summary: "“\(file.url.lastPathComponent)” was moved to the Trash. Empty the Trash to remove it completely.", file: nil)
             } catch {
+                guard !Task.isCancelled else { return }
                 completion = .init(summary: "“\(file.url.lastPathComponent)” could not be moved to the Trash. It is not encrypted: delete it in Finder.", file: nil)
             }
         }
@@ -1317,8 +1494,10 @@ final class CredentialExchangeViewModel: ObservableObject {
         guard let historyStore, let scope = currentDestination()?.scope else { return }
         do {
             let records = try await historyStore.records(scope: scope)
+            guard !Task.isCancelled, currentDestination()?.scope == scope else { return }
             exportStatus = CredentialTransferPlanner.exportStatus(items: items, records: records)
         } catch {
+            guard !Task.isCancelled, currentDestination()?.scope == scope else { return }
             historyNotice = "The transfer history could not be read, so items sent before are not marked."
         }
     }
@@ -1335,14 +1514,88 @@ final class CredentialExchangeViewModel: ObservableObject {
         differenceCache = [:]
     }
 
+    /// After a partial import, an in-file duplicate may now have a real vault target.
+    /// Keep prior decisions intact for all other rows, especially retained originals.
+    private func refreshBatchDuplicates(_ preview: inout CredentialImportPreview, generation: UInt64) async throws {
+        let indices = preview.entries.indices.filter { preview.entries[$0].continuation == nil && preview.entries[$0].isInBatchDuplicate }
+        guard !indices.isEmpty else { return }
+        var batch = CredentialImportBatch(drafts: [], pending: [])
+        for index in indices {
+            let entry = preview.entries[index]
+            batch.drafts.append(entry.draft)
+            batch.origins[entry.id] = entry.origin
+        }
+        let refreshed = try await CredentialImportReview.preview(batch, vault: vault, generation: generation)
+        for (index, entry) in zip(indices, refreshed.entries) where entry.isDuplicate && !entry.isInBatchDuplicate {
+            guard entry.id == preview.entries[index].id else { continue }
+            preview.entries[index] = entry
+            selection.remove(entry.id)
+        }
+    }
+
+    /// Bound remote work in the preview. Unverified files remain visible for verification
+    /// when applying the user's selection. Do not fetch protected or concealed contents.
+    private func verifyFiles(_ preview: inout CredentialImportPreview) async throws {
+        guard let downloader = AttachmentIconService.shared.download else { return }
+        var budget = 8 * 1024 * 1024
+        var attempts = 12
+        let deadline = ContinuousClock.now + .seconds(2)
+        let generation = await vault.sessionGeneration
+        for index in preview.entries.indices where !preview.entries[index].origin.attachments.isEmpty {
+            let entry = preview.entries[index]
+            let ids = ([entry.prior?.itemID].compactMap { $0 } + entry.overwriteTargets.map(\.itemID)).uniqued()
+            for id in ids {
+                guard let item = existingItems[id], item.reprompt == 0, !item.isDeleted,
+                      !concealedItemIDs.contains(id), !item.attachments.isEmpty else { continue }
+                var matches: [String: String] = [:]
+                var remaining = item.attachments
+                for file in entry.origin.attachments {
+                    for (offset, candidate) in remaining.enumerated() where file.isCandidate(candidate) {
+                        guard ContinuousClock.now < deadline else { return }
+                        guard attempts > 0, candidate.size <= budget else { break }
+                        attempts -= 1
+                        budget -= candidate.size
+                        try Task.checkCancellation()
+                        guard generation == (await vault.sessionGeneration) else { throw VaultError.vaultLocked }
+                        let download = Task { try await downloader.execute(cipherId: id, attachment: candidate) }
+                        let timeout = Task {
+                            try await Task.sleep(until: deadline, clock: .continuous)
+                            download.cancel()
+                        }
+                        defer { timeout.cancel() }
+                        guard var bytes = try? await withTaskCancellationHandler(operation: {
+                            try await download.value
+                        }, onCancel: { download.cancel() }) else { return }
+                        defer { bytes.wipe() }
+                        try Task.checkCancellation()
+                        guard generation == (await vault.sessionGeneration) else { throw VaultError.vaultLocked }
+                        guard var incoming = try? await Task.detached(priority: .utility, operation: { try file.load() }).value else { continue }
+                        defer { incoming.wipe() }
+                        if bytes == incoming {
+                            matches[file.id] = candidate.id
+                            remaining.remove(at: offset)
+                            break
+                        }
+                    }
+                }
+                preview.entries[index].verifiedFiles[id] = .init(revision: item.revisionDate, matches: matches)
+                if attempts <= 0 { return }
+            }
+        }
+    }
+
+    @concurrent private static func onlyTargets(_ items: [VaultItem], ids: Set<String>) async -> [VaultItem] {
+        items.filter { ids.contains($0.id) }
+    }
+
     /// Reads the items entries may overwrite, and drops targets that are gone. What the preview shows
     /// and the revision the import checks come from this one read.
     private func loadTargets(_ preview: inout CredentialImportPreview) async throws {
         // Passkey targets too: their preview shows the login the passkey joins.
-        let ids = Set(preview.entries.flatMap { $0.overwriteTargets.map(\.itemID) + [$0.mergeTarget?.itemID].compactMap { $0 } })
+        let ids = Set(preview.entries.flatMap { $0.overwriteTargets.map(\.itemID) + [$0.mergeTarget?.itemID, $0.continuation?.itemID].compactMap { $0 } })
         updateNewSources(preview)
         guard !ids.isEmpty else { return }
-        let items = try await vault.itemsIncludingArchived().filter { ids.contains($0.id) }
+        let items = await Self.onlyTargets(try await vault.itemsIncludingArchived(), ids: ids)
         let collections = try await vault.collections()
         try Task.checkCancellation()   // As in `linkPriorTransfers`.
         for id in ids { existingItems[id] = nil }   // An item that is gone is no target any more.
@@ -1357,6 +1610,11 @@ final class CredentialExchangeViewModel: ObservableObject {
         }
     }
 
+    @concurrent private static func priorLinks(_ keys: Set<String>, records: [CredentialTransferRecord],
+                                              items: [VaultItem]) async -> [String: CredentialTransferLink] {
+        CredentialTransferPlanner.links(sourceKeys: keys, records: records, items: items)
+    }
+
     private func linkPriorTransfers(_ preview: inout CredentialImportPreview) async {
         guard let historyStore, let scope = currentDestination()?.scope else { return }
         let keys = Set(preview.entries.flatMap { [$0.origin.sourceKey, $0.origin.legacySourceKey].compactMap { $0 } })
@@ -1364,7 +1622,8 @@ final class CredentialExchangeViewModel: ObservableObject {
         do {
             let records = try await historyStore.records(scope: scope)
             let items = try await vault.itemsIncludingArchived()
-            let links = CredentialTransferPlanner.links(sourceKeys: keys, records: records, items: items)
+            let links = await Self.priorLinks(keys, records: records, items: items)
+            try Task.checkCancellation()
             guard !links.isEmpty else { return }
             let linkedIDs = Set(links.values.map(\.itemID))
             let collections = try await vault.collections()
@@ -1409,35 +1668,45 @@ final class CredentialExchangeViewModel: ObservableObject {
 
     func loadHistory() async {
         guard let historyStore, let scope = currentDestination()?.scope else { return }
+        historyEpoch &+= 1
+        let request = historyEpoch
         do {
-            history = try await historyStore.records(scope: scope).sorted { $0.date > $1.date }
+            let records = try await historyStore.records(scope: scope)
+            guard !Task.isCancelled, request == historyEpoch, currentDestination()?.scope == scope else { return }
+            history = records.sorted { $0.date > $1.date }
         } catch {
+            guard !Task.isCancelled, request == historyEpoch, currentDestination()?.scope == scope else { return }
             historyNotice = "The transfer history could not be read. Clearing it starts a new one."
         }
     }
 
     func clearHistory() {
         guard let historyStore, let scope = currentDestination()?.scope, !busy else { return }
+        historyEpoch &+= 1
         busy = true
         operation = Task {
             defer { if !Task.isCancelled { busy = false } }
             do {
+                try Task.checkCancellation()
                 try await historyStore.clear(scope: scope)
+                guard !Task.isCancelled, currentDestination()?.scope == scope else { return }
                 history = []
                 historyNotice = nil
             } catch {
+                guard !Task.isCancelled, currentDestination()?.scope == scope else { return }
                 historyNotice = "The transfer history could not be cleared."
             }
         }
     }
 
     private func record(_ direction: CredentialTransferRecord.Direction, outcome: CredentialTransferRecord.Outcome,
-                        counterpart: String, marks: [CredentialTransferRecord.Mark], failed: Int = 0) async {
-        guard let historyStore, let scope = currentDestination()?.scope, !marks.isEmpty else { return }
+                        counterpart: String, scope: String?, marks: [CredentialTransferRecord.Mark], failed: Int = 0) async {
+        guard let historyStore, let scope, !marks.isEmpty else { return }
         do {
             try await historyStore.append(.init(date: Date(), direction: direction, counterpart: counterpart,
                                                 outcome: outcome, marks: marks, failed: failed), scope: scope)
         } catch {
+            guard !Task.isCancelled, currentDestination()?.scope == scope else { return }
             historyNotice = "This transfer could not be added to the history. A later transfer may not recognise these items."
         }
     }
@@ -1447,7 +1716,10 @@ final class CredentialExchangeViewModel: ObservableObject {
     func clear() {
         // Leaving the sync page drops a review held in memory; a sync waiting for Passwords stays.
         appleSync?.leave()
-        operation?.cancel()
+        reviewEpoch &+= 1
+        historyEpoch &+= 1
+        completionTask?.cancel()
+        completionTask = nil
         operation = nil
         preview = nil
         actions = [:]
@@ -1463,6 +1735,11 @@ final class CredentialExchangeViewModel: ObservableObject {
         protectedItemsVerified = false
         performsAfterVerification = false
         importedItemIDs = [:]
+        pendingLinks = [:]
+        pendingRevisions = [:]
+        retainedOriginals.removeAll()
+        unconfirmedWrites.removeAll()
+        reviewRevision = nil
         progress = nil
         stopRequested = false
         recreateSourceFolders = false
@@ -1523,6 +1800,7 @@ final class CredentialExchangeViewModel: ObservableObject {
     private func requireAccess() async throws {
         try Task.checkCancellation()
         await refreshAccess()
+        try Task.checkCancellation()
         guard !readOnly else { throw VaultAccessError.readOnly }
     }
 
@@ -1574,7 +1852,10 @@ nonisolated struct ImportReviewComparator: SortComparator {
 }
 
 #if os(iOS)
+import ActivityKit
 import BackgroundTasks
+import UIKit
+import os
 
 /// iOS presents the continued task as a Live Activity. Never publish item metadata.
 @MainActor
@@ -1583,8 +1864,14 @@ private final class ImportActivity {
     private var job: BGContinuedProcessingTask?
     private var submitted = false
     private var lastUpdate = ContinuousClock.now
+    private var grace = UIBackgroundTaskIdentifier.invalid
+    private var liveID: String?
+    private var liveUpdate: Task<Void, Never>?
 
     func start(_ progress: CredentialImportProgress, stop: @escaping @MainActor () -> Void) {
+        grace = UIApplication.shared.beginBackgroundTask(withName: "Import") { [weak self] in
+            MainActor.assumeIsolated { self?.endGrace() }
+        }
         let scheduler = BGTaskScheduler.shared
         guard scheduler.register(forTaskWithIdentifier: id, using: .main, launchHandler: { [weak self, weak progress] task in
             MainActor.assumeIsolated {
@@ -1594,6 +1881,7 @@ private final class ImportActivity {
                     return
                 }
                 self.job = task
+                self.endGrace()
                 task.expirationHandler = { [weak self] in
                     Task { @MainActor in
                         guard let self, self.submitted else { return }
@@ -1604,30 +1892,75 @@ private final class ImportActivity {
                 task.progress.totalUnitCount = Int64(progress.rows.count + 1)
                 self.update(progress, force: true)
             }
-        }) else { progress.foregroundOnly = true; return }
+        }) else { fallback(progress); return }
         let request = BGContinuedProcessingTaskRequest(identifier: id, title: "Importing items", subtitle: "Preparing…")
         request.strategy = .fail
         do {
             try scheduler.submit(request)
             submitted = true
         } catch {
-            // The review stays open for foreground processing.
-            progress.foregroundOnly = true
+            fallback(progress)
+        }
+    }
+
+    private func endGrace() {
+        guard grace != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(grace)
+        grace = .invalid
+    }
+
+    private func content(_ progress: CredentialImportProgress) -> ActivityContent<QueueAttributes.ContentState> {
+        ActivityContent(state: .init(count: progress.completed, paused: false, stopping: progress.isStopping),
+                        staleDate: Date().addingTimeInterval(60))
+    }
+
+    // ActivityKit reports progress only. It does not grant execution time.
+    private func fallback(_ progress: CredentialImportProgress) {
+        progress.foregroundOnly = true
+        guard ActivityAuthorizationInfo().areActivitiesEnabled, !progress.rows.isEmpty else { return }
+        do {
+            let attributes = QueueAttributes(token: id, total: progress.rows.count, isImport: true)
+            liveID = try Activity.request(attributes: attributes, content: content(progress), pushType: nil).id
+        } catch {
+            Logger(subsystem: "com.vaultpass", category: "Import").info("Import Live Activity unavailable")
         }
     }
 
     func update(_ progress: CredentialImportProgress, force: Bool = false) {
-        guard let job, force || ContinuousClock.now - lastUpdate >= .milliseconds(500) else { return }
+        guard force || ContinuousClock.now - lastUpdate >= .milliseconds(500) else { return }
         lastUpdate = .now
+        if let liveID {
+            let next = content(progress)
+            let previous = liveUpdate
+            previous?.cancel()
+            liveUpdate = Task {
+                await previous?.value
+                guard !Task.isCancelled else { return }
+                await MobileItemActivity.send(liveID, next)
+            }
+        }
+        guard let job else { return }
         job.progress.completedUnitCount = Int64(progress.completed)
         job.updateTitle("Importing items", subtitle: progress.title)
     }
 
     func finish(_ success: Bool) {
+        endGrace()
+        liveUpdate?.cancel()
+        if let liveID {
+            self.liveID = nil
+            let previous = liveUpdate
+            liveUpdate = nil
+            Task {
+                await previous?.value
+                await MobileItemActivity.send(liveID)
+            }
+        }
         guard submitted else { return }
         submitted = false
         if let job {
             if success { job.progress.completedUnitCount = job.progress.totalUnitCount }
+            job.expirationHandler = nil
             job.setTaskCompleted(success: success)
             self.job = nil
         } else {

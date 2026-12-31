@@ -153,7 +153,8 @@ final class SettingsSyncRepositoryImpl: SettingsSyncRepository {
         try settings.validate()
         guard settings != envelope.settings else { return }
         // Advance beyond the last observed timestamp, including a clock-skewed remote write.
-        let date = max(Date(), envelope.modifiedAt.addingTimeInterval(0.001))
+        let latest = max(envelope.modifiedAt, envelope.keyDates?.values.max() ?? .distantPast)
+        let date = max(Date(), latest.addingTimeInterval(0.001))
         let old = try JSONSerialization.jsonObject(with: JSONEncoder().encode(envelope.settings)) as? [String: NSObject] ?? [:]
         let new = try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: NSObject] ?? [:]
         var dates = envelope.keyDates ?? Dictionary(uniqueKeysWithValues: old.keys.map { ($0, envelope.modifiedAt) })

@@ -120,6 +120,33 @@ final class OnePasswordImportTests: XCTestCase {
         XCTAssertFalse(fields(me).contains { $0.name == "reminder answer" })
     }
 
+    func testArchivePathsAndNestedFileReferences() throws {
+        let data = try ZipFixture.onePux(export([
+            item("003", "Files", details: ["notesPlain": "x", "sections": [["fields": [
+                field("f", "Config", ["file": ["documentAttributes": ["documentId": "DOC", "fileName": "a.ovpn"]]])
+            ]]]], overview: ["icons": ["detail": "files/icon.png"]])
+        ]), files: ["icon.png": Data([1]), "DOC__a.ovpn": Data([2])])
+        let result = try OnePasswordImportUseCaseImpl.read(try write(data), limits: .init())
+        let origin = try XCTUnwrap(content(result, "Files")?.1)
+        XCTAssertEqual(try origin.icon?.load(), Data([1]))
+        XCTAssertEqual(try origin.attachments.first?.load(), Data([2]))
+        XCTAssertEqual(result.attachmentsNotImported, 0)
+    }
+
+    func testReferencedFilesDoNotGuessBetweenDuplicateIdentifiers() throws {
+        let data = try ZipFixture.onePux(export([
+            item("003", "Files", details: ["notesPlain": "x", "sections": [["fields": [
+                field("f", "Config", ["file": ["documentId": "DOC", "fileName": "a.ovpn"]]),
+                field("g", "Other", ["file": ["documentId": "DOC", "fileName": "b.ovpn"]]),
+                field("h", "Blank", ["concealed": "  "])
+            ]]]])
+        ]), files: ["DOC__a.ovpn": Data([1]), "DOC__b.ovpn": Data([2])])
+        let result = try OnePasswordImportUseCaseImpl.read(try write(data), limits: .init())
+        let origin = try XCTUnwrap(content(result, "Files")?.1)
+        XCTAssertEqual(try origin.attachments.map { try $0.load() }, [Data([1]), Data([2])])
+        XCTAssertFalse(VaultItem(result.drafts[0]).metadataFields.contains { $0.name == "Blank" })
+    }
+
     func testCustomIconComesWithItsItem() throws {
         let data = try ZipFixture.onePux(export([
             item("003", "Note", details: ["notesPlain": "x"], overview: ["icons": ["detail": ["fileId": "ICON1"]]]),
@@ -240,6 +267,21 @@ final class OnePasswordImportTests: XCTestCase {
 
     // MARK: Mapping
 
+    func testSecondCodeRetainsLabelSectionAndCaseSensitivePaths() throws {
+        let record = item("001", "Login", details: ["sections": [["title": "Keys", "fields": [
+            field("first", "Primary", ["totp": "JBSWY3DPEHPK3PXP"]),
+            field("second", "Backup", ["totp": "JBSWY3DPEHPK3PXQ"])]]]],
+            overview: ["urls": [["url": "https://a.example/Case"], ["url": "https://a.example/case"]]])
+        let value = try XCTUnwrap(content(try batch([record]), "Login")?.0)
+        guard case .login(let login) = value.content else { return XCTFail() }
+        XCTAssertEqual(login.uris.count, 2)
+        let layout = CustomFieldSectionDraft(DraftVaultItem(value).metadataFields)
+        let backup = try XCTUnwrap(layout.entries.first { $0.field.name == "Backup" })
+        XCTAssertEqual(backup.field.type, .hidden)
+        XCTAssertEqual(backup.field.kind, .oneTimePassword)
+        XCTAssertEqual(backup.section.map { layout.sections[$0] }, "Keys")
+    }
+
     func testLoginKeepsEverythingThatHasAHome() throws {
         let login = item("001", "Mail", details: [
             "loginFields": [["value": "alice", "name": "username", "designation": "username", "fieldType": "T"],
@@ -274,6 +316,26 @@ final class OnePasswordImportTests: XCTestCase {
         XCTAssertNotNil(origin.sourceKey)
         // Tags are applied in review, not baked into the item.
         XCTAssertFalse(value.customFields.contains { $0.name == "Tags" })
+    }
+
+    func testCategoryPreservationAndAmbiguousFields() throws {
+        let cases: [(String, ItemTemplate)] = [("006", .document), ("107", .rewardProgram), ("113", .medicalRecord), ("115", .cryptoWallet)]
+        for (code, template) in cases {
+            let result = try batch([item(code, "Record", details: ["notesPlain": "synthetic"])])
+            XCTAssertEqual(content(result, "Record")?.0.template, template)
+        }
+        let result = try batch([
+            item("100", "App", details: ["sections": [
+                ["title": "A", "fields": [field("reg_code", "Serial", ["concealed": "one"])]],
+                ["title": "B", "fields": [field("reg_code", "Serial", ["concealed": "two"]),
+                                          field("company", "Company", ["concealed": "hidden"])]]]]),
+            item("1", "Login", details: ["password": "  ", "notesPlain": "note"])
+        ])
+        let app = try XCTUnwrap(content(result, "App")?.0)
+        XCTAssertEqual(app.template, .softwareLicense)
+        XCTAssertEqual(fields(app).filter { $0.type == .hidden }.compactMap(\.value), ["one", "two", "hidden"])
+        guard case .login(let login) = content(result, "Login")?.0.content else { return XCTFail() }
+        XCTAssertNil(login.password)
     }
 
     func testCategoriesMapToKindsAndTemplates() throws {
@@ -579,16 +641,13 @@ final class OnePasswordImportTests: XCTestCase {
     func testLockDuringFileReadDiscardsThePreview() async throws {
         let vault = MockVaultRepository()
         let url = try write(try ZipFixture.onePux(export([item("003", "Note", details: ["notesPlain": "x"])])))
-        let reading = Task { try await OnePasswordImportUseCaseImpl(vault: vault).execute(fileURL: url) }
-        // Wait until the read has taken its session generation (it then inflates the file
-        // off the main actor), then lock: a fixed yield sometimes locked before it began.
-        while vault.sessionGenerationReads == 0 { await Task.yield() }
-        await vault.clearVault()
+        vault.lockAfterNextSnapshot = true
         do {
-            _ = try await reading.value
+            _ = try await OnePasswordImportUseCaseImpl(vault: vault).execute(fileURL: url)
             XCTFail("A lock during the read must discard the preview")
         } catch {
-            XCTAssertTrue(error is VaultError)
+            XCTAssertTrue(vault.clearVaultCalled)
+            guard case VaultError.vaultLocked = error else { return XCTFail("Expected vault lock") }
         }
     }
 }

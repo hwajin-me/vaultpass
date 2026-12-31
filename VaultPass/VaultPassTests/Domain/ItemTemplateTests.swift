@@ -65,7 +65,7 @@ final class ItemTemplateTests: XCTestCase {
 
     @MainActor
     func testQRImageDecodesPayload() throws {
-        let payload = ItemTemplate.wifiPayload(ssid: "Home", password: "a;b", security: "WPA2", hidden: true)
+        let payload = ItemTemplate.wifiPayload(ssid: " 카페;5G ", password: "a;b", security: "WPA2", hidden: true)
         let image = try XCTUnwrap(WiFiQRCode.image(payload: payload))
         let data = try XCTUnwrap(image.tiffRepresentation)
         let ciImage = try XCTUnwrap(CIImage(data: data))

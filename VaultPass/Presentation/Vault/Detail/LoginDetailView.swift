@@ -157,10 +157,15 @@ struct LoginDetailView: View {
                         FieldRowView(label: "Notes", value: notes, itemId: item.id, isMultiLine: true, showsLabel: false, isSecret: true, onCopy: onCopy)
                     }
                 }
+            case .wifi:
+                if let network = WiFiNetwork(customFields: login.customFields, itemName: item.name) {
+                    WiFiNetworkSection(network: network, itemID: item.id, onCopy: onCopy)
+                }
             case .custom:
                 // Ungrouped fields, then one section per custom field section.
                 CustomFieldGroupSections(fields: login.customFields, itemId: item.id, content: item.content,
                                          hiding: (faviconLoader == nil ? [] : SignInWithFields.fieldIndices(in: login.customFields))
+                                            .union(WiFiNetwork.fieldIndices(in: login.customFields, itemName: item.name))
                                             .union(shownPriority.map { [$0.index] } ?? []), onCopy: onCopy)
                 // Password History is in the item's History section (`ItemHistorySection`).
             default: EmptyView()

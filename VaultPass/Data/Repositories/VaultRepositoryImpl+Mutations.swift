@@ -410,6 +410,9 @@ extension VaultRepositoryImpl {
         // this call waited is seen: an active item is never deleted for good. The server would
         // accept it, as DELETE /ciphers/{id} also removes items outside Trash.
         guard item.isDeleted else { throw VaultError.notInTrash }
+        // An import must have read the server copy back after moving it to Trash.
+        // Never treat our optimistic local flag as proof that the contents match.
+        if expectedRevision != nil, staleMutationIds.contains(id) { throw VaultError.revisionConflict }
         if let expectedRevision, item.revisionDate != expectedRevision { throw VaultError.revisionConflict }
         guard item.canDelete(in: collectionStore) else { throw VaultError.readOnlyItem }
         try await apiClient.permanentDeleteCipher(id: id)

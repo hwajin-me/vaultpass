@@ -221,6 +221,7 @@ final class AppContainer: ObservableObject {
             importer: ImportCredentialsUseCaseImpl(service: exchangeService, vault: vault),
             exporter: ExportCredentialsUseCaseImpl(service: exchangeService, vault: vault),
             create: importCreate,
+            onePassword: OnePasswordImportUseCaseImpl(vault: vault),
             history: CredentialTransferHistoryStoreImpl(directory: stores.directory),
             destination: { [weak auth] in
                 guard let account = auth?.storedAccount() else { return nil }
@@ -230,6 +231,7 @@ final class AppContainer: ObservableObject {
             },
             merger: vault,
             uploader: uploadAttachment,
+            syncBarrier: sync,
             verifyPassword: { [auth] in try await VerifyMasterPasswordUseCaseImpl(auth: auth).execute($0) })
         // The demo runs beside the user's real container. These are process-wide, so a demo that
         // set them would leave the real vault with the demo's services after it is closed.
@@ -427,6 +429,11 @@ extension AppContainer: RootViewModelDependencies {
         }
         if !Self.isRunningTests && !FixtureIsolation.isActive {
             let relay = ItemWorkRelay()
+            credentialExchange.importCoordination = relay
+            credentialExchange.refreshForImport = { [syncUseCase] in
+                let result = try await syncUseCase.execute(progress: { _ in })
+                guard result.accessMode == .online else { throw SyncError.networkUnavailable }
+            }
             model.openRelay = { [weak model, crypto, vaultStore, settingsSyncViewModel] account in
                 guard let model else { return }
                 let generation = model.lockGeneration
@@ -492,7 +499,7 @@ extension AppContainer: RootViewModelDependencies {
 
 /// iOS supplies the Live Activity and its cancellation button. Never expose vault content.
 @MainActor
-private final class MobileItemActivity {
+final class MobileItemActivity {
     private let id = (Bundle.main.bundleIdentifier ?? "us.myong.vaultpass") + ".items." + UUID().uuidString
     private var liveID: String?
     private var task: BGContinuedProcessingTask?
@@ -553,9 +560,13 @@ private final class MobileItemActivity {
             work.onAdvance = { [weak self] in self?.update($0) }
             work.onFinish = { [self] success in
                 QueueCommand.handle = nil
-                updateTask?.cancel()
+                let previous = updateTask
+                previous?.cancel()
+                updateTask = nil
                 if let liveID {
+                    self.liveID = nil
                     Task {
+                        await previous?.value
                         await Self.send(liveID)
                     }
                 }
@@ -582,8 +593,10 @@ private final class MobileItemActivity {
         guard let work else { return }
         if let liveID {
             let next = content(work)
-            updateTask?.cancel()
+            let previous = updateTask
+            previous?.cancel()
             updateTask = Task {
+                await previous?.value
                 guard !Task.isCancelled else { return }
                 await Self.send(liveID, next)
             }
