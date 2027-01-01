@@ -102,9 +102,24 @@ assert.equal(nodes.search.value, '');
 assert.equal(vm.runInContext('scanned', context), 0);
 console.log('PASS pagination, prefix, replacement, off-site search and lock');
 
+// A sparse next page must focus its first row only once across scan slices.
+input('');
+context.show({status: 'unlocked', items: rows.map((row, i) => ({...row, matched: i <= 50}))});
+nodes.more.events.click();
+drain();
+assert.equal(nodes.items.children[50].focusCount, 1);
+
 (async () => {
     context.current = async () => ({tab: 1, url: 'https://example.com/'});
-    context.native = async () => ({status: 'unlocked', items: [rows[0]]});
+    const actions = [];
+    context.native = async action => {
+        actions.push(action);
+        return action === 'list' ? {status: 'locked'} : {status: 'unlocked', items: [rows[0]]};
+    };
+    await context.run('list');
+    assert.deepEqual(actions, ['list', 'unlock']);
+    assert.equal(document.body.dataset.state, 'unlocked');
+    context.show({status: 'locked'});
     const opening = nodes.unlock.events.click();
     assert.equal(document.body.dataset.state, 'loading', 'hide the biometric button during verification');
     await opening;
@@ -114,12 +129,34 @@ console.log('PASS pagination, prefix, replacement, off-site search and lock');
     context.native = async () => ({status: 'locked'});
     await nodes.unlock.events.click();
     assert.equal(document.body.dataset.state, 'locked');
+    actions.length = 0;
+    context.native = async action => {
+        actions.push(action);
+        return {status: 'locked', reason: 'session-expired'};
+    };
+    await context.run('list');
+    assert.deepEqual(actions, ['list']);
+    actions.length = 0;
+    context.native = async action => {
+        actions.push(action);
+        return action === 'list' ? {status: 'locked'} : {status: 'locked', reason: 'biometrics-cancelled'};
+    };
+    await context.run('list');
+    assert.deepEqual(actions, ['list', 'unlock']);
+    assert.equal(document.body.dataset.state, 'locked');
+    let finish, started;
+    const ready = new Promise(resolve => { started = resolve; });
+    context.native = async action => {
+        if (action !== 'unlock') return {status: 'locked'};
+        started();
+        return new Promise(resolve => { finish = resolve; });
+    };
+    const pending = context.run('list');
+    await ready;
+    await context.run('lock');
+    finish({status: 'unlocked', items: [rows[0]]});
+    await pending;
+    assert.equal(document.body.dataset.state, 'locked');
+    assert.deepEqual(names(), []);
     console.log('PASS Safari biometric progress, success and cancellation');
 })().catch(error => { console.error(error); process.exitCode = 1; });
-
-// A sparse next page must focus its first row only once across scan slices.
-input('');
-context.show({status: 'unlocked', items: rows.map((row, i) => ({...row, matched: i <= 50}))});
-nodes.more.events.click();
-drain();
-assert.equal(nodes.items.children[50].focusCount, 1);

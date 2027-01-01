@@ -253,6 +253,16 @@ async function run(action, item) {
             reply = await native('list', checked);
         }
         if (epoch !== lockEpoch) return;
+        // Only the initial, user-opened popup lists. Never repeat a cancelled prompt.
+        if (action === 'list' && reply.status === 'locked' && !reply.reason) {
+            const checked = await unchanged(tab);
+            if (epoch !== lockEpoch) return;
+            action = 'unlock';
+            reply = await native(action, checked, {});
+            if (epoch !== lockEpoch) return;
+            await unchanged(tab);
+            if (epoch !== lockEpoch) return;
+        }
         if (reply.status === 'step') {
             // Top frame only: no cross-origin iframe access or arbitrary page-provided frame IDs.
             await unchanged(tab);

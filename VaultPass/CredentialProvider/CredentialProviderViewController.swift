@@ -20,12 +20,35 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     private let vault = OfflineCredentialVault(sharesHistory: true)
     private lazy var model = CredentialPickerModel(vault: vault)
+    // SwiftUI may mount while AuthenticationServices is still presenting the sheet.
+    #if os(iOS)
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        model.presentationReady = true
+    }
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        model.presentationReady = false
+    }
+    #else
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        model.presentationReady = true
+    }
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        model.presentationReady = false
+    }
+    #endif
+
     private var mode = Mode.password
     private var insertingCodeAsText = false
     private var passwordDraft: DraftVaultItem?
     private var allowsPasswordFallback = false
     private var requestToken = UUID()
     private var completing = false
+    private var cancelled = false
+    private var silentTask: Task<Void, Never>?
     private var completed = false {
         // Recorded as the request completes, before `model.clear()` closes the history: only a
         // search that found the login actually filled or chosen (`fill`).
@@ -74,6 +97,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     private func begin(_ mode: Mode, services: [String], record: String? = nil,
                        parameters: ASPasskeyCredentialRequestParameters? = nil, request: ASPasskeyCredentialRequest? = nil,
                        allowsPasswordFallback: Bool = false) {
+        silentTask?.cancel()
+        silentTask = nil
         requestToken = UUID()
         completing = false
         passwordDraft = nil
@@ -81,6 +106,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         self.mode = mode
         insertingCodeAsText = false
         completed = false
+        cancelled = false
         self.allowsPasswordFallback = allowsPasswordFallback
         passkeyParameters = parameters
         passkeyRequest = request
@@ -137,7 +163,19 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         configureModel()
         let token = requestToken
         guard let record = model.requestedRecord, !model.silentKinds.isEmpty else { return cancel(.userInteractionRequired) }
-        Task { @MainActor in
+        silentTask = Task { @MainActor [self] in
+            defer { if token == requestToken { silentTask = nil } }
+            guard token == requestToken, !completed else { return }
+            // Safari has no picker or Cancel button during silent AutoFill. Hand slow
+            // assertions back to AuthenticationServices, even if vault work is suspended.
+            let deadline: Task<Void, Never>? = mode == .passkeyAssertion ? Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard let self, self.requestToken == token, !self.completed else { return }
+                self.logger.notice("Silent passkey request timed out, requesting interaction")
+                self.silentTask?.cancel()
+                self.cancel(.userInteractionRequired)
+            } : nil
+            defer { deadline?.cancel() }
             guard await model.unlockWithoutVerification(), token == requestToken, !completed,
                   let item = model.items.first(where: { $0.id == record }) else {
                 if token == requestToken { cancel(.userInteractionRequired) }
@@ -149,7 +187,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             case .password: await finishPassword(item, confirmed: false)
             case .passkeyRegistration: break
             }
-            guard token == requestToken else { return }
+            guard token == requestToken, !cancelled else { return }
             if completed { LoginUsage.record(itemID: item.id) } else { cancel(.userInteractionRequired) }
         }
     }
@@ -246,7 +284,10 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     override func prepareInterface(forPasskeyRegistration registrationRequest: any ASCredentialRequest) {
         guard let request = registrationRequest as? ASPasskeyCredentialRequest,
-              let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity else { return cancel(.failed) }
+              let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity else {
+            begin(.passkeyRegistration, services: [])
+            return cancel(.failed)
+        }
         begin(.passkeyRegistration, services: ["https://" + identity.relyingPartyIdentifier], request: request)
         // ES256 (COSE -7) is the only algorithm this authenticator implements. An empty list means the
         // site sent no pubKeyCredParams, whose WebAuthn default includes ES256 (WebAuthn L3 §5.4).
@@ -305,7 +346,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
                 await finishPassword(item, confirmed: confirmed)
             }
             // Only the item ID and the time are shared, for "recently used" ordering.
-            guard token == requestToken else { return }
+            guard token == requestToken, !cancelled else { return }
             if completed { LoginUsage.record(itemID: item.id) }
         }
     }
@@ -346,7 +387,10 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             return prepareInterfaceToProvideCredential(for: identity)
         }
         guard let request = credentialRequest as? ASPasskeyCredentialRequest,
-              let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity else { return cancel(.credentialIdentityNotFound) }
+              let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity else {
+            begin(.passkeyAssertion, services: [])
+            return cancel(.credentialIdentityNotFound)
+        }
         begin(.passkeyAssertion, services: ["https://" + identity.relyingPartyIdentifier], record: identity.recordIdentifier, request: request)
         showPicker()
     }
@@ -355,6 +399,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         guard !completed else { return }
         // Nothing was filled: the search that led here is not kept (a failed fill sets it).
         searchToRemember = nil
+        cancelled = true
         completed = true
         passwordDraft = nil
         model.clear()
@@ -521,6 +566,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
 @MainActor @Observable
 final class CredentialPickerModel {
+    var presentationReady = false
+    fileprivate var startedUnlock = false
     private let vault: any CredentialVault
     private var artwork: PickerArtwork?
 
@@ -707,7 +754,10 @@ final class CredentialPickerModel {
             case .withoutVerification:
                 result = try await vault.unlockWithoutVerification(kinds: silentKinds, scope: listScope)
             }
-            guard attempt == generation, !Task.isCancelled else { await vault.lock(); return }
+            // clear() already scheduled teardown for a superseded request. A late
+            // unlock must never lock the session that replaced it.
+            guard attempt == generation else { return }
+            guard !Task.isCancelled else { await vault.lock(); return }
             // Ranked before the list appears: no empty flash, and a record already chosen in
             // QuickType can be completed as soon as this call returns.
             await publish(startRanking(result))
@@ -719,8 +769,9 @@ final class CredentialPickerModel {
                 requestedRecord = nil
                 await publish(startRanking(result))
             }
-            guard attempt == generation, !Task.isCancelled else {
-                if attempt == generation { ranked = [] }
+            guard attempt == generation else { return }
+            guard !Task.isCancelled else {
+                ranked = []
                 await vault.lock()
                 return
             }
@@ -761,6 +812,7 @@ final class CredentialPickerModel {
     /// strings cannot promise physical zeroization; no plaintext is persisted.
     func clear() {
         generation += 1
+        startedUnlock = false
         artwork = nil
         busy = false
         timeout?.cancel(); timeout = nil
@@ -1303,8 +1355,10 @@ fileprivate struct CredentialPickerView: View {
         .padding(Spacing.pageMargin)
         // Asked for at once, as the system's own AutoFill does; dismissing it leaves the
         // password, never an error (`automatic`).
-        .task {
-            guard isCurrent(), !model.busy, !model.unlocked else { return }
+        .task(id: model.presentationReady) { [ready = model.presentationReady] in
+            guard ready, !Task.isCancelled, model.presentationReady, !model.startedUnlock,
+                  isCurrent(), !model.busy, !model.unlocked else { return }
+            model.startedUnlock = true
             // "Fill without verification" first: while VaultPass is unlocked and the user allowed
             // this kind, nothing is asked at all.
             let granted = await model.unlockWithoutVerification()

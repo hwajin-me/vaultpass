@@ -438,11 +438,16 @@ final class UnlockViewModel: ObservableObject {
     }
 
     private func rearmAfterCancel(embedded: Bool) {
+        #if os(macOS)
         if embedded {
             rearmBiometrics()
         } else {
             triggerBiometricUnlockIfAvailable()
         }
+        #else
+        // Face ID is modal. A new version here immediately prompts again after Cancel.
+        biometricContext = LAContext()
+        #endif
     }
 
     /// User-facing text for a failed password unlock. A repository superseded by a lock

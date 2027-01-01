@@ -18,7 +18,7 @@ final class OfflineCredentialVault: CredentialVault {
     /// rechecked on every use; nil after a password or biometric unlock.
     private var session: (account: String, revocation: Data, expires: Date, grantKinds: Set<SilentAutoFill.Kind>?)?
     private var attempt = UUID()
-    private var credentialWriteBusy = false
+    private var credentialWriteAttempt: UUID?
     private(set) var hasPartialVault = false
     /// The local account ID of the unlocked vault, while unlocked; nil otherwise.
     var unlockedAccountID: String? { session?.account }
@@ -249,30 +249,29 @@ final class OfflineCredentialVault: CredentialVault {
         guard registration == nil || !hasPartialVault else { throw OfflineCredentialError.incompleteVault }
         // Writes always follow a prompt: a session opened with the app's grant only fills.
         guard registration == nil || session?.grantKinds == nil else { throw OfflineCredentialError.unavailable }
-        guard !credentialWriteBusy else { throw OfflineCredentialError.unavailable }
-        credentialWriteBusy = true
-        defer { credentialWriteBusy = false }
+        guard credentialWriteAttempt != attempt else { throw OfflineCredentialError.unavailable }
         let nonce = attempt
-        try await validateSession()
+        credentialWriteAttempt = nonce
+        defer { if credentialWriteAttempt == nonce { credentialWriteAttempt = nil } }
+        try await validatePublication(nonce)
         guard let session else { throw OfflineCredentialError.unavailable }
         let queue = await cache.pendingPasskeyQueue()
-        let result = try await worker.passkey(record: record, rpId: rpId, hash: hash, allowed: allowed,
+        let result = try await worker.passkey(nonce: nonce, record: record, rpId: rpId, hash: hash, allowed: allowed,
                                               registration: registration, queue: queue, generation: session.revocation,
                                               accountID: session.account, userVerified: userVerified, validatePublish: { [weak self] in
             guard let self else { throw OfflineCredentialError.unavailable }
             try await self.validatePublication(nonce)
         })
-        try await validateSession()
-        guard nonce == attempt else { throw OfflineCredentialError.unavailable }
+        try await validatePublication(nonce)
         return result
     }
 
     func savePassword(_ draft: DraftVaultItem) async throws {
         // Writes always follow a prompt: a session opened with the app's grant only fills.
-        guard !credentialWriteBusy, let session, session.grantKinds == nil else { throw OfflineCredentialError.unavailable }
-        credentialWriteBusy = true
-        defer { credentialWriteBusy = false }
+        guard credentialWriteAttempt != attempt, let session, session.grantKinds == nil else { throw OfflineCredentialError.unavailable }
         let nonce = attempt
+        credentialWriteAttempt = nonce
+        defer { if credentialWriteAttempt == nonce { credentialWriteAttempt = nil } }
         try await validatePublication(nonce)
         let cipher = try await worker.passwordCipher(draft, nonce: nonce)
         let queue = await cache.pendingPasskeyQueue()
@@ -547,10 +546,11 @@ private actor OfflineCredentialDecryptor {
 
     /// RP equality and durable counters are required by WebAuthn Level 3 §§6.1.1,
     /// 6.3.3. The actor serializes local signatures and updates its cached ciphertext.
-    func passkey(record: String?, rpId: String, hash: Data, allowed: [Data],
+    func passkey(nonce: UUID, record: String?, rpId: String, hash: Data, allowed: [Data],
                  registration: (handle: Data, name: String, excluded: [Data])?,
                  queue: PendingPasskeyChangeQueue, generation: Data, accountID: String, userVerified: Bool,
                  validatePublish: @escaping @Sendable () async throws -> Void) async throws -> OfflinePasskeyResult {
+        guard keyNonce == nonce, !Task.isCancelled else { throw OfflineCredentialError.unavailable }
         let mapper = CipherMapper()
         let authenticator = PasskeyAuthenticatorImpl(userVerified: userVerified)
         var entry: (cipher: RawCipher, keys: CryptoKeys, wrapping: CryptoKeys, login: LoginContent)
@@ -604,12 +604,14 @@ private actor OfflineCredentialDecryptor {
             }).execute(rpId: rpId, clientDataHash: hash, allowCredentials: allowed, credential: selected)
             if assertion.counter != 0 {
                 updated = try await mapper.updatingPasskeyCounter(credentialId: selected.credentialId, counter: assertion.counter, in: context, wrappingKeys: wrapping)
+                guard keyNonce == nonce, !Task.isCancelled else { throw OfflineCredentialError.unavailable }
                 if let state = updated.state as? PreservedCipher { entry.cipher = state.raw; entries[entry.cipher.id] = entry }
             }
             return .assertion(assertion, selected.credentialId)
         }
         guard let state = updated.state as? PreservedCipher else { throw PendingPasskeyChangeError.invalidPayload }
         try await queue.enqueue(cipher: state.raw, credentialID: credentialID, kind: kind, expectedGeneration: generation, isNewCipher: isNew, accountID: accountID, validatePublish: validatePublish)
+        guard keyNonce == nonce, !Task.isCancelled else { throw OfflineCredentialError.unavailable }
         entry.cipher = state.raw
         entries[entry.cipher.id] = entry
         let identity = ASPasskeyCredentialIdentity(relyingPartyIdentifier: rpId,

@@ -315,7 +315,11 @@ final class SafariPopoverModel {
         let interval = signposter.beginInterval("popover-open")
         defer { signposter.endInterval("popover-open", interval) }
         signInNotice = dependencies.signIn?.status?.text
+        let opening = session
         await list(detectKind: true)
+        // Only a user-opened popover may start verification. Refreshes never re-prompt.
+        guard opening == session, !Task.isCancelled, phase == .locked else { return }
+        await requestUnlock(automatic: true)
     }
 
     /// The popover closed: end every flow of this session, drop listed grants, a pending
@@ -1784,7 +1788,7 @@ final class SafariPopoverModel {
         return reply?["status"]?.string
     }
 
-    func requestUnlock() async {
+    func requestUnlock(automatic: Bool = false) async {
         guard isShown, phase == .locked, !waitingForUnlock else { return }
         waitingForUnlock = true
         unlockWait = Task { [weak self] in
@@ -1794,7 +1798,10 @@ final class SafariPopoverModel {
         let current = session
         let status = await unlockStatus()
         guard !Task.isCancelled, current == session, isShown, phase == .locked else { return }
-        if status != "pending" && status != "ok" { dependencies.openApp() }
+        if status != "pending" && status != "ok" {
+            if automatic { endUnlockWait(); return }
+            dependencies.openApp()
+        }
         // A user action starts a new retry window even after the original one expired.
         retryUntil = ContinuousClock.now + dependencies.retryLimit
         await refresh()
